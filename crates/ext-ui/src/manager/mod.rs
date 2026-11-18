@@ -7,12 +7,12 @@ mod setup;
 mod tests;
 mod widgets;
 
+pub use craft_ext_manager::PromptOutcome;
 pub use look::Words;
 pub use page::PluginManager;
-pub use craft_ext_manager::PromptOutcome;
 pub use prompt::ProjectPrompt;
 
-use craft_ext_manager::{Action, Config, Effect, Model, Notice};
+use craft_ext_manager::{Action, Config, Effect, Model, Notice, RuntimeCommand};
 use egui::{Align2, Area, Context, CornerRadius, Frame, Id, Order, Stroke, vec2};
 use look::{Toasts, tone_color};
 use std::time::Duration;
@@ -23,12 +23,13 @@ pub(crate) const TOAST_WIDTH: f32 = 340.0;
 
 pub(crate) struct Session {
     pub(crate) model: Model,
+    pub(crate) commands: Vec<RuntimeCommand>,
     toasts: Toasts,
 }
 
 impl Session {
     pub(crate) fn new(config: Config) -> Self {
-        Session { model: Model::new(config), toasts: Toasts::default() }
+        Session { model: Model::new(config), commands: vec![], toasts: Toasts::default() }
     }
 
     pub(crate) fn poll(&mut self, ctx: &Context, words: &dyn Words) -> Vec<Notice> {
@@ -55,6 +56,10 @@ impl Session {
                     self.toasts.push(&notice, words, now);
                     notices.push(notice);
                 }
+                Effect::Runtime(command) => {
+                    self.commands.push(command);
+                    ctx.request_repaint();
+                }
                 Effect::Changed | Effect::OpenSetup(_) | Effect::CloseSetup(_) => ctx.request_repaint(),
             }
         }
@@ -77,19 +82,23 @@ impl Session {
         if toasts.is_empty() {
             return;
         }
-        Area::new(Id::unique("craft-plugin-toasts")).order(Order::Foreground).anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -16.0)).interactable(false).show(ctx, |ui| {
-            for toast in toasts {
-                let color = tone_color(toast.tone, ui.visuals());
-                Frame::popup(ui.style()).stroke(Stroke::new(1.0, color)).corner_radius(CornerRadius::same(8)).show(ui, |ui| {
-                    ui.set_max_width(TOAST_WIDTH);
-                    ui.horizontal(|ui| {
-                        let (dot, _) = ui.allocate_exact_size(vec2(8.0, 8.0), egui::Sense::hover());
-                        ui.painter().circle_filled(dot.center(), 4.0, color);
-                        ui.label(&toast.text);
+        Area::new(Id::unique("craft-plugin-toasts"))
+            .order(Order::Foreground)
+            .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -16.0))
+            .interactable(false)
+            .show(ctx, |ui| {
+                for toast in toasts {
+                    let color = tone_color(toast.tone, ui.visuals());
+                    Frame::popup(ui.style()).stroke(Stroke::new(1.0, color)).corner_radius(CornerRadius::same(8)).show(ui, |ui| {
+                        ui.set_max_width(TOAST_WIDTH);
+                        ui.horizontal(|ui| {
+                            let (dot, _) = ui.allocate_exact_size(vec2(8.0, 8.0), egui::Sense::hover());
+                            ui.painter().circle_filled(dot.center(), 4.0, color);
+                            ui.label(&toast.text);
+                        });
                     });
-                });
-                ui.add_space(6.0);
-            }
-        });
+                    ui.add_space(6.0);
+                }
+            });
     }
 }

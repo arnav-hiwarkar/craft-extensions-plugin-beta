@@ -1,4 +1,5 @@
 use crate::{Badge, Loadable, NativeWarning, rank::View};
+use crate::{Crash, Process};
 use craft_ext_core::{
     catalogue::PackageFile,
     id::{AppId, ExtensionId},
@@ -8,7 +9,10 @@ use craft_ext_core::{
     tier::Tier,
     version::{Version, VersionReq},
 };
-use craft_ext_store::state::Quarantine;
+use craft_ext_store::{
+    state::{Consent, Quarantine},
+    store::Runnable,
+};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +60,11 @@ pub struct AppPanel {
     pub grants: Vec<GrantRow>,
     pub full_access: bool,
     pub quarantine: Option<Quarantine>,
+    pub consent: Option<Consent>,
+    pub runs: Option<Runnable>,
+    pub process: Process,
+    pub activity: Vec<String>,
+    pub crashes: Vec<Crash>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -105,9 +114,14 @@ fn permission_rows(m: &Manifest) -> Vec<PermissionRow> {
 
 fn app_panel(view: &View<'_>, id: &ExtensionId, app: &AppId) -> Option<AppPanel> {
     let setup = view.snapshot.state.apps.get(app)?.get(id)?;
+    let runtime = view.runtime.get(app);
     let manifest = setup.active.or(setup.pending).and_then(|v| view.manifest(id, v));
     let contributions = manifest
-        .map(|m| m.contributions_for(app).map(|c| ContributionRow { id: c.id.clone(), label: c.label.clone(), enabled: setup.enabled.contains(&c.id) }).collect())
+        .map(|m| {
+            m.contributions_for(app)
+                .map(|c| ContributionRow { id: c.id.clone(), label: c.label.clone(), enabled: setup.enabled.contains(&c.id) })
+                .collect()
+        })
         .unwrap_or_default();
     let grants = manifest
         .map(|m| {
@@ -130,6 +144,11 @@ fn app_panel(view: &View<'_>, id: &ExtensionId, app: &AppId) -> Option<AppPanel>
         grants,
         full_access: setup.full_access,
         quarantine: setup.quarantine.clone(),
+        consent: setup.consent.clone(),
+        runs: view.snapshot.runnable.get(&(app.clone(), id.clone())).cloned(),
+        process: runtime.map_or(Process::Idle, |r| r.process(id)),
+        activity: runtime.map(|r| r.recent_activity(id)).unwrap_or_default(),
+        crashes: runtime.map(|r| r.recent_crashes(id)).unwrap_or_default(),
     })
 }
 
@@ -141,7 +160,8 @@ pub(crate) fn build(view: &View<'_>, id: &ExtensionId, package: Option<&Loadable
         _ => &[],
     };
     let mut versions: BTreeMap<Version, VersionRow> = BTreeMap::new();
-    let usable_in = |m: &Manifest| view.config.apps.iter().filter(|t| m.compat(&t.app, &t.provided).usable()).map(|t| t.app.clone()).collect::<Vec<_>>();
+    let usable_in =
+        |m: &Manifest| view.config.apps.iter().filter(|t| m.compat(&t.app, &t.provided).usable()).map(|t| t.app.clone()).collect::<Vec<_>>();
     for r in releases {
         versions.insert(
             r.version,
@@ -169,10 +189,8 @@ pub(crate) fn build(view: &View<'_>, id: &ExtensionId, package: Option<&Loadable
         row.installed = true;
         row.active_in = view.config.apps.iter().filter(|t| view.active(&t.app, id) == Some(*v)).map(|t| t.app.clone()).collect();
     }
-    let reference = view
-        .installed_version(id)
-        .and_then(|v| view.manifest(id, v))
-        .or_else(|| releases.iter().max_by_key(|r| r.version).map(|r| &r.manifest));
+    let reference =
+        view.installed_version(id).and_then(|v| view.manifest(id, v)).or_else(|| releases.iter().max_by_key(|r| r.version).map(|r| &r.manifest));
     let permissions = reference.map(permission_rows).unwrap_or_default();
     let all: Vec<Permission> = permissions.iter().map(|p| p.permission.clone()).collect();
     let mut badges = badges;
@@ -208,6 +226,9 @@ pub(crate) fn build(view: &View<'_>, id: &ExtensionId, package: Option<&Loadable
         permissions,
         native: reference.and_then(NativeWarning::of).or(entry.native.map(NativeWarning::from_mode)),
         apps: view.config.apps.iter().filter_map(|t| app_panel(view, id, &t.app)).collect(),
-        report_url: craft_ext_store::manager::report_url(id, view.installed_version(id).or(listed.map(|(_, p)| p.latest)).unwrap_or(Version::new(0, 0, 0))),
+        report_url: craft_ext_store::manager::report_url(
+            id,
+            view.installed_version(id).or(listed.map(|(_, p)| p.latest)).unwrap_or(Version::new(0, 0, 0)),
+        ),
     })
 }

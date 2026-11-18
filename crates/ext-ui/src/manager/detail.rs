@@ -4,7 +4,8 @@ use super::{
     widgets::{action_button, badge, callout, icon, picture, section, toned, weak},
 };
 use craft_ext_core::version::VersionReq;
-use craft_ext_manager::{Action, AppPanel, Detail, Look, Model, Tone, VersionRow, Word, category_word};
+use craft_ext_manager::{Action, AppPanel, Detail, Look, Model, Process, Tone, VersionRow, Word, category_word};
+use craft_ext_store::store::Runnable;
 use egui::{RichText, ScrollArea, Ui};
 
 pub(crate) const DETAIL_ICON: f32 = 56.0;
@@ -131,7 +132,9 @@ fn permissions(ui: &mut Ui, d: &Detail, words: &dyn Words) {
             }
         });
         if let Some(why) = &p.why {
-            ui.indent(("why", p.permission.to_string()), |ui| ui.label(weak(ui, format!("{}: “{why}”", words.word(Word::LabelAuthorSays))).italics().small()));
+            ui.indent(("why", p.permission.to_string()), |ui| {
+                ui.label(weak(ui, format!("{}: “{why}”", words.word(Word::LabelAuthorSays))).italics().small())
+            });
         }
     }
     for warning in &d.permission_warnings {
@@ -151,7 +154,29 @@ fn app_panel(ui: &mut Ui, d: &Detail, p: &AppPanel, words: &dyn Words, actions: 
             if let Some(req) = p.pin {
                 badge(ui, format!("{} {req}", words.word(Word::LabelPinned)), Tone::Info);
             }
+            let process = match p.process {
+                Process::Running { pid } => format!("{} · {pid}", words.word(Word::ProcessRunning)),
+                other => words.word(other.word()),
+            };
+            let tone = match p.process {
+                Process::Running { .. } => Tone::Good,
+                Process::Idle => Tone::Neutral,
+                Process::Stopped | Process::Crashed => Tone::Warn,
+            };
+            badge(ui, process, tone);
         });
+        match &p.runs {
+            Some(Runnable::Runs) => ui.label(toned(ui, words.word(Word::RunsHere), Tone::Good).small()),
+            Some(Runnable::DoesNotRun(why)) => ui.label(toned(ui, format!("{}: {why}", words.word(Word::RunsNotHere)), Tone::Warn).small()),
+            Some(Runnable::Damaged(why)) => ui.label(toned(ui, format!("{}: {why}", words.word(Word::RunsDamaged)), Tone::Bad).small()),
+            None => ui.label(""),
+        };
+        if let Some(consent) = &p.consent {
+            ui.label(weak(ui, format!("{} {} · {}", words.word(Word::LabelApproved), consent.version, consent.risk.label())).small());
+            if let Some(disclaimer) = &consent.disclaimer {
+                ui.label(toned(ui, disclaimer, Tone::Warn).small());
+            }
+        }
         if let Some(q) = &p.quarantine {
             ui.label(toned(ui, words.word(Word::ProblemQuarantined), Tone::Warn));
             ui.label(weak(ui, &q.reason).small());
@@ -172,8 +197,24 @@ fn app_panel(ui: &mut Ui, d: &Detail, p: &AppPanel, words: &dyn Words, actions: 
                 let text = if g.required { format!("{} · {}", g.sentence, words.word(Word::PermissionRequired)) } else { g.sentence.clone() };
                 if ui.checkbox(&mut on, text).changed() {
                     let permission = g.permission.clone();
-                    actions.push(if on { Action::Grant { id: id.clone(), app: app.clone(), permission } } else { Action::Revoke { id: id.clone(), app: app.clone(), permission } });
+                    actions.push(if on {
+                        Action::Grant { id: id.clone(), app: app.clone(), permission }
+                    } else {
+                        Action::Revoke { id: id.clone(), app: app.clone(), permission }
+                    });
                 }
+            }
+        }
+        if !p.crashes.is_empty() {
+            section(ui, words.word(Word::SectionCrashes));
+            for crash in &p.crashes {
+                ui.label(toned(ui, format!("{} · {}", crash.version, crash.reason), Tone::Warn).small());
+            }
+        }
+        if !p.activity.is_empty() {
+            section(ui, words.word(Word::SectionActivity));
+            for op in &p.activity {
+                ui.label(weak(ui, op).small().monospace());
             }
         }
         if p.full_access {
@@ -234,7 +275,8 @@ fn versions(ui: &mut Ui, d: &Detail, words: &dyn Words, actions: &mut Vec<Action
                 ui.label(weak(ui, &v.published).small());
             }
             for app in &v.active_in {
-                let text = if d.apps.len() > 1 { format!("{} · {}", words.word(Word::LabelActive), words.app(app)) } else { words.word(Word::LabelActive) };
+                let text =
+                    if d.apps.len() > 1 { format!("{} · {}", words.word(Word::LabelActive), words.app(app)) } else { words.word(Word::LabelActive) };
                 badge(ui, text, Tone::Good);
             }
             if v.attestation.as_ref().is_some_and(|a| a.verified) {
@@ -247,7 +289,11 @@ fn versions(ui: &mut Ui, d: &Detail, words: &dyn Words, actions: &mut Vec<Action
             ui.label(&v.changelog);
         }
         for p in d.apps.iter().filter(|p| p.active.is_some() && v.usable_in.contains(&p.app) && !v.active_in.contains(&p.app)) {
-            let text = if d.apps.len() > 1 { format!("{} · {}", words.word(Word::ActionRollback), words.app(&p.app)) } else { words.word(Word::ActionRollback) };
+            let text = if d.apps.len() > 1 {
+                format!("{} · {}", words.word(Word::ActionRollback), words.app(&p.app))
+            } else {
+                words.word(Word::ActionRollback)
+            };
             if ui.small_button(text).clicked() {
                 actions.push(Action::Rollback { id: d.id.clone(), app: p.app.clone(), version: v.version });
             }

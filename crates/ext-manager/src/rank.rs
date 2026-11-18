@@ -124,6 +124,7 @@ pub(crate) struct View<'a> {
     pub snapshot: &'a Snapshot,
     pub config: &'a Config,
     pub flows: &'a BTreeMap<ExtensionId, Flow>,
+    pub runtime: &'a BTreeMap<AppId, crate::Runtime>,
 }
 
 impl<'a> View<'a> {
@@ -201,7 +202,9 @@ impl<'a> View<'a> {
         if self.newest_installed(e.id).is_none() {
             return Primary::Install;
         }
-        let set_up = self.scope().is_none_or(|app| self.snapshot.state.apps.get(app).and_then(|a| a.get(e.id)).is_some_and(|a| a.active.is_some() && !a.enabled.is_empty()));
+        let set_up = self.scope().is_none_or(|app| {
+            self.snapshot.state.apps.get(app).and_then(|a| a.get(e.id)).is_some_and(|a| a.active.is_some() && !a.enabled.is_empty())
+        });
         if set_up { Primary::Open } else { Primary::SetUp }
     }
 
@@ -252,7 +255,9 @@ impl<'a> View<'a> {
         let by_name = |a: &Row, b: &Row| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id));
         match q.sort {
             Sort::Relevance => scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| by_name(&a.1, &b.1))),
-            Sort::Popular => scored.sort_by(|a, b| b.1.downloads.cmp(&a.1.downloads).then(b.1.stars.cmp(&a.1.stars)).then_with(|| by_name(&a.1, &b.1))),
+            Sort::Popular => {
+                scored.sort_by(|a, b| b.1.downloads.cmp(&a.1.downloads).then(b.1.stars.cmp(&a.1.stars)).then_with(|| by_name(&a.1, &b.1)))
+            }
             Sort::RecentlyUpdated => scored.sort_by(|a, b| b.1.updated.cmp(&a.1.updated).then_with(|| by_name(&a.1, &b.1))),
             Sort::Name => scored.sort_by(|a, b| by_name(&a.1, &b.1)),
         }

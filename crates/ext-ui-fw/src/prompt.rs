@@ -34,7 +34,7 @@ impl PromptState {
     fn take(&mut self, effects: Vec<Effect>) {
         self.prompt.record(effects.into_iter().filter_map(|e| match e {
             Effect::Notice(n) => Some(n),
-            Effect::Changed | Effect::OpenSetup(_) | Effect::CloseSetup(_) | Effect::OpenUrl(_) => None,
+            Effect::Changed | Effect::OpenSetup(_) | Effect::CloseSetup(_) | Effect::OpenUrl(_) | Effect::Runtime(_) => None,
         }));
     }
 }

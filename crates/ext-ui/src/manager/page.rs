@@ -3,7 +3,9 @@ use super::{
     look::Words,
     widgets::{action_button, badge, callout, empty, icon, nav_item, skeleton, toned, weak},
 };
-use craft_ext_manager::{Action, Config, Filters, Flow, Look, Model, Press, Primary, Problem, ProblemKind, Row, Sort, Step, Tab, Tone, Word, category_word};
+use craft_ext_manager::{
+    Action, Config, Filters, Flow, Look, Model, Press, Primary, Problem, ProblemKind, Row, Sort, Step, Tab, Tone, Word, category_word,
+};
 use egui::{Align, Frame, Layout, Margin, Rect, RichText, ScrollArea, Sense, Stroke, Ui, UiBuilder, vec2};
 
 pub(crate) const SIDEBAR_WIDTH: f32 = 168.0;
@@ -38,6 +40,10 @@ impl PluginManager {
         self.session.model.apply(Action::InstallFile { path, app: None });
     }
 
+    pub fn take_runtime_commands(&mut self) -> Vec<craft_ext_manager::RuntimeCommand> {
+        std::mem::take(&mut self.session.commands)
+    }
+
     pub fn model(&self) -> &Model {
         &self.session.model
     }
@@ -62,7 +68,9 @@ impl PluginManager {
         if rest.width() + SIDEBAR_WIDTH >= SPLIT_FROM {
             let list = rest.with_max_x(rest.right() - DETAIL_WIDTH - GAP);
             let pane = rest.with_min_x(list.right() + GAP);
-            ui.scope_builder(UiBuilder::new().max_rect(list).id_salt("craft-plugin-list"), |ui| main(ui, model, &mut self.search, words, &mut actions, &mut self.install_file));
+            ui.scope_builder(UiBuilder::new().max_rect(list).id_salt("craft-plugin-list"), |ui| {
+                main(ui, model, &mut self.search, words, &mut actions, &mut self.install_file)
+            });
             ui.painter().vline(list.right() + GAP / 2.0, full.y_range(), ui.visuals().widgets.noninteractive.bg_stroke);
             ui.scope_builder(UiBuilder::new().max_rect(pane).id_salt("craft-plugin-detail"), |ui| match model.detail() {
                 Some(d) => detail::pane(ui, model, d, words, &mut actions),
@@ -78,7 +86,9 @@ impl PluginManager {
                 }
             });
         } else {
-            ui.scope_builder(UiBuilder::new().max_rect(rest).id_salt("craft-plugin-list"), |ui| main(ui, model, &mut self.search, words, &mut actions, &mut self.install_file));
+            ui.scope_builder(UiBuilder::new().max_rect(rest).id_salt("craft-plugin-list"), |ui| {
+                main(ui, model, &mut self.search, words, &mut actions, &mut self.install_file)
+            });
         }
         ui.advance_cursor_after_rect(full);
         self.session.apply(actions, &ctx, words);
@@ -99,6 +109,26 @@ fn sidebar(ui: &mut Ui, model: &Model, words: &dyn Words, actions: &mut Vec<Acti
             actions.push(Action::SetTab(tab));
         }
         ui.add_space(2.0);
+    }
+    ui.add_space(12.0);
+    runtime_controls(ui, model, words, actions);
+}
+
+fn runtime_controls(ui: &mut Ui, model: &Model, words: &dyn Words, actions: &mut Vec<Action>) {
+    let apps = &model.config().apps;
+    if apps.iter().any(|t| model.runtime(&t.app).is_some_and(|r| r.halted)) {
+        ui.label(toned(ui, words.word(Word::PluginsStopped), Tone::Warn).small());
+        if action_button(ui, words.word(Word::ActionResumeAll), Look::Secondary).clicked() {
+            actions.push(Action::ResumeAll);
+        }
+    } else if action_button(ui, words.word(Word::ActionStopAll), Look::Secondary).clicked() {
+        actions.push(Action::StopAll);
+    }
+    for t in apps {
+        let stopped = model.snapshot().state.apps.get(&t.app).is_some_and(|a| a.values().any(|s| s.quarantine.is_some()));
+        if stopped && action_button(ui, words.word(Word::ActionResetQuarantine), Look::Secondary).clicked() {
+            actions.push(Action::ResetQuarantines { app: t.app.clone() });
+        }
     }
 }
 

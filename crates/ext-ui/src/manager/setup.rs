@@ -2,6 +2,7 @@ use super::{
     look::{Words, tone_color},
     widgets::{action_button, badge, callout, section, toned, weak},
 };
+use craft_ext_core::risk::Risk;
 use craft_ext_manager::{Action, Look, Setup, Tone, Word};
 use egui::{Context, Id, Modal, RichText, ScrollArea};
 
@@ -15,6 +16,18 @@ pub(crate) fn sheet(ctx: &Context, setup: &Setup, words: &dyn Words) -> Vec<Acti
         ui.label(weak(ui, words.word(Word::SetupTitle)).small());
         ui.heading(&setup.name);
         ui.label(weak(ui, format!("{} {} · {}", words.word(Word::LabelVersion), setup.version, words.app(&setup.app))));
+        ui.label(weak(ui, format!("{}: {}", words.word(Word::SetupPackage), setup.sha256)).small().monospace());
+        ui.add_space(4.0);
+        let risk = match setup.risk {
+            Risk::Low => Tone::Neutral,
+            Risk::Medium => Tone::Info,
+            Risk::High => Tone::Warn,
+            Risk::Full => Tone::Bad,
+        };
+        callout(ui, risk, format!("{}: {}", words.word(Word::SetupRisk), setup.risk.label()), Some(setup.risk.sentence()));
+        if let Some(disclaimer) = setup.disclaimer {
+            callout(ui, Tone::Warn, disclaimer, None);
+        }
         ui.add_space(4.0);
         ScrollArea::vertical().max_height(ctx.content_rect().height() * 0.6).auto_shrink([false, true]).show(ui, |ui| {
             if !setup.dependencies.is_empty() {
@@ -39,7 +52,7 @@ pub(crate) fn sheet(ctx: &Context, setup: &Setup, words: &dyn Words) -> Vec<Acti
                 for p in &setup.permissions {
                     ui.horizontal_wrapped(|ui| {
                         let mut on = p.on;
-                        if ui.checkbox(&mut on, &p.sentence).changed() {
+                        if ui.add_enabled(!p.required, egui::Checkbox::new(&mut on, &p.sentence)).changed() {
                             actions.push(Action::SetupPermission { id: id.clone(), permission: p.permission.clone(), on });
                         }
                         if p.required {
@@ -49,7 +62,9 @@ pub(crate) fn sheet(ctx: &Context, setup: &Setup, words: &dyn Words) -> Vec<Acti
                         }
                     });
                     if let Some(why) = &p.why {
-                        ui.indent(("why", p.permission.to_string()), |ui| ui.label(weak(ui, format!("{}: “{why}”", words.word(Word::LabelAuthorSays))).italics().small()));
+                        ui.indent(("why", p.permission.to_string()), |ui| {
+                            ui.label(weak(ui, format!("{}: “{why}”", words.word(Word::LabelAuthorSays))).italics().small())
+                        });
                     }
                 }
             }
@@ -73,7 +88,7 @@ pub(crate) fn sheet(ctx: &Context, setup: &Setup, words: &dyn Words) -> Vec<Acti
         let blocker = setup.blocker();
         match blocker {
             Some(word) => ui.label(toned(ui, words.word(word), Tone::Warn)),
-            None => ui.label(weak(ui, words.word(Word::SetupNothingChanges)).small()),
+            None => ui.label(weak(ui, words.word(Word::SetupOneApproval)).small()),
         };
         ui.add_space(6.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

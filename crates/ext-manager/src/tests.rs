@@ -6,7 +6,6 @@ use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{Value, json};
 use std::{
     io::Write as _,
-
     time::{Duration, Instant},
 };
 
@@ -93,7 +92,8 @@ impl Fixture {
     }
 
     fn model_for(&self, apps: &[&str]) -> Model {
-        let targets = apps.iter().map(|a| AppTarget { app: AppId::new(a).unwrap(), provided: Provided::new(&[("effectcraft.session", 1, 1)]) }).collect();
+        let targets =
+            apps.iter().map(|a| AppTarget { app: AppId::new(a).unwrap(), provided: Provided::new(&[("effectcraft.session", 1, 1)]) }).collect();
         let mut config = Config::new(self.store_root(), targets, PLATFORM).with_test_key(hex::encode(self.key.verifying_key().as_bytes()));
         config.catalogue_base = format!("file://{}/", self.remote().display());
         let mut m = Model::new(config);
@@ -151,7 +151,12 @@ fn searchable() -> Fixture {
             row("io.github.alice.haze", "Haze", "alice", json!({"description":"A soft glow over everything"})),
             row("io.github.alice.bloom", "Bloom", "alice", json!({"tags":["glow"],"downloads":{"count":5000,"date":"2026-11-16"}})),
             row("io.github.alice.glow", "Glow", "alice", json!({"updated":"2026-10-01"})),
-            row("io.github.alice.soft", "Soft Light", "alice", json!({"summary":"Adds glow to highlights","categories":["color-looks"],"updated":"2026-11-10"})),
+            row(
+                "io.github.alice.soft",
+                "Soft Light",
+                "alice",
+                json!({"summary":"Adds glow to highlights","categories":["color-looks"],"updated":"2026-11-10"}),
+            ),
             row("io.github.alice.grain", "Grain", "alice", json!({"categories":["effects-filters"],"downloads":{"count":90,"date":"2026-11-16"}})),
             row("com.artcraft.titles", "Titles", "artcraft", json!({"categories":["text-titles"],"updated":"2026-11-12"})),
         ],
@@ -245,12 +250,14 @@ fn install_from_file_opens_setup_and_confirm_turns_it_on() {
             sentence: "Read the clipboard when you use it".into(),
             why: Some("Pastes colours".into()),
             required: true,
-            on: false
+            on: true
         }]
     );
-    assert_eq!(setup.blocker(), Some(Word::SetupGrantRequired));
-    assert_eq!(notices(&m.apply(Action::ConfirmSetup { id: plugin.clone() })), vec![(Word::SetupGrantRequired, "Test 1.0.0".to_string())]);
-    m.apply(Action::SetupPermission { id: plugin.clone(), permission: Permission::parse("clipboard.read").unwrap(), on: true });
+    assert_eq!((setup.tier, setup.risk, setup.risk.label()), (Tier::Local, craft_ext_core::risk::Risk::Medium, "Medium risk"));
+    assert_eq!(setup.disclaimer, craft_ext_core::risk::disclaimer(craft_ext_core::risk::Risk::Medium, Tier::Local));
+    assert_eq!(setup.sha256, m.snapshot().state.packages[&plugin].releases[&Version::new(1, 0, 0)].sha256);
+    m.apply(Action::SetupPermission { id: plugin.clone(), permission: Permission::parse("clipboard.read").unwrap(), on: false });
+    assert!(m.setup(&plugin).unwrap().permissions[0].on, "required access cannot be unticked");
     assert_eq!(m.setup(&plugin).unwrap().blocker(), None);
     let confirm = m.apply(Action::ConfirmSetup { id: plugin.clone() });
     assert_eq!(confirm, vec![Effect::CloseSetup(plugin.clone()), Effect::Changed]);
@@ -260,6 +267,16 @@ fn install_from_file_opens_setup_and_confirm_turns_it_on() {
     assert_eq!(m.flow(&plugin), None);
     let setup = &m.snapshot().state.apps[&app()][&plugin];
     assert_eq!((setup.active, setup.enabled.iter().cloned().collect::<Vec<_>>()), (Some(Version::new(1, 0, 0)), vec!["run".to_string()]));
+    let consent = setup.consent.as_ref().unwrap();
+    assert_eq!(
+        (consent.version, consent.tier, consent.risk, consent.disclaimer.as_deref()),
+        (
+            Version::new(1, 0, 0),
+            Tier::Local,
+            craft_ext_core::risk::Risk::Medium,
+            craft_ext_core::risk::disclaimer(craft_ext_core::risk::Risk::Medium, Tier::Local)
+        )
+    );
     m.apply(Action::SetTab(Tab::Installed));
     assert_eq!(m.rows()[0].primary, Primary::Open);
     assert_eq!(m.rows()[0].badges, vec![Badge::Tier(Tier::Local)]);
@@ -330,7 +347,7 @@ fn unclean_exit_and_pending_consent_are_problems() {
     assert_eq!(m.problems()[1].action(), Some(Action::TurnOffAfterCrash { id: plugin.clone(), app: app() }));
     assert_eq!(m.apply(Action::SetUp { id: plugin.clone(), app: app() })[0], Effect::OpenSetup(plugin.clone()));
     assert_eq!(m.setup(&plugin).unwrap().version, Version::new(2, 0, 0));
-    assert_eq!(m.setup(&plugin).unwrap().permissions.iter().map(|p| p.on).collect::<Vec<_>>(), vec![false]);
+    assert_eq!(m.setup(&plugin).unwrap().permissions.iter().map(|p| p.on).collect::<Vec<_>>(), vec![true]);
     assert_eq!(m.apply(Action::Cancel { id: plugin.clone() }), vec![Effect::CloseSetup(plugin.clone()), Effect::Changed]);
 }
 
@@ -351,7 +368,11 @@ fn a_contribution_that_cannot_load_is_a_problem_until_the_app_reports_it_fixed()
         }]
     );
     assert_eq!(m.count(Tab::Problems), 1);
-    assert_eq!(m.set_load_problems(app(), vec![(plugin, "Glow: no native helper for this computer".into())]), vec![], "an unchanged report is not a change");
+    assert_eq!(
+        m.set_load_problems(app(), vec![(plugin, "Glow: no native helper for this computer".into())]),
+        vec![],
+        "an unchanged report is not a change"
+    );
     m.set_load_problems(app(), vec![]);
     assert_eq!(m.problems(), &[]);
 }
@@ -413,7 +434,8 @@ fn rollback_to_an_installed_version_needs_no_new_consent() {
     assert_eq!(notices(&settle(&mut m)), vec![(Word::NoticeRolledBack, "Test 1.0.0".to_string())]);
     assert_eq!(m.snapshot().state.apps[&app()][&plugin].active, Some(Version::new(1, 0, 0)));
     m.apply(Action::Select(Some(plugin.clone())));
-    let versions: Vec<(Version, bool, Vec<AppId>)> = m.detail().unwrap().versions.iter().map(|v| (v.version, v.installed, v.active_in.clone())).collect();
+    let versions: Vec<(Version, bool, Vec<AppId>)> =
+        m.detail().unwrap().versions.iter().map(|v| (v.version, v.installed, v.active_in.clone())).collect();
     assert_eq!(versions, vec![(Version::new(1, 1, 0), true, vec![]), (Version::new(1, 0, 0), true, vec![app()])]);
 }
 
@@ -436,8 +458,13 @@ fn detail_shows_listing_versions_attestation_and_native_warning() {
         "changelog":"First release","attestation":{"verified":true,"signer_workflow":".github/workflows/release.yml","source_commit":"c".repeat(40)}});
     let (sha, size) = f.package_file("io.github.alice.native", json!([release]));
     f.publish(
-        vec![row("io.github.alice.native", "Native Helper", "alice", json!({"native":true,"file_sha256":sha,"file_size":size,"description":"Long text",
-            "homepage":"https://alice.example","categories":["utilities"]}))],
+        vec![row(
+            "io.github.alice.native",
+            "Native Helper",
+            "alice",
+            json!({"native":true,"file_sha256":sha,"file_size":size,"description":"Long text",
+            "homepage":"https://alice.example","categories":["utilities"]}),
+        )],
         json!({}),
     );
     let mut m = f.model();
@@ -446,14 +473,20 @@ fn detail_shows_listing_versions_attestation_and_native_warning() {
     assert!(m.detail().unwrap().versions_loading);
     settle(&mut m);
     let d = m.detail().unwrap();
-    assert_eq!((d.name.as_str(), d.description.as_str(), d.vendor.as_str(), d.homepage.as_deref()), ("Native Helper", "Long text", "Alice", Some("https://alice.example")));
+    assert_eq!(
+        (d.name.as_str(), d.description.as_str(), d.vendor.as_str(), d.homepage.as_deref()),
+        ("Native Helper", "Long text", "Alice", Some("https://alice.example"))
+    );
     assert_eq!(d.badges, vec![Badge::Tier(Tier::Community), Badge::NativeFull, Badge::BuiltFromSource]);
     assert_eq!(d.native, Some(NativeWarning::FullAccess));
     assert_eq!(d.native.unwrap().word().english(), "This plugin runs its own program with full access to your computer, outside the plugin sandbox.");
     assert_eq!(d.versions.len(), 1);
     assert_eq!((d.versions[0].changelog.as_str(), d.versions[0].usable_in.clone()), ("First release", vec![app()]));
     assert_eq!(d.versions[0].attestation.as_ref().map(|a| a.signer_workflow.as_str()), Some(".github/workflows/release.yml"));
-    assert_eq!(d.report_url, "https://github.com/arnav-hiwarkar/craft-plugins/issues/new?template=report.yml&plugin=io.github.alice.native&version=1.0.0");
+    assert_eq!(
+        d.report_url,
+        "https://github.com/arnav-hiwarkar/craft-plugins/issues/new?template=report.yml&plugin=io.github.alice.native&version=1.0.0"
+    );
     assert_eq!(m.rows()[0].primary, Primary::Install);
 }
 
@@ -495,7 +528,15 @@ fn the_catalogue_is_read_once_per_change_not_per_poll() {
 
 #[test]
 fn badges_problems_warnings_and_buttons_each_carry_one_tone() {
-    let badges = [Badge::Tier(Tier::Official), Badge::Tier(Tier::Verified), Badge::Tier(Tier::Community), Badge::Tier(Tier::Local), Badge::NativeFull, Badge::NativeRestricted, Badge::Featured];
+    let badges = [
+        Badge::Tier(Tier::Official),
+        Badge::Tier(Tier::Verified),
+        Badge::Tier(Tier::Community),
+        Badge::Tier(Tier::Local),
+        Badge::NativeFull,
+        Badge::NativeRestricted,
+        Badge::Featured,
+    ];
     assert_eq!(badges.map(Badge::tone), [Tone::Accent, Tone::Good, Tone::Neutral, Tone::Warn, Tone::Bad, Tone::Warn, Tone::Info]);
     let primaries = [Primary::Install, Primary::Update(Version::new(2, 0, 0)), Primary::SetUp, Primary::Open, Primary::Working];
     assert_eq!(primaries.map(Primary::look), [Look::Primary, Look::Primary, Look::Primary, Look::Secondary, Look::Busy]);
@@ -568,7 +609,10 @@ fn a_project_status_has_one_word_one_tone_and_at_most_one_fix() {
         Status::Downloadable,
         Status::Unavailable { reason: "withdrawn".into() },
     ];
-    assert_eq!(statuses.each_ref().map(|s| project_word(s).english()), ["Ready", "Installed, needs setting up", "Needs another version", "Available to download", "Not available"]);
+    assert_eq!(
+        statuses.each_ref().map(|s| project_word(s).english()),
+        ["Ready", "Installed, needs setting up", "Needs another version", "Available to download", "Not available"]
+    );
     assert_eq!(statuses.each_ref().map(project_tone), [Tone::Good, Tone::Info, Tone::Warn, Tone::Info, Tone::Bad]);
     let install = Some((Word::ActionInstall, Action::InstallMissing { app: app(), refs: vec![grain.clone()] }));
     assert_eq!(
@@ -600,4 +644,68 @@ fn the_project_prompt_offers_install_all_for_listed_plugins_only() {
     p.skip(b.id.clone());
     assert_eq!(p.finish(false), PromptOutcome { skipped: vec![b.id.clone()], open_without: false });
     assert_eq!(p.finish(true), PromptOutcome { skipped: vec![a.id, b.id, gone.id], open_without: true });
+}
+
+#[test]
+fn a_widening_update_waits_until_its_sheet_is_approved() {
+    let f = Fixture::new();
+    let plugin = installed(&f, "1.0.0", &[]);
+    let store = Store::at(f.store_root());
+    store.install_bytes(&archive("io.github.alice.test", "2.0.0", &["clipboard.read"], false), Tier::Community, catalogue_origin()).unwrap();
+    store.set_active(&app(), &plugin, Version::new(2, 0, 0)).unwrap();
+    let mut m = f.model();
+    let saved = &m.snapshot().state.apps[&app()][&plugin];
+    assert_eq!((saved.active, saved.pending), (Some(Version::new(1, 0, 0)), Some(Version::new(2, 0, 0))));
+    m.apply(Action::SetUp { id: plugin.clone(), app: app() });
+    let setup = m.setup(&plugin).unwrap();
+    assert_eq!((setup.version, setup.tier, setup.disclaimer.is_some()), (Version::new(2, 0, 0), Tier::Community, true));
+    m.apply(Action::ConfirmSetup { id: plugin.clone() });
+    assert_eq!(notices(&settle(&mut m)).into_iter().map(|(w, _)| w).collect::<Vec<_>>(), vec![Word::NoticeSetUp]);
+    let saved = &m.snapshot().state.apps[&app()][&plugin];
+    assert_eq!(
+        (saved.active, saved.pending, saved.consent.as_ref().map(|c| c.version)),
+        (Some(Version::new(2, 0, 0)), None, Some(Version::new(2, 0, 0)))
+    );
+    assert!(saved.grants.contains(&Permission::parse("clipboard.read").unwrap()));
+}
+
+#[test]
+fn the_manager_shows_runtime_state_and_stops_resets_and_lists_where_plugins_run() {
+    let f = Fixture::new();
+    let plugin = installed(&f, "1.0.0", &[]);
+    let mut m = f.model();
+    m.apply(Action::Select(Some(plugin.clone())));
+    let panel = &m.detail().unwrap().apps[0];
+    assert_eq!((panel.runs.clone(), panel.process), (Some(craft_ext_store::store::Runnable::Runs), Process::Idle));
+    let crash = Crash { id: plugin.clone(), version: Version::new(1, 0, 0), reason: "the plugin process ended".into(), at: 7 };
+    let report = Runtime {
+        halted: false,
+        running: vec![(plugin.clone(), 42)],
+        activity: vec![
+            Activity { id: plugin.clone(), op: "app.document.read".into() },
+            Activity { id: plugin.clone(), op: "app.document.edit".into() },
+        ],
+        crashes: vec![crash.clone()],
+    };
+    assert_eq!(m.set_runtime(app(), report.clone()), vec![Effect::Changed]);
+    assert_eq!(m.set_runtime(app(), report.clone()), vec![]);
+    let panel = &m.detail().unwrap().apps[0];
+    assert_eq!(panel.process, Process::Running { pid: 42 });
+    assert_eq!(panel.process.word().english(), "Running");
+    assert_eq!(panel.activity, vec!["app.document.edit".to_string(), "app.document.read".to_string()]);
+    assert_eq!(panel.crashes, vec![crash]);
+    assert_eq!(m.apply(Action::StopAll), vec![Effect::Runtime(RuntimeCommand::StopAll)]);
+    m.set_runtime(app(), Runtime { halted: true, ..report });
+    assert_eq!(m.detail().unwrap().apps[0].process, Process::Stopped);
+    assert_eq!(m.apply(Action::ResumeAll), vec![Effect::Runtime(RuntimeCommand::Resume)]);
+    Store::at(f.store_root()).quarantine(&app(), &plugin, Version::new(1, 0, 0), "stopped after 3 failures in a row").unwrap();
+    wait_until(&mut m, |m| m.detail().is_some_and(|d| d.apps[0].quarantine.is_some()));
+    assert_eq!(
+        m.detail().unwrap().apps[0].runs,
+        Some(craft_ext_store::store::Runnable::DoesNotRun("stopped after a problem: stopped after 3 failures in a row".into()))
+    );
+    m.apply(Action::ResetQuarantines { app: app() });
+    settle(&mut m);
+    wait_until(&mut m, |m| m.detail().is_some_and(|d| d.apps[0].quarantine.is_none()));
+    assert_eq!(m.detail().unwrap().apps[0].runs, Some(craft_ext_store::store::Runnable::Runs));
 }

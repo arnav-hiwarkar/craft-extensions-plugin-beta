@@ -1,7 +1,7 @@
 //! One management facade; project inspection never changes installation or consent.
 use crate::{
     catalogue::Catalogue,
-    state::Origin,
+    state::{Consent, Origin},
     store::{Installed, Result, Store, error},
 };
 use craft_ext_core::{
@@ -11,10 +11,12 @@ use craft_ext_core::{
     manifest::{Compat, Manifest},
     permission::{Permission, warnings},
     project::{self, PluginRef},
+    risk::{Risk, disclaimer},
     tier::Tier,
     version::{Version, VersionReq},
 };
-use std::path::Path;
+use serde::Serialize;
+use std::{collections::BTreeSet, path::Path};
 pub struct Manager {
     pub store: Store,
     pub app: Option<AppId>,
@@ -22,13 +24,30 @@ pub struct Manager {
     pub platform: String,
     pub catalogue_base: String,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct PermissionSheet {
+    pub version: Version,
+    pub sha256: String,
+    pub tier: Tier,
+    pub risk: Risk,
+    pub risk_sentence: &'static str,
+    pub disclaimer: Option<&'static str>,
     pub required: Vec<(Permission, String)>,
     pub optional: Vec<(Permission, String)>,
     pub warnings: Vec<String>,
     pub why: std::collections::BTreeMap<String, String>,
     pub native: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Approval {
+    pub version: Version,
+    pub contributions: BTreeSet<String>,
+    pub grants: BTreeSet<Permission>,
+    pub full_access: bool,
+}
+pub fn terms(m: &Manifest, tier: Tier) -> (Risk, Option<&'static str>) {
+    let risk = craft_ext_core::manifest::v2::Manifest::from(m.clone()).risk();
+    (risk, disclaimer(risk, tier))
 }
 pub type InstallResult = (Installed, Compat, PermissionSheet, Vec<(ExtensionId, Version)>);
 pub type Update = (ExtensionId, Version, Version, bool);
@@ -103,9 +122,9 @@ impl Manager {
             Compat::Compatible
         }
     }
-    fn sheet(&self, m: &Manifest) -> PermissionSheet {
-        let mut req = std::collections::BTreeSet::new();
-        let mut opt = std::collections::BTreeSet::new();
+    fn sheet(&self, m: &Manifest, tier: Tier, sha256: &str) -> PermissionSheet {
+        let mut req = BTreeSet::new();
+        let mut opt = BTreeSet::new();
         for c in &m.contributions {
             if self.app.as_ref().is_none_or(|a| c.apps.is_empty() || c.apps.contains(a)) {
                 req.extend(c.permissions.clone());
@@ -114,25 +133,89 @@ impl Manager {
         }
         opt.retain(|p| !req.contains(p));
         let all = req.iter().chain(opt.iter()).cloned().collect::<Vec<_>>();
+        let sentences = |set: BTreeSet<Permission>| {
+            set.into_iter()
+                .map(|p| {
+                    let sentence = p.sentence();
+                    (p, sentence)
+                })
+                .collect()
+        };
+        let (risk, disclaimer) = terms(m, tier);
         PermissionSheet {
-            required: req
-                .into_iter()
-                .map(|p| {
-                    let s = p.sentence();
-                    (p, s)
-                })
-                .collect(),
-            optional: opt
-                .into_iter()
-                .map(|p| {
-                    let s = p.sentence();
-                    (p, s)
-                })
-                .collect(),
+            version: m.version,
+            sha256: sha256.to_string(),
+            tier,
+            risk,
+            risk_sentence: risk.sentence(),
+            disclaimer,
+            required: sentences(req),
+            optional: sentences(opt),
             warnings: warnings(&all),
             why: m.why.clone(),
             native: m.is_native(),
         }
+    }
+    pub fn setup_sheet(&self, id: &ExtensionId) -> Result<PermissionSheet> {
+        let s = self.store.state()?;
+        let p = s.packages.get(id).ok_or_else(|| error("that plugin is not installed"))?;
+        let setup = self.app.as_ref().and_then(|a| s.apps.get(a)).and_then(|a| a.get(id));
+        let v = setup
+            .and_then(|a| a.pending.or(a.active))
+            .or_else(|| p.releases.keys().next_back().copied())
+            .ok_or_else(|| error("no installed releases"))?;
+        let r = p.releases.get(&v).ok_or_else(|| error(format!("release {v} is missing from the store; reinstall it")))?;
+        Ok(self.sheet(&self.store.manifest(&s, id, v)?, r.tier, &r.sha256))
+    }
+    pub fn approve(&self, id: &ExtensionId, a: &Approval) -> Result<Consent> {
+        let app = self.app()?;
+        let s = self.store.state()?;
+        let r = s.packages.get(id).and_then(|p| p.releases.get(&a.version)).ok_or_else(|| error("that release is not installed"))?;
+        let m = self.store.manifest(&s, id, a.version)?;
+        if let Compat::Incompatible { reasons } = self.compat(&m) {
+            return Err(error(reasons.join("; ")));
+        }
+        if a.contributions.is_empty() {
+            return Err(error("choose at least one part to turn on"));
+        }
+        for c in &a.contributions {
+            let contribution = m.contributions_for(app).find(|x| &x.id == c).ok_or_else(|| error(format!("{c} is unavailable in this app")))?;
+            if let Some((_, reason)) = self.provided.unsupported.iter().find(|(kind, _)| *kind == contribution.kind) {
+                return Err(error(reason));
+            }
+            if let Some(reason) = contribution.contract.check(&self.provided) {
+                return Err(error(reason));
+            }
+        }
+        let (required, optional) = m.permissions_for(app, |c| a.contributions.contains(c));
+        if let Some(p) = required.iter().find(|p| !a.grants.iter().any(|g| g.covers(p))) {
+            return Err(error(format!("the approval must grant {p}")));
+        }
+        if let Some(p) = a.grants.iter().find(|g| !required.contains(g) && !optional.contains(g)) {
+            return Err(error(format!("{p} is not asked for by the chosen parts")));
+        }
+        if !a.full_access && a.contributions.iter().any(|c| m.contribution(c).is_some_and(|c| m.needs_native(c))) {
+            return Err(error("approve full access to run its own program"));
+        }
+        let (risk, disclaimer) = terms(&m, r.tier);
+        let consent = Consent {
+            version: a.version,
+            sha256: r.sha256.clone(),
+            tier: r.tier,
+            risk,
+            disclaimer: disclaimer.map(String::from),
+            at: crate::store::now(),
+        };
+        self.store.set_active(app, id, a.version)?;
+        let mut setup = self.store.state()?.apps.get(app).and_then(|x| x.get(id)).cloned().unwrap_or_default();
+        setup.active = Some(a.version);
+        setup.pending = None;
+        setup.enabled = a.contributions.clone();
+        setup.grants = a.grants.clone();
+        setup.full_access = a.full_access && m.is_native();
+        setup.consent = Some(consent.clone());
+        self.store.restore_setup(app, id, Some(setup))?;
+        Ok(consent)
     }
     #[cfg(feature = "net")]
     fn package(&self, id: &ExtensionId) -> Result<PackageFile> {
@@ -273,7 +356,7 @@ impl Manager {
                 self.store.install_bytes(&bytes, index.tier_of(dep), Origin::Catalogue { vendor: row.vendor.clone(), repo: row.repo.clone() })?;
             if dep == id {
                 let compat = self.compat(&installed.manifest);
-                let sheet = self.sheet(&installed.manifest);
+                let sheet = self.sheet(&installed.manifest, index.tier_of(dep), &installed.sha256);
                 result = Some((installed, compat, sheet, dependencies.clone()));
             }
         }
@@ -291,7 +374,7 @@ impl Manager {
         let bytes = crate::state_read(path.into(), 300 * 1024 * 1024)?;
         let installed = self.store.install_bytes(&bytes, Tier::Local, Origin::Local { sha256: crate::store::digest(&bytes) })?;
         let c = self.compat(&installed.manifest);
-        let sheet = self.sheet(&installed.manifest);
+        let sheet = self.sheet(&installed.manifest, Tier::Local, &installed.sha256);
         Ok((installed, c, sheet, vec![]))
     }
     pub fn update_check(&self) -> Result<(Vec<Update>, Vec<Problem>)> {
@@ -303,7 +386,8 @@ impl Manager {
         if let Some(setups) = s.apps.get(app) {
             for (id, a) in setups {
                 if let Some(v) = a.active {
-                    if index.package(id).is_none() || s.packages.get(id).is_some_and(|p| matches!(p.origin, Origin::Local { .. } | Origin::Source(_))) {
+                    if index.package(id).is_none() || s.packages.get(id).is_some_and(|p| matches!(p.origin, Origin::Local { .. } | Origin::Source(_)))
+                    {
                         continue;
                     }
                     let p = match self.package(id) {
@@ -321,9 +405,8 @@ impl Manager {
                         && r.version > v
                         && r.asset_for(&self.platform).is_some()
                     {
-                        let wide =
-                            r.manifest.permissions_for(app, |c| a.enabled.contains(c)).0.iter().any(|p| !a.grants.iter().any(|g| g.covers(p)))
-                                || r.manifest.is_native();
+                        let wide = r.manifest.permissions_for(app, |c| a.enabled.contains(c)).0.iter().any(|p| !a.grants.iter().any(|g| g.covers(p)))
+                            || r.manifest.is_native();
                         out.push((id.clone(), v, r.version, wide));
                     }
                 }
@@ -532,7 +615,17 @@ mod dependency_tests {
         let half = ExtensionId::new("io.github.arnav-hiwarkar.halftone").unwrap();
         std::fs::create_dir(temp.path().join("packages")).unwrap();
         let mut packages = Vec::new();
-        let mut index = Index { schema: 1, serial: 1, issued: 0, expires: u64::MAX, vendors: vec![], packages: vec![], revocations: vec![], schema_minor: 1, featured: vec![] };
+        let mut index = Index {
+            schema: 1,
+            serial: 1,
+            issued: 0,
+            expires: u64::MAX,
+            vendors: vec![],
+            packages: vec![],
+            revocations: vec![],
+            schema_minor: 1,
+            featured: vec![],
+        };
         for text in [include_str!("../../../examples/film-looks/craft-plugin.toml"), include_str!("../../../examples/halftone/craft-plugin.toml")] {
             let manifest = Manifest::parse(text.as_bytes()).unwrap();
             let id = manifest.id.clone();
@@ -619,5 +712,110 @@ mod dependency_tests {
         }
         publish(&mut index, &packages);
         assert!(resolve(&index).unwrap_err().to_string().contains("conflicting"));
+    }
+}
+
+#[cfg(test)]
+mod approval_tests {
+    use super::*;
+    use crate::{testutil::package, view::GrantView};
+
+    fn manager(root: &Path) -> Manager {
+        Manager::new(Store::at(root), Some(AppId::new("photocraft").unwrap()), Provided::new(&[("app.session", 1, 0)]), "linux-x86_64".into())
+    }
+
+    fn install(m: &Manager, version: &str, permissions: &str) -> ExtensionId {
+        let origin = Origin::Catalogue { vendor: "example".into(), repo: "https://github.com/example/test".into() };
+        m.store.install_bytes(&package(version, permissions, b"wasm"), Tier::Community, origin).unwrap().id
+    }
+
+    fn approval(version: Version, grants: &[&str]) -> Approval {
+        Approval {
+            version,
+            contributions: BTreeSet::from(["run".to_string()]),
+            grants: grants.iter().map(|p| Permission::parse(p).unwrap()).collect(),
+            full_access: false,
+        }
+    }
+
+    #[test]
+    fn the_sheet_shows_risk_and_the_disclaimer_and_approval_records_them_with_the_bytes() {
+        let d = tempfile::tempdir().unwrap();
+        let m = manager(&d.path().join("store"));
+        let id = install(&m, "1.0.0", r#""document.edit:all""#);
+        let sheet = m.setup_sheet(&id).unwrap();
+        assert_eq!(
+            (sheet.tier, sheet.risk, sheet.risk_sentence),
+            (Tier::Community, Risk::Medium, "Can change your documents and the files you pick.")
+        );
+        assert_eq!(sheet.required, vec![(Permission::parse("document.edit:all").unwrap(), "Change all open documents".to_string())]);
+        assert_eq!(sheet.disclaimer, disclaimer(Risk::Medium, Tier::Community));
+        assert!(sheet.disclaimer.is_some_and(|d| d.starts_with("This plugin is made by a third party")));
+        assert_eq!(m.approve(&id, &approval(Version::new(1, 0, 0), &[])).unwrap_err().to_string(), "the approval must grant document.edit:all");
+        assert_eq!(
+            m.approve(&id, &approval(Version::new(1, 0, 0), &["document.edit:all", "clipboard.read"])).unwrap_err().to_string(),
+            "clipboard.read is not asked for by the chosen parts"
+        );
+        let consent = m.approve(&id, &approval(Version::new(1, 0, 0), &["document.edit:all"])).unwrap();
+        assert_eq!(
+            (consent.version, consent.sha256.as_str(), consent.tier, consent.risk, consent.disclaimer.as_deref()),
+            (Version::new(1, 0, 0), sheet.sha256.as_str(), Tier::Community, Risk::Medium, sheet.disclaimer)
+        );
+        let setup = &m.store.state().unwrap().apps[&AppId::new("photocraft").unwrap()][&id];
+        assert_eq!((setup.active, setup.enabled.len(), setup.consent.as_ref()), (Some(Version::new(1, 0, 0)), 1, Some(&consent)));
+    }
+
+    #[test]
+    fn every_tier_but_official_shows_the_disclaimer() {
+        let d = tempfile::tempdir().unwrap();
+        let m = manager(&d.path().join("store"));
+        let id = install(&m, "1.0.0", "");
+        let manifest = m.store.manifest(&m.store.state().unwrap(), &id, Version::new(1, 0, 0)).unwrap();
+        let shown: Vec<(Tier, bool)> = [Tier::Official, Tier::Verified, Tier::Community, Tier::Local, Tier::Dev]
+            .into_iter()
+            .map(|t| (t, terms(&manifest, t).1.is_some()))
+            .collect();
+        assert_eq!(shown, vec![(Tier::Official, false), (Tier::Verified, true), (Tier::Community, true), (Tier::Local, true), (Tier::Dev, true)]);
+    }
+
+    #[test]
+    fn a_widening_update_waits_for_approval_and_a_narrowing_one_activates() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("store");
+        let m = manager(&root);
+        let app = AppId::new("photocraft").unwrap();
+        let id = install(&m, "1.0.0", r#""document.read:document""#);
+        m.approve(&id, &approval(Version::new(1, 0, 0), &["document.read:document"])).unwrap();
+        install(&m, "2.0.0", r#""document.read:document", "clipboard.read""#);
+        m.store.set_active(&app, &id, Version::new(2, 0, 0)).unwrap();
+        let setup = |m: &Manager| m.store.state().unwrap().apps[&app][&id].clone();
+        assert_eq!((setup(&m).active, setup(&m).pending), (Some(Version::new(1, 0, 0)), Some(Version::new(2, 0, 0))));
+        assert_eq!(m.setup_sheet(&id).unwrap().version, Version::new(2, 0, 0));
+        assert!(GrantView::open(&root, app.clone()).unwrap().stopped(&id, Version::new(2, 0, 0)));
+        m.approve(&id, &approval(Version::new(2, 0, 0), &["document.read:document", "clipboard.read"])).unwrap();
+        assert_eq!((setup(&m).active, setup(&m).pending), (Some(Version::new(2, 0, 0)), None));
+        install(&m, "3.0.0", r#""clipboard.read""#);
+        m.store.set_active(&app, &id, Version::new(3, 0, 0)).unwrap();
+        assert_eq!((setup(&m).active, setup(&m).pending), (Some(Version::new(3, 0, 0)), None));
+    }
+
+    #[test]
+    fn approve_once_grants_survive_a_restart() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("store");
+        let id = {
+            let m = manager(&root);
+            let id = install(&m, "1.0.0", r#""files.read:folder", "files.write:folder""#);
+            m.approve(&id, &approval(Version::new(1, 0, 0), &["files.read:folder", "files.write:folder"])).unwrap();
+            id
+        };
+        let view = GrantView::open(&root, AppId::new("photocraft").unwrap()).unwrap();
+        assert!(view.allowed(&id, &Permission::FilesWrite));
+        assert!(!view.stopped(&id, Version::new(1, 0, 0)));
+        assert_eq!(view.setup(&id).and_then(|s| s.consent.as_ref()).map(|c| c.risk), Some(Risk::High));
+        assert_eq!(
+            manager(&root).setup_sheet(&id).unwrap().required.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>(),
+            vec!["Read anything inside folders you grant", "Change or delete anything inside folders you grant"]
+        );
     }
 }

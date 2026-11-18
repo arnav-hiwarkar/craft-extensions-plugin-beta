@@ -58,7 +58,7 @@ impl ManagerState {
             match effect {
                 Effect::Notice(n) => self.notices.push(n),
                 Effect::OpenUrl(url) => self.links.push(url),
-                Effect::Changed | Effect::OpenSetup(_) | Effect::CloseSetup(_) => {}
+                Effect::Changed | Effect::OpenSetup(_) | Effect::CloseSetup(_) | Effect::Runtime(_) => {}
             }
         }
     }

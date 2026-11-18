@@ -5,6 +5,7 @@ mod flow;
 mod problems;
 mod prompt;
 mod rank;
+mod runtime;
 mod view;
 mod words;
 mod worker;
@@ -13,8 +14,12 @@ pub use detail::{AppPanel, ContributionRow, Detail, GrantRow, PermissionRow, Ver
 pub use flow::{Flow, FlowKind, NativeWarning, Setup, SetupContribution, SetupPermission, Step};
 pub use problems::{Fix, Problem, ProblemKind};
 pub use prompt::{Prompt, PromptOutcome};
+pub use rank::{
+    MAX_DOWNLOAD_BOOST, SCORE_DESCRIPTION, SCORE_EXACT_NAME, SCORE_NAME_CONTAINS, SCORE_NAME_PREFIX, SCORE_NAME_WORD, SCORE_SUMMARY, SCORE_TAG,
+    SCORE_TAG_CONTAINS,
+};
+pub use runtime::{Activity, Crash, Process, Runtime, RuntimeCommand};
 pub use view::{Look, Press, Tone, category_word, project_fix, project_tone, project_word};
-pub use rank::{MAX_DOWNLOAD_BOOST, SCORE_DESCRIPTION, SCORE_EXACT_NAME, SCORE_NAME_CONTAINS, SCORE_NAME_PREFIX, SCORE_NAME_WORD, SCORE_SUMMARY, SCORE_TAG, SCORE_TAG_CONTAINS};
 pub use words::{WORDS, Word};
 pub use worker::{Pixels, REFRESH_AFTER_SECONDS, Snapshot, UpdateRow, WATCH_INTERVAL};
 
@@ -259,6 +264,9 @@ pub enum Action {
     ConfirmSetup { id: ExtensionId },
     Cancel { id: ExtensionId },
     Report { id: ExtensionId },
+    StopAll,
+    ResumeAll,
+    ResetQuarantines { app: AppId },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -277,6 +285,7 @@ pub enum Effect {
     CloseSetup(ExtensionId),
     OpenUrl(String),
     Notice(Notice),
+    Runtime(RuntimeCommand),
 }
 
 fn notice(word: Word, subject: impl ToString, detail: impl Into<String>, error: bool) -> Effect {
@@ -299,6 +308,7 @@ pub struct Model {
     cancelled: std::collections::BTreeSet<ExtensionId>,
     unclean: BTreeMap<AppId, Vec<ExtensionId>>,
     cannot_load: BTreeMap<AppId, Vec<(ExtensionId, String)>>,
+    runtime: BTreeMap<AppId, Runtime>,
     rows: Vec<Row>,
     problems: Vec<Problem>,
     detail: Option<Detail>,
@@ -325,6 +335,7 @@ impl Model {
             cancelled: std::collections::BTreeSet::new(),
             unclean: BTreeMap::new(),
             cannot_load: BTreeMap::new(),
+            runtime: BTreeMap::new(),
             rows: vec![],
             problems: vec![],
             detail: None,
@@ -412,6 +423,19 @@ impl Model {
         vec![Effect::Changed]
     }
 
+    pub fn set_runtime(&mut self, app: AppId, runtime: Runtime) -> Vec<Effect> {
+        if self.runtime.get(&app) == Some(&runtime) {
+            return vec![];
+        }
+        self.runtime.insert(app, runtime);
+        self.rebuild();
+        vec![Effect::Changed]
+    }
+
+    pub fn runtime(&self, app: &AppId) -> Option<&Runtime> {
+        self.runtime.get(app)
+    }
+
     fn about(&self, word: Word, id: &ExtensionId, detail: impl Into<String>, error: bool) -> Effect {
         Effect::Notice(Notice { word, plugin: Some(id.clone()), subject: self.name_of(id), detail: detail.into(), error })
     }
@@ -423,7 +447,7 @@ impl Model {
     }
 
     fn view(&self) -> rank::View<'_> {
-        rank::View { snapshot: &self.snapshot, config: &self.config, flows: &self.flows }
+        rank::View { snapshot: &self.snapshot, config: &self.config, flows: &self.flows, runtime: &self.runtime }
     }
 
     fn rebuild(&mut self) {
@@ -542,13 +566,15 @@ impl Model {
                 Some(app) => self.start(id, app, FlowKind::Install, None),
                 None => vec![self.about(Word::NoticeFailed, &id, "choose an app this plugin supports", true)],
             },
-            Action::InstallFile { path, app } => match app.or_else(|| self.config.scope().cloned()).or_else(|| self.config.apps.first().map(|t| t.app.clone())) {
-                Some(app) => {
-                    self.send(Job::StageFile { path, app });
-                    vec![Effect::Changed]
+            Action::InstallFile { path, app } => {
+                match app.or_else(|| self.config.scope().cloned()).or_else(|| self.config.apps.first().map(|t| t.app.clone())) {
+                    Some(app) => {
+                        self.send(Job::StageFile { path, app });
+                        vec![Effect::Changed]
+                    }
+                    None => vec![notice(Word::NoticeFailed, path.display(), "no app is configured", true)],
                 }
-                None => vec![notice(Word::NoticeFailed, path.display(), "no app is configured", true)],
-            },
+            }
             Action::Update { id, app } => self.start(id, app, FlowKind::Update, None),
             Action::UpdateAll { app } => {
                 let updates: Vec<UpdateRow> = self.snapshot.updates.iter().filter(|u| app.as_ref().is_none_or(|a| a == &u.app)).cloned().collect();
@@ -573,7 +599,11 @@ impl Model {
             Action::RemoveFullAccess { id, app } => self.write(Write::FullAccessOff(app, id)),
             Action::InstallMissing { app, refs } => {
                 for r in &refs {
-                    self.flows.entry(r.id.clone()).or_insert_with(|| Flow { app: app.clone(), kind: FlowKind::InstallMissing, step: Step::Working(Word::StateChecking) });
+                    self.flows.entry(r.id.clone()).or_insert_with(|| Flow {
+                        app: app.clone(),
+                        kind: FlowKind::InstallMissing,
+                        step: Step::Working(Word::StateChecking),
+                    });
                 }
                 self.send(Job::Missing { app, refs });
                 self.rebuild();
@@ -606,6 +636,21 @@ impl Model {
                 self.rebuild();
                 effects
             }
+            Action::StopAll => vec![Effect::Runtime(RuntimeCommand::StopAll)],
+            Action::ResumeAll => vec![Effect::Runtime(RuntimeCommand::Resume)],
+            Action::ResetQuarantines { app } => {
+                let stopped: Vec<ExtensionId> = self
+                    .snapshot
+                    .state
+                    .apps
+                    .get(&app)
+                    .into_iter()
+                    .flatten()
+                    .filter(|(_, a)| a.quarantine.is_some())
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                stopped.into_iter().flat_map(|id| self.write(Write::TurnBackOn(app.clone(), id))).collect()
+            }
             Action::Report { id } => {
                 let v = self.view().installed_version(&id).or_else(|| self.snapshot.index.as_ref().and_then(|i| i.package(&id)).map(|p| p.latest));
                 vec![Effect::OpenUrl(craft_ext_store::manager::report_url(&id, v.unwrap_or(Version::new(0, 0, 0))))]
@@ -629,8 +674,11 @@ impl Model {
         let Some(manifest) = version.and_then(|v| self.view().manifest(&id, v).cloned()) else {
             return vec![self.about(Word::NoticeFailed, &id, "install the plugin first", true)];
         };
+        let Some(release) = version.and_then(|v| self.snapshot.state.packages.get(&id)?.releases.get(&v)).map(|r| (r.tier, r.sha256.clone())) else {
+            return vec![self.about(Word::NoticeFailed, &id, "install the plugin first", true)];
+        };
         let provided = self.config.apps.iter().find(|t| t.app == app).map(|t| t.provided.clone()).unwrap_or_default();
-        let setup = Setup::new(manifest, app.clone(), saved, &provided, &self.config.platform, vec![]);
+        let setup = Setup::new(manifest, release, app.clone(), saved, &provided, &self.config.platform, vec![]);
         self.flows.insert(id.clone(), Flow { app, kind: FlowKind::Install, step: Step::Setup(Box::new(setup)) });
         self.rebuild();
         vec![Effect::OpenSetup(id), Effect::Changed]
@@ -687,12 +735,18 @@ impl Model {
                 self.images.insert(url, result.map_or_else(Loadable::Failed, Loadable::Ready));
                 vec![Effect::Changed]
             }
-            Event::Staged { id, app, kind, manifest, needs_setup, dependencies } => {
+            Event::Staged { id, app, kind, manifest, release, needs_setup, dependencies } => {
                 if self.cancelled.remove(&id) {
                     return vec![];
                 }
                 if !needs_setup {
-                    let done = Effect::Notice(Notice { word: kind.done(), plugin: Some(id.clone()), subject: manifest.name.clone(), detail: manifest.version.to_string(), error: false });
+                    let done = Effect::Notice(Notice {
+                        word: kind.done(),
+                        plugin: Some(id.clone()),
+                        subject: manifest.name.clone(),
+                        detail: manifest.version.to_string(),
+                        error: false,
+                    });
                     return self.end_flow(&id, vec![done]);
                 }
                 let tracked = self.flows.get(&id).is_some_and(|f| f.app == app) || kind == FlowKind::Install;
@@ -701,7 +755,7 @@ impl Model {
                 }
                 let provided = self.config.apps.iter().find(|t| t.app == app).map(|t| t.provided.clone()).unwrap_or_default();
                 let saved = self.snapshot.state.apps.get(&app).and_then(|a| a.get(&id));
-                let setup = Setup::new(*manifest, app.clone(), saved, &provided, &self.config.platform, dependencies);
+                let setup = Setup::new(*manifest, release, app.clone(), saved, &provided, &self.config.platform, dependencies);
                 self.flows.insert(id.clone(), Flow { app, kind, step: Step::Setup(Box::new(setup)) });
                 vec![Effect::OpenSetup(id)]
             }

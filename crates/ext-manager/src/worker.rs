@@ -6,9 +6,10 @@ use craft_ext_core::{
     manifest::Manifest,
     permission::Permission,
     project::{PluginRef, Status},
+    tier::Tier,
     version::{Version, VersionReq},
 };
-use craft_ext_store::{Manager, Store, catalogue::Catalogue, state::StoreState};
+use craft_ext_store::{Manager, Store, catalogue::Catalogue, manager::Approval, state::StoreState, store::Runnable};
 use std::{
     collections::BTreeMap,
     path::PathBuf,
@@ -35,16 +36,14 @@ pub struct Snapshot {
     pub index_error: Option<String>,
     pub manifests: BTreeMap<(ExtensionId, Version), Manifest>,
     pub updates: Vec<UpdateRow>,
+    pub runnable: BTreeMap<(AppId, ExtensionId), Runnable>,
 }
 
 #[derive(Clone, Debug)]
 pub struct SetupChoice {
     pub id: ExtensionId,
     pub app: AppId,
-    pub version: Version,
-    pub contributions: Vec<String>,
-    pub grants: Vec<Permission>,
-    pub full_access: bool,
+    pub approval: Approval,
 }
 
 #[derive(Clone, Debug)]
@@ -77,9 +76,20 @@ pub enum Event {
     Refreshed(Result<(), String>),
     Package(ExtensionId, Result<Arc<PackageFile>, String>),
     Media(String, Result<Arc<Pixels>, String>),
-    Staged { id: ExtensionId, app: AppId, kind: FlowKind, manifest: Box<Manifest>, needs_setup: bool, dependencies: Vec<(ExtensionId, Version)> },
+    Staged {
+        id: ExtensionId,
+        app: AppId,
+        kind: FlowKind,
+        manifest: Box<Manifest>,
+        release: (Tier, String),
+        needs_setup: bool,
+        dependencies: Vec<(ExtensionId, Version)>,
+    },
     FileFailed(PathBuf, String),
-    Applied { id: ExtensionId, kind: FlowKind },
+    Applied {
+        id: ExtensionId,
+        kind: FlowKind,
+    },
     Wrote(Word, ExtensionId, Result<(), String>),
     Failed(ExtensionId, String),
     Settled(ExtensionId, Word, String),
@@ -199,7 +209,10 @@ impl Runner {
                 false
             }
             Job::Media(url, repo, image, role) => {
-                let result = Catalogue::media(&self.config.catalogue_base, &repo, &image, role).map_err(|e| e.to_string()).and_then(|bytes| decode_png(&bytes)).map(Arc::new);
+                let result = Catalogue::media(&self.config.catalogue_base, &repo, &image, role)
+                    .map_err(|e| e.to_string())
+                    .and_then(|bytes| decode_png(&bytes))
+                    .map(Arc::new);
                 self.send(Event::Media(url, result));
                 false
             }
@@ -242,7 +255,13 @@ impl Runner {
         true
     }
 
-    fn stage(&self, id: &ExtensionId, app: &AppId, kind: FlowKind, req: Option<VersionReq>) -> Result<(Manifest, Vec<(ExtensionId, Version)>), String> {
+    fn stage(
+        &self,
+        id: &ExtensionId,
+        app: &AppId,
+        kind: FlowKind,
+        req: Option<VersionReq>,
+    ) -> Result<(Manifest, Vec<(ExtensionId, Version)>), String> {
         let m = self.manager(Some(app));
         let staged = match (kind, req) {
             (FlowKind::Update, _) => m.update(id).map(|r| (r.0.manifest, r.3)),
@@ -260,46 +279,21 @@ impl Runner {
         match staged {
             Err(e) => self.send(Event::Failed(id, e)),
             Ok((manifest, dependencies)) => {
-                let activated = || self.store.state().ok().and_then(|s| s.apps.get(&app).and_then(|a| a.get(&id)).map(|a| a.pending.is_none() && !a.enabled.is_empty()));
-                let needs_setup = matches!(kind, FlowKind::Install | FlowKind::InstallMissing) || !activated().unwrap_or(false);
-                self.send(Event::Staged { id, app, kind, manifest: Box::new(manifest), needs_setup, dependencies });
+                let state = self.store.state().ok();
+                let activated =
+                    state.as_ref().and_then(|s| s.apps.get(&app).and_then(|a| a.get(&id)).map(|a| a.pending.is_none() && !a.enabled.is_empty()));
+                let needs_setup = matches!(kind, FlowKind::Install | FlowKind::InstallMissing) || !activated.unwrap_or(false);
+                let release = state.as_ref().and_then(|s| s.packages.get(&id)?.releases.get(&manifest.version)).map(|r| (r.tier, r.sha256.clone()));
+                match release {
+                    Some(release) => self.send(Event::Staged { id, app, kind, manifest: Box::new(manifest), release, needs_setup, dependencies }),
+                    None => self.send(Event::Failed(id, "the installed release could not be read back".into())),
+                }
             }
         }
     }
 
     fn apply(&self, c: &SetupChoice) -> Result<(), String> {
-        let m = self.manager(Some(&c.app));
-        let before = self.store.state().map_err(|e| e.to_string())?.apps.get(&c.app).and_then(|a| a.get(&c.id)).cloned();
-        let run = || -> craft_ext_store::store::Result<()> {
-            let state = self.store.state()?;
-            if let Some(a) = state.apps.get(&c.app).and_then(|a| a.get(&c.id)) {
-                for e in &a.enabled {
-                    m.disable(&c.id, e)?;
-                }
-                for p in &a.grants {
-                    m.revoke(&c.id, p)?;
-                }
-            }
-            for p in &c.grants {
-                m.grant(&c.id, p.clone())?;
-            }
-            self.store.set_active(&c.app, &c.id, c.version)?;
-            self.store.set_full_access(&c.app, &c.id, c.full_access)?;
-            if self.store.state()?.apps.get(&c.app).and_then(|a| a.get(&c.id)).is_some_and(|a| a.pending.is_some()) {
-                self.store.accept_pending(&c.app, &c.id)?;
-            }
-            for e in &c.contributions {
-                m.enable(&c.id, e)?;
-            }
-            Ok(())
-        };
-        run().map_err(|e| {
-            let restored = self.store.restore_setup(&c.app, &c.id, before);
-            match restored {
-                Ok(()) => e.to_string(),
-                Err(r) => format!("{e}; the previous setup could not be restored: {r}"),
-            }
-        })
+        self.manager(Some(&c.app)).approve(&c.id, &c.approval).map(|_| ()).map_err(|e| e.to_string())
     }
 
     fn write(&mut self, w: Write) -> (Word, ExtensionId, Result<(), String>) {
@@ -371,7 +365,8 @@ impl Runner {
 
     fn index(&self) -> Result<Index, String> {
         let keys = self.config.keys();
-        Catalogue::cached_with_keys(&self.store.root().join("catalogue"), &keys.iter().map(String::as_str).collect::<Vec<_>>()).map_err(|e| e.to_string())
+        Catalogue::cached_with_keys(&self.store.root().join("catalogue"), &keys.iter().map(String::as_str).collect::<Vec<_>>())
+            .map_err(|e| e.to_string())
     }
 
     fn reload(&mut self, force: bool) {
@@ -401,7 +396,13 @@ impl Runner {
             }
         }
         self.check_updates(&state, index.as_ref());
-        let snapshot = Snapshot { state, index, index_error, manifests, updates: self.updates.clone() };
+        let mut runnable = BTreeMap::new();
+        for target in &self.config.apps {
+            for listed in self.store.list_for(&target.app, &target.provided).unwrap_or_default() {
+                runnable.insert((target.app.clone(), listed.id), listed.state);
+            }
+        }
+        let snapshot = Snapshot { state, index, index_error, manifests, updates: self.updates.clone(), runnable };
         self.send(Event::Loaded(Arc::new(snapshot)));
     }
 

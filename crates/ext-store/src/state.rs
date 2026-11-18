@@ -4,6 +4,7 @@ use craft_ext_core::{
     catalogue::{Revocation, Severity},
     id::{AppId, ExtensionId},
     permission::Permission,
+    risk::Risk,
     tier::Tier,
     version::{Version, VersionReq},
 };
@@ -55,6 +56,18 @@ pub struct AppSetup {
     pub grant_generation: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quarantine: Option<Quarantine>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consent: Option<Consent>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Consent {
+    pub version: Version,
+    pub sha256: String,
+    pub tier: Tier,
+    pub risk: Risk,
+    pub disclaimer: Option<String>,
+    pub at: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
