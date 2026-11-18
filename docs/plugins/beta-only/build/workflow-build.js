@@ -13,7 +13,7 @@ const B = '/Users/ash/Projects/plugin-beta/craft-extensions/docs/plugins/beta-on
 const ROOT = '/Users/ash/Projects/plugin-beta'
 const PAR = args.parallel || 6
 const MAX = args.max || 1000
-const MAX_FIX = 2
+const MAX_FIX = 1
 
 const PLAN = { type: 'object', properties: {
   plan_path: { type: 'string' }, ready: { type: 'boolean' }, blocker: { type: 'string' },
@@ -35,7 +35,7 @@ const RULES = `Ground rules (beta workspace ${ROOT}; repos are siblings there, e
 - Code: no code comments (rustdoc only in craft-extensions crates/guest). Simple, deep modules, one authority per behaviour, the right call is the only call. Tests call code as users do and assert literal results. Fail closed. Follow the engineering rules in the repo AGENTS.md.
 - Git: \`git add <explicit paths>\` then \`git -c user.name='Arnav Hiwarkar' -c user.email='arnav-hiwarkar@users.noreply.github.com' commit -m "<ID>: <short summary> [skip ci]" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" -- <explicit paths>\`. If .git/index.lock exists, wait 5 s and retry. Never push, never amend others' commits, never use storytold remotes.`
 
-const brief = t => `Task ${t.id} in repo ${t.repo}:\n${JSON.stringify(t)}`
+const brief = t => `Task ${t.id} in repo ${t.repo} (${ROOT}/${t.repo}), size ${t.size}. Its full record (goal, owned paths, accept items, deps) is the TASK line printed by \`python3 ${B}/scripts/brief.py --task ${t.id}\`; run that first.`
 
 function overlap(a, b) {
   if (a.repo !== b.repo) return false
@@ -49,7 +49,7 @@ function overlap(a, b) {
 
 async function runTask(t) {
   const L = t.id
-  const plan = t.size === 'S' ? { plan_path: '(none: small task; plan it yourself from the spec brief and goal)', ready: true } : await agent(`${brief(t)}
+  const plan = t.size !== 'L' ? { plan_path: '(none: plan it yourself briefly from the spec brief and goal)', ready: true } : await agent(`${brief(t)}
 
 You are the senior engineer planning this task. Read the spec brief and the existing code it touches (targeted reads). Write a concrete implementation plan to ${B}/plans/${t.id}.md, at most 150 lines: the design and why it is the simplest correct one, exact files and public types/functions with signatures, how it plugs into existing code and what old code it replaces or deletes, the tests to write (names and literal assertions), and the exact scoped check commands. Resolve open design questions yourself with senior judgment; do not defer capability. If a dependency the task needs truly does not exist yet, set ready=false and name it in blocker. List any paths beyond the task's paths you must touch in extra_paths.
 
@@ -59,40 +59,39 @@ ${RULES}`, { label: `plan:${L}`, phase: 'Plan', effort: 'high', schema: PLAN })
 
   let impl = await agent(`${brief(t)}
 
-Implement this task by following the plan at ${plan.plan_path} (you may improve it where the code shows a better way; record deviations). Work test-first: write the failing tests, then the code. Run the plan's scoped checks plus clippy -D warnings on the crates you changed and \`cargo xtask comments\` via lcargo where the repo has it. Commit when green. Report every check you ran with its result.
+Implement this task by following the plan at ${plan.plan_path} (you may improve it where the code shows a better way; record deviations). If your paths already hold uncommitted changes from an interrupted earlier attempt, continue from them. Work test-first, keep it lean: the tests that prove the accept items, no more. Run the plan's scoped checks plus clippy -D warnings on the crates you changed and \`cargo xtask comments\` via lcargo where the repo has it. Commit when green. Report every check you ran with its result.
 
 ${RULES}`, { label: `impl:${L}`, phase: 'Implement', effort: 'medium', schema: IMPL })
   if (!impl) return { id: t.id, status: 'failed', stage: 'implement' }
   const commits = [...impl.commits]
   if (impl.blocker && !commits.length) return { id: t.id, status: 'blocked', blocker: impl.blocker }
 
-  let rev = null
-  for (let i = 0; i <= MAX_FIX; i++) {
-    rev = await agent(`${brief(t)}
+  const implOk = impl.checks.length > 0 && impl.checks.every(c => c.ok) && !impl.blocker
+  if (t.size === 'S') return { id: t.id, status: implOk && commits.length ? 'done' : 'attention', commits, open: impl.checks.filter(c => !c.ok).map(c => ({ sev: 'serious', issue: 'check failed: ' + c.cmd })), minor: [] }
+  let rev = await agent(`${brief(t)}
 
-Review the implementation of this task. Commits: ${commits.join(' ') || '(none reported; inspect git log in the repo for ' + t.id + ')'}. Plan: ${plan.plan_path}. Implementer's reported checks: ${JSON.stringify(impl.checks).slice(0, 1500)}. Deviations: ${impl.deviations || 'none'}.
-Read the diff (git show), the plan and the spec brief. Rerun the task's scoped tests yourself. Judge: does it meet the goal, accept items and spec contracts; is it correct under edge cases, concurrency and failure; is it the simplest maintainable design; any code comments, dead code, silent clamping, untested paths or tests that would pass on empty output; does it break callers elsewhere. Only real, specific issues with a concrete fix. verdict=fix if any blocker or serious finding, else pass. Do not edit files.
+Review the implementation of this task. Commits: ${commits.join(' ') || '(none reported; inspect git log in the repo for ' + t.id + ')'}. Plan: ${plan.plan_path}. Reported checks: ${JSON.stringify(impl.checks).slice(0, 1500)}. Deviations: ${impl.deviations || 'none'}.
+Read the diff (git show) and the spec brief; rerun the task's scoped tests. Report a failing scoped test as a blocker. Report only real problems that matter: wrong behaviour, missed accept items or spec contracts, broken callers, unsafe failure handling, needless complexity. Skip style nits. verdict=fix only for blocker or serious findings. Do not edit files.
 
-${RULES}`, { label: `review${i}:${L}`, phase: 'Review', effort: 'high', schema: REV })
-    if (!rev) break
-    const serious = rev.findings.filter(f => f.sev !== 'minor')
-    if (rev.verdict === 'pass' || !serious.length || i === MAX_FIX) break
+${RULES}`, { label: `review:${L}`, phase: 'Review', effort: 'high', schema: REV })
+  let open = rev ? rev.findings.filter(f => f.sev !== 'minor') : [{ sev: 'serious', issue: 'review did not complete' }]
+  if (!implOk) open.push({ sev: 'serious', issue: 'implementation reported failing checks or a blocker: ' + (impl.blocker || JSON.stringify(impl.checks.filter(c => !c.ok)).slice(0, 400)) })
+  const minor = rev ? rev.findings.filter(f => f.sev === 'minor') : []
+  if (rev && rev.verdict === 'fix' && open.length) {
     const fix = await agent(`${brief(t)}
 
-A reviewer found these issues in your task's commits (${commits.join(' ')}). Fix every blocker and serious one, and the minor ones that are cheap. Rerun the scoped checks and commit.
-${JSON.stringify(rev.findings)}
+A reviewer found these problems in your task's commits (${commits.join(' ')}). Fix the blocker and serious ones, rerun the scoped checks and commit.
+${JSON.stringify(open)}
+Also fix any failing check from your implementation.
 
-${RULES}`, { label: `fix${i}:${L}`, phase: 'Fix', effort: 'medium', schema: IMPL })
-    if (!fix) break
-    commits.push(...fix.commits)
+${RULES}`, { label: `fix:${L}`, phase: 'Fix', effort: 'medium', schema: IMPL })
+    if (fix) { commits.push(...fix.commits); if (fix.checks.length && fix.checks.every(c => c.ok) && !fix.blocker) open = [] }
   }
-  const open = rev ? rev.findings.filter(f => f.sev !== 'minor') : [{ sev: 'serious', issue: 'review did not complete' }]
-  const minor = rev ? rev.findings.filter(f => f.sev === 'minor') : []
-  return { id: t.id, status: rev && (rev.verdict === 'pass' || !open.length) ? 'done' : 'attention', commits, open, minor }
+  return { id: t.id, status: open.length ? 'attention' : 'done', commits, open, minor }
 }
 
 const tasks = args.tasks
-const done = new Set(tasks.filter(t => t.status === 'done').map(t => t.id))
+const done = new Set([...(args.done || []), ...tasks.filter(t => t.status === 'done').map(t => t.id)])
 const pending = tasks.filter(t => (t.status || 'todo') === 'todo').sort((a, b) => (a.wave - b.wave) || a.id.localeCompare(b.id))
 const running = new Map()
 const results = []

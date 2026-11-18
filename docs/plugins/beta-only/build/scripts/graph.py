@@ -173,9 +173,11 @@ def main():
         save(ts)
     elif a.cmd == "batch":
         ts = load()
-        keep = ("id", "title", "area", "repo", "paths", "cmp", "tst", "refs", "deps", "size", "goal", "accept", "status", "wave")
-        sel = [t for t in ts if not a.args or t["area"] in a.args]
-        print(json.dumps({"tasks": [{k: t[k] for k in keep if k in t} for t in sel]}, ensure_ascii=False))
+        keep = ("id", "repo", "paths", "deps", "size", "status", "wave")
+        maxw = int(a.args[0]) if a.args else 999
+        sel = [t for t in ts if t.get("status", "todo") == "todo" and t["wave"] <= maxw]
+        done = [t["id"] for t in ts if t.get("status") == "done"]
+        print(json.dumps({"tasks": [{k: t[k] for k in keep if k in t} for t in sel], "done": done}, ensure_ascii=False, separators=(",", ":")))
     elif a.cmd == "set":
         ts = load(); st = a.args[0]
         for t in ts:

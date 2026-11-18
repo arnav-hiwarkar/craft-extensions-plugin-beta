@@ -150,9 +150,12 @@ Recorded 2026-11-18. The newest instruction wins where two conflict.
   - Implementation planning and reviews: Opus 5.5 at high effort.
   - Occasional second opinions on hard designs and reviews: Sol 6.2 at high effort. Its usage is
     limited, so use it sparingly.
-- **Loop for each chunk:** design, review the design, implement, review the implementation, then
-  verify. Run independent chunks in parallel, in small pieces, with context managed by the
-  orchestrator.
+- **Keep the loop lean and fast** (owner, 2026-11-19: "don't make the process clunky").
+  - Small tasks: implement with tests, then commit, with no review.
+  - Medium tasks: implement, then one review, then at most one fix.
+  - Large tasks only: a separate plan stage first.
+  - No repeated review rounds and no style nits.
+  - Run about 4 tasks at a time, not more.
 - **No big local commands.**
   - No `cargo build` of whole apps, and no large git operations.
   - Local checks stay scoped: `cargo check`, clippy or tests on one crate.
