@@ -27,3 +27,13 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 dbg_macro = "warn"
 todo = "warn"
+
+[patch."https://github.com/storytold/craft-libs"]
+craft-atomic = { path = "../craft-libs/crates/atomic" }
+
+[patch.crates-io]
+ecolor = { path = "../egui/crates/ecolor" }
+emath = { path = "../egui/crates/emath" }
+epaint = { path = "../egui/crates/epaint" }
+epaint_default_fonts = { path = "../egui/crates/epaint_default_fonts" }
+egui = { path = "../egui/crates/egui" }
