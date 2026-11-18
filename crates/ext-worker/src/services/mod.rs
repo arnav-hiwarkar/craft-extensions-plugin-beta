@@ -7,7 +7,10 @@ mod wasm;
 mod tests;
 
 use crate::wasm::fault::{self, Fault, NOT_FOUND};
+use craft_ext_ipc::{Access, Buffer, Session};
 use serde_json::Value;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 pub use js::Leases;
 pub use kernels::Image;
@@ -15,11 +18,35 @@ pub use wasm::call as wasm_call;
 
 pub type Stop<'a> = dyn Fn() -> Option<Fault> + Sync + 'a;
 
+pub type Lent = Arc<BTreeMap<u64, Buffer>>;
+
 pub trait Guest {
     fn image(&mut self, at: &Value, what: &str) -> Result<Image, Fault>;
     fn put(&mut self, at: &Value, what: &str, image: &Image) -> Result<(), Fault>;
     fn floats(&mut self, at: &Value, what: &str, group: usize) -> Result<Vec<f32>, Fault>;
     fn model(&mut self, at: &Value) -> Result<Vec<u8>, Fault>;
+}
+
+pub fn lend(session: &mut Session<'_>, target: Option<u64>) -> Result<Lent, Fault> {
+    session
+        .leases()
+        .filter(|(id, _)| Some(*id) != target)
+        .map(|(id, buffer)| {
+            Buffer::open(&buffer.lease(id, Access::Read))
+                .map(|view| (id, view))
+                .map_err(|e| fault::internal(format!("lease {id} cannot be lent: {e}")))
+        })
+        .collect::<Result<_, _>>()
+        .map(Arc::new)
+}
+
+fn lent_file<'a>(at: &Value, find: impl FnOnce(u64) -> Result<&'a Buffer, Fault>) -> Result<Vec<u8>, Fault> {
+    let bytes = at.get("bytes").and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok());
+    let (Some(lease), Some(bytes)) = (at.get("lease").and_then(Value::as_u64), bytes) else {
+        return Err(fault::invalid("model must be {lease, bytes} for a lent file"));
+    };
+    let buffer = find(lease)?;
+    buffer.pixels().get(..bytes).map(<[u8]>::to_vec).ok_or_else(|| fault::invalid(format!("model: the lease holds fewer than {bytes} bytes")))
 }
 
 pub fn owns(op: &str) -> bool {

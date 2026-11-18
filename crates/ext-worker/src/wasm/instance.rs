@@ -1,5 +1,6 @@
 use super::fault::{self, CANCELLED, Fault, NOT_FOUND};
 use super::host::{Data, MAX_CALLS, Stop};
+use crate::services::Lent;
 use craft_ext_ipc::{Cancel, Level};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -14,6 +15,7 @@ pub type Logs = Vec<(Level, String)>;
 pub struct Budget {
     pub deadline: Instant,
     pub cancel: Cancel,
+    pub lent: Lent,
 }
 
 pub struct Instance {
@@ -121,13 +123,13 @@ pub fn store(engine: &wasmtime::Engine, memory_cap: usize) -> Store<Data> {
         data.stop = Some(stop);
         Ok(UpdateDeadline::Interrupt)
     });
-    store.data_mut().begin(Instant::now() + START_DEADLINE, Cancel::default());
+    store.data_mut().begin(Instant::now() + START_DEADLINE, Cancel::default(), Lent::default());
     store.set_epoch_deadline(1);
     store
 }
 
 pub fn begin(store: &mut Store<Data>, budget: &Budget) {
-    store.data_mut().begin(budget.deadline, budget.cancel.clone());
+    store.data_mut().begin(budget.deadline, budget.cancel.clone(), budget.lent.clone());
     store.set_epoch_deadline(1);
 }
 

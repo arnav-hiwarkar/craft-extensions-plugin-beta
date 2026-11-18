@@ -121,7 +121,7 @@ impl Engine for Legacy {
             return Err(Fault { code: NOT_FOUND, message: format!("this plugin has no method {method}") });
         }
         let input = wire::decode(args)?;
-        let budget = super::budget(&input, session);
+        let budget = super::budget(&input, session, None)?;
         let input = serde_json::to_vec(&input).map_err(|e| fault::invalid(e.to_string()))?;
         let mut kept = match self.kept.take() {
             Some(kept) => kept,

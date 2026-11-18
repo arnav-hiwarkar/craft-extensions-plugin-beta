@@ -10,6 +10,7 @@ mod tiles;
 #[cfg(test)]
 mod tests;
 
+use crate::services;
 use craft_ext_ipc::{Engine, Fault, Session};
 use fault::NOT_FOUND;
 use instance::{Budget, Logs, Pool};
@@ -63,7 +64,8 @@ impl Wasm {
         }
         let pre = host::linker(engine)?.instantiate_pre(module).map_err(|e| e.to_string())?;
         let wasm = Wasm { render: Pool::new(pre.clone(), RENDER_MEMORY), session: Pool::new(pre, SESSION_MEMORY) };
-        let budget = Budget { deadline: Instant::now() + Duration::from_millis(DEFAULT_DEADLINE_MS), cancel: Default::default() };
+        let budget =
+            Budget { deadline: Instant::now() + Duration::from_millis(DEFAULT_DEADLINE_MS), cancel: Default::default(), lent: Default::default() };
         wasm.render.with(&budget, |_| Ok(())).1.map_err(|f| f.message)?;
         Ok(wasm)
     }
@@ -87,9 +89,9 @@ fn engine() -> Result<wasmtime::Engine, String> {
     Ok(engine)
 }
 
-fn budget(args: &Value, session: &Session<'_>) -> Budget {
+fn budget(args: &Value, session: &mut Session<'_>, target: Option<u64>) -> Result<Budget, Fault> {
     let ms = args.get("deadline_ms").and_then(Value::as_u64).unwrap_or(DEFAULT_DEADLINE_MS).min(MAX_DEADLINE_MS);
-    Budget { deadline: Instant::now() + Duration::from_millis(ms), cancel: session.cancel() }
+    Ok(Budget { deadline: Instant::now() + Duration::from_millis(ms), cancel: session.cancel(), lent: services::lend(session, target)? })
 }
 
 fn form(instance: &mut instance::Instance, name: &str, input: Option<&[u8]>) -> Result<Vec<u8>, Fault> {
@@ -119,18 +121,19 @@ fn flush(logs: Logs, session: &mut Session<'_>) {
 impl Engine for Wasm {
     fn call(&mut self, method: &str, args: &[u8], session: &mut Session<'_>) -> Result<Vec<u8>, Fault> {
         let args = json::decode(args)?;
-        let budget = budget(&args, session);
         let (logs, result) = match method {
             "filter" => {
                 let lease = args.get("lease").and_then(Value::as_u64).ok_or_else(|| fault::invalid("filter needs a lease"))?;
+                let budget = budget(&args, session, Some(lease))?;
                 let ctx = args.get("ctx").filter(|c| c.is_object()).ok_or_else(|| fault::invalid("filter needs a ctx object"))?;
                 let rows = args.get("rows").and_then(Value::as_u64).map(|r| u32::try_from(r).unwrap_or(u32::MAX));
                 let buffer = session.buffer(lease).ok_or_else(|| fault::invalid(format!("no lease {lease}")))?;
                 let (logs, result) = tiles::filter(&self.render, &tiles::Filter { ctx, rows }, buffer, &budget);
                 (logs, result.map(|()| b"null".to_vec()))
             }
-            "describe" => self.render.with(&budget, |i| form(i, "craft_describe", None)),
+            "describe" => self.render.with(&budget(&args, session, None)?, |i| form(i, "craft_describe", None)),
             "update" => {
+                let budget = budget(&args, session, None)?;
                 let input = serde_json::to_vec(&json!({ "values": args.get("values"), "rev": args.get("rev") }))
                     .map_err(|e| fault::invalid(e.to_string()))?;
                 self.render.with(&budget, |i| form(i, "craft_update", Some(&input)))
@@ -143,7 +146,7 @@ impl Engine for Wasm {
 
     fn event(&mut self, name: &str, payload: &[u8], session: &mut Session<'_>) -> Result<(), Fault> {
         let payload = serde_json::to_vec(&json::decode(payload)?).map_err(|e| fault::invalid(e.to_string()))?;
-        let budget = budget(&Value::Null, session);
+        let budget = budget(&Value::Null, session, None)?;
         let (logs, result) = self.session.with(&budget, |instance| {
             instance.reset()?;
             let ptr = instance.scratch(&payload)?;

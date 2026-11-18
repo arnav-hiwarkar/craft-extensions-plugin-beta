@@ -1,4 +1,4 @@
-use super::wasm_call;
+use super::{Lent, wasm_call};
 use craft_ext_ipc::Cancel;
 use craft_ext_kernels as reference;
 use serde_json::{Value, json};
@@ -49,7 +49,7 @@ fn worker(case: &Case) -> (i64, Value, Vec<f32>) {
     }
     let (w, h) = case.sizes[0];
     let deadline = Instant::now() + Duration::from_secs(60);
-    let (code, reply) = wasm_call(case.op, &serde_json::to_vec(&args).unwrap(), &mut memory, deadline, &Cancel::default());
+    let (code, reply) = wasm_call(case.op, &serde_json::to_vec(&args).unwrap(), &mut memory, &Lent::default(), deadline, &Cancel::default());
     let image = memory[BASE..BASE + w * h * 16].as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
     (code, serde_json::from_slice(&reply).unwrap(), image)
 }
@@ -105,26 +105,32 @@ fn a_kernel_past_its_deadline_leaves_the_image_untouched_and_bad_references_are_
     let args = json!({ "image": { "ptr": BASE, "width": 8, "height": 8 }, "radius": 2.0 });
     let cancel = Cancel::default();
     let late = Instant::now();
-    let (code, reply) = wasm_call("kernel.blur", &serde_json::to_vec(&args).unwrap(), &mut memory, late, &cancel);
+    let (code, reply) = wasm_call("kernel.blur", &serde_json::to_vec(&args).unwrap(), &mut memory, &Lent::default(), late, &cancel);
     assert_eq!((code, serde_json::from_slice::<Value>(&reply).unwrap()), (-6, json!({ "error": -6, "message": "the plugin took too long" })));
     assert_eq!(memory, before);
 
     let outside = json!({ "image": { "ptr": BASE, "width": 9, "height": 8 }, "radius": 2.0 });
     let deadline = Instant::now() + Duration::from_secs(60);
-    let (code, reply) = wasm_call("kernel.blur", &serde_json::to_vec(&outside).unwrap(), &mut memory, deadline, &cancel);
+    let (code, reply) = wasm_call("kernel.blur", &serde_json::to_vec(&outside).unwrap(), &mut memory, &Lent::default(), deadline, &cancel);
     assert_eq!(
         (code, serde_json::from_slice::<Value>(&reply).unwrap()),
         (-1, json!({ "error": -1, "message": "image lies outside the plugin's memory" }))
     );
 
-    let (code, reply) =
-        wasm_call("kernel.blur", br#"{"image": {"ptr": 64, "width": 8, "height": 8}, "radius": 900}"#, &mut memory, deadline, &cancel);
+    let (code, reply) = wasm_call(
+        "kernel.blur",
+        br#"{"image": {"ptr": 64, "width": 8, "height": 8}, "radius": 900}"#,
+        &mut memory,
+        &Lent::default(),
+        deadline,
+        &cancel,
+    );
     assert_eq!(
         (code, serde_json::from_slice::<Value>(&reply).unwrap()),
         (-1, json!({ "error": -1, "message": "kernel.blur: radius must be 0..=512" }))
     );
 
-    let (code, reply) = wasm_call("nn.run", br#"{"model": "missing"}"#, &mut memory, deadline, &cancel);
+    let (code, reply) = wasm_call("nn.run", br#"{"model": "missing"}"#, &mut memory, &Lent::default(), deadline, &cancel);
     assert_eq!(
         (code, serde_json::from_slice::<Value>(&reply).unwrap()),
         (-3, json!({ "error": -3, "message": "nn.run: no model missing is loaded" }))

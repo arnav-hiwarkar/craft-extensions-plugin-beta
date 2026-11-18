@@ -1,4 +1,4 @@
-use super::{Guest, Image};
+use super::{Guest, Image, Lent};
 use crate::wasm::fault::{self, CANCELLED, Fault};
 use craft_ext_ipc::Cancel;
 use serde_json::{Value, json};
@@ -6,9 +6,9 @@ use std::time::Instant;
 
 const PIXEL: usize = 16;
 
-struct Linear<'a>(&'a mut [u8]);
+struct Linear<'a>(&'a mut [u8], &'a Lent);
 
-pub fn call(op: &str, args: &[u8], memory: &mut [u8], deadline: Instant, cancel: &Cancel) -> (i64, Vec<u8>) {
+pub fn call(op: &str, args: &[u8], memory: &mut [u8], lent: &Lent, deadline: Instant, cancel: &Cancel) -> (i64, Vec<u8>) {
     let stop = || {
         if cancel.is_cancelled() {
             Some(Fault { code: CANCELLED, message: "cancelled".into() })
@@ -22,7 +22,7 @@ pub fn call(op: &str, args: &[u8], memory: &mut [u8], deadline: Instant, cancel:
         [] => Ok(Value::Null),
         bytes => serde_json::from_slice(bytes).map_err(|e| fault::invalid(format!("{op}: the arguments are not JSON: {e}"))),
     }
-    .and_then(|args| super::call(op, &args, &mut Linear(memory), &stop));
+    .and_then(|args| super::call(op, &args, &mut Linear(memory, lent), &stop));
     match outcome {
         Ok(value) => {
             let bytes = serde_json::to_vec(&value).unwrap_or_default();
@@ -86,6 +86,10 @@ impl Guest for Linear<'_> {
     }
 
     fn model(&mut self, at: &Value) -> Result<Vec<u8>, Fault> {
+        if at.get("lease").is_some() {
+            let lent = self.1;
+            return super::lent_file(at, |id| lent.get(&id).ok_or_else(|| fault::invalid(format!("model: lease {id} is not lent to this call"))));
+        }
         let (ptr, len) = (whole(at, "model", "ptr")?, whole(at, "model", "len")?);
         let span = self.span(ptr, Some(len), "model")?;
         Ok(self.0[span].to_vec())

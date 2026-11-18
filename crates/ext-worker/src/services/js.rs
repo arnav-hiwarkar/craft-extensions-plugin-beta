@@ -63,11 +63,9 @@ impl Guest for Leases<'_, '_> {
         if let Some(path) = at.get("path").and_then(Value::as_str) {
             return (self.package)(path).map_err(|e| fault::invalid(format!("model: {e}")));
         }
-        let bytes = at.get("bytes").and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok());
-        let (Some(lease), Some(bytes)) = (at.get("lease"), bytes) else {
+        if at.get("lease").is_none() {
             return Err(fault::invalid("model must be {path} inside the package or {lease, bytes} for a lent file"));
-        };
-        let buffer = self.lease(lease, "model")?;
-        buffer.pixels().get(..bytes).map(<[u8]>::to_vec).ok_or_else(|| fault::invalid(format!("model: the lease holds fewer than {bytes} bytes")))
+        }
+        super::lent_file(at, |id| self.lease(&Value::from(id), "model").map(|b| &*b))
     }
 }

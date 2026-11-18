@@ -1,6 +1,6 @@
 use super::fault::{INTERNAL, INVALID, NOT_FOUND};
 use super::legacy::Run;
-use crate::services;
+use crate::services::{self, Lent};
 use craft_ext_core::limits::LIMITS;
 use craft_ext_ipc::{Cancel, Level};
 use std::time::Instant;
@@ -28,6 +28,7 @@ pub struct Data {
     pub stop: Option<Stop>,
     pub deadline: Instant,
     pub cancel: Cancel,
+    pub lent: Lent,
     pub pending: Option<Vec<u8>>,
     pub logs: Vec<(Level, String)>,
     pub run: Run,
@@ -42,6 +43,7 @@ impl Data {
             stop: None,
             deadline: Instant::now(),
             cancel: Cancel::default(),
+            lent: Lent::default(),
             pending: None,
             logs: Vec::new(),
             run: Run::default(),
@@ -50,8 +52,8 @@ impl Data {
         }
     }
 
-    pub fn begin(&mut self, deadline: Instant, cancel: Cancel) {
-        *self = Data { deadline, cancel, ..Data::new(self.memory_cap) };
+    pub fn begin(&mut self, deadline: Instant, cancel: Cancel, lent: Lent) {
+        *self = Data { deadline, cancel, lent, ..Data::new(self.memory_cap) };
     }
 
     pub fn log_room(&mut self, len: i32) -> Option<usize> {
@@ -140,8 +142,8 @@ pub fn linker(engine: &Engine) -> Result<Linker<Data>, String> {
                     Ok(args) => args,
                     Err(code) => return i64::from(code),
                 };
-                let (deadline, cancel) = (caller.data().deadline, caller.data().cancel.clone());
-                let (code, reply) = services::wasm_call(&op, &args, memory.data_mut(&mut caller), deadline, &cancel);
+                let (deadline, cancel, lent) = (caller.data().deadline, caller.data().cancel.clone(), caller.data().lent.clone());
+                let (code, reply) = services::wasm_call(&op, &args, memory.data_mut(&mut caller), &lent, deadline, &cancel);
                 caller.data_mut().pending = Some(reply);
                 return code;
             }

@@ -129,12 +129,26 @@ fn module(calls: &[(&str, Option<&str>)], extra: &str) -> Vec<u8> {
     .unwrap()
 }
 
-fn wasm_filter(wasm: &[u8], ctx: &Value, buffer: &Buffer) {
+fn wasm_run(wasm: &[u8], ctx: &Value, buffer: &Buffer, lent: &[(u64, &Buffer)]) -> Result<Vec<u8>, Fault> {
     let mut worker = Worker::start(EngineKind::Wasm, Vec::new(), wasm.to_vec());
     worker.channel.send(&Message::Lease(buffer.lease(1, Access::ReadWrite))).unwrap();
+    for (id, file) in lent {
+        worker.channel.send(&Message::Lease(file.lease(*id, Access::Read))).unwrap();
+    }
     let args = json!({ "ctx": ctx, "lease": 1, "deadline_ms": 120_000 });
-    assert_eq!(worker.call("filter", cbor_json(&serde_json::to_vec(&args).unwrap())), Ok(b"\x44null".to_vec()));
+    let reply = worker.call("filter", cbor_json(&serde_json::to_vec(&args).unwrap()));
     worker.shutdown();
+    reply
+}
+
+fn wasm_filter(wasm: &[u8], ctx: &Value, buffer: &Buffer) {
+    assert_eq!(wasm_run(wasm, ctx, buffer, &[]), Ok(b"\x44null".to_vec()));
+}
+
+fn lent_file(bytes: &[u8]) -> Buffer {
+    let mut buffer = Buffer::create(Layout::packed(Format::Rgba8, bytes.len().div_ceil(4) as u32, 1).unwrap()).unwrap();
+    buffer.pixels_mut().unwrap()[..bytes.len()].copy_from_slice(bytes);
+    buffer
 }
 
 const MAIN_JS: &str = r#"
@@ -327,6 +341,18 @@ fn a_small_onnx_model_runs_on_a_1080p_tile_from_wasm_and_js() {
     let buffer = lease(w, h, &source);
     wasm_filter(&wasm, &json!({ "model": hex, "image": { "ptr": HEAP, "width": w, "height": h } }), &buffer);
     assert_scaled(&buffer, &source);
+
+    let file = lent_file(&model);
+    let load = json!({ "model": { "lease": 2, "bytes": model.len() }, "sha256": hex }).to_string();
+    let wasm = module(&[("nn.load", Some(&load)), ("nn.run", None)], "");
+    let ctx = json!({ "model": hex, "image": { "ptr": HEAP, "width": w, "height": h } });
+    let buffer = lease(w, h, &source);
+    assert_eq!(wasm_run(&wasm, &ctx, &buffer, &[(2, &file)]), Ok(b"\x44null".to_vec()));
+    assert_scaled(&buffer, &source);
+
+    let buffer = lease(w, h, &source);
+    assert_eq!(wasm_run(&wasm, &ctx, &buffer, &[]), Err(Fault { code: -7, message: "the plugin reported an error (-1)".into() }));
+    assert_eq!(floats(&buffer), source);
 
     let package = tempfile::tempdir().unwrap();
     let mut worker = js_worker(package.path());
