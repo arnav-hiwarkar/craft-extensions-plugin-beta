@@ -103,6 +103,7 @@ static SERVICE_OPS: &[(&str, Service, Rule)] = &[
     ("fs.mkdir", Service::Fs, files_write),
     ("fs.remove", Service::Fs, files_write),
     ("fs.rename", Service::Fs, files_write),
+    ("media.decode", Service::Fs, files_read),
     ("gpu.compile", Service::Gpu, none),
     ("gpu.dispatch", Service::Gpu, none),
     ("gpu.release", Service::Gpu, none),
@@ -131,7 +132,7 @@ pub fn admit<H: AppHost>(host: &H, cx: &mut Cx<'_>, op: &str, args: &[u8]) -> Re
     Ok(Admitted { call, caller: caller.clone() })
 }
 
-fn authorize(caller: &Caller, grants: &dyn Grants, needs: &[Permission]) -> Result<(), OpError> {
+pub(crate) fn authorize(caller: &Caller, grants: &dyn Grants, needs: &[Permission]) -> Result<(), OpError> {
     for permission in needs {
         if !caller.declared.iter().any(|declared| declared.covers(permission)) {
             return Err(OpError::denied(format!("{} does not declare {permission}", caller.plugin.as_str())));

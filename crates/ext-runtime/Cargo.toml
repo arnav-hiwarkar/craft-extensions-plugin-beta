@@ -15,6 +15,7 @@ craft-ext-core.workspace = true
 craft-ext-ipc.workspace = true
 craft-ext-gpu.workspace = true
 craft-ext-store.workspace = true
+craft-media.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 postcard.workspace = true

@@ -546,7 +546,9 @@ dependencies = [
 name = "craft-ext-compat"
 version = "0.1.0"
 dependencies = [
+ "craft-ext-core",
  "rquickjs",
+ "serde_json",
 ]
 
 [[package]]
@@ -622,6 +624,7 @@ dependencies = [
  "craft-ext-gpu",
  "craft-ext-ipc",
  "craft-ext-store",
+ "craft-media",
  "postcard",
  "serde",
  "serde_json",
@@ -689,6 +692,13 @@ dependencies = [
  "craft-ext-kernels",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "craft-media"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
 ]
 
 [[package]]
