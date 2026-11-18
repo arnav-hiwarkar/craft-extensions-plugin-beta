@@ -1,0 +1,33 @@
+[package]
+name = "craft-ext-worker"
+description = "The confined plugin worker process: Wasmtime for Rust/Wasm, QuickJS for JS, and native services."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "craft-plugin-worker"
+path = "src/main.rs"
+
+[dependencies]
+craft-ext-core.workspace = true
+craft-ext-ipc.workspace = true
+craft-ext-compat.workspace = true
+craft-nn = { path = "../../../craft-libs/crates/nn" }
+serde.workspace = true
+serde_json.workspace = true
+postcard.workspace = true
+sha2.workspace = true
+rayon.workspace = true
+wasmtime.workspace = true
+rquickjs.workspace = true
+
+[dev-dependencies]
+craft-ext-kernels.workspace = true
+tempfile.workspace = true
+wat = "1"

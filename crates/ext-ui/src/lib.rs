@@ -3,6 +3,7 @@
 pub mod jobs;
 pub mod manager;
 pub mod plugin_ui;
+pub mod web;
 
 pub use craft_ext_host;
 pub use craft_ext_manager;

@@ -1,0 +1,21 @@
+[package]
+name = "craft-ext-gpu"
+description = "Validated WGSL compute shaders on the app's own wgpu device with time budgets and quarantine."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+craft-ext-core.workspace = true
+wgpu.workspace = true
+naga.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+wgpu = { workspace = true, features = ["metal"] }
+pollster = "0.4"

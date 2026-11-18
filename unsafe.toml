@@ -48,16 +48,16 @@ level = "deny"
 target = "Unbuilt"
 
 [[crate]]
-name = "craft-ext-pshost"
+name = "craft-pshost"
 repo = "craft-extensions"
-modules = ["src/ffi"]
+modules = ["src/load", "src/record", "src/selectors"]
 level = "deny"
 target = "Unbuilt"
 
 [[crate]]
-name = "craft-ext-aehost"
+name = "craft-aehost"
 repo = "craft-extensions"
-modules = ["src/ffi"]
+modules = ["src/load", "src/cmd", "src/world"]
 level = "deny"
 target = "Unbuilt"
 
@@ -128,5 +128,19 @@ target = "Unbuilt"
 name = "craft-platform"
 repo = "../craft-libs"
 modules = ["src/clipboard/backend"]
+level = "deny"
+target = "Unbuilt"
+
+[[crate]]
+name = "craft-ext-ipc"
+repo = "craft-extensions"
+modules = ["src/shm"]
+level = "deny"
+target = "Unbuilt"
+
+[[crate]]
+name = "craft-ext-ui"
+repo = "craft-extensions"
+modules = ["src/web/handle"]
 level = "deny"
 target = "Unbuilt"

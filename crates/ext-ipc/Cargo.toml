@@ -1,0 +1,18 @@
+[package]
+name = "craft-ext-ipc"
+description = "The one plugin process protocol: postcard frames over a socket pair and shared-memory pixel leases."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+craft-ext-core.workspace = true
+serde.workspace = true
+postcard.workspace = true
+libc.workspace = true
+memmap2.workspace = true

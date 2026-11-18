@@ -1,0 +1,21 @@
+[package]
+name = "craft-aehost"
+description = "Confined helper that hosts After Effects effect plug-ins over ext-ipc."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+craft-ext-ipc.workspace = true
+serde.workspace = true
+postcard.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+cc = "1"
+tempfile.workspace = true

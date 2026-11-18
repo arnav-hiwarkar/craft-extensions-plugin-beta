@@ -10,9 +10,13 @@ workspace = true
 craft-ext-core.workspace = true
 craft-ext-host = { path = "../ext-host" }
 craft-ext-manager = { path = "../ext-manager" }
+craft-ext-runtime.workspace = true
 craft-ext-store = { path = "../ext-store", features = ["net"] }
 egui = { version = "0.37", default-features = false }
 serde_json.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+wry.workspace = true
 
 [features]
 # Compatibility marker for framework integration. Hosts install an Engine through

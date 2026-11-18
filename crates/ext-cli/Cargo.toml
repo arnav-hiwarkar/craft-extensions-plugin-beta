@@ -19,12 +19,15 @@ required-features = ["tools"]
 # Author and maintainer tools (craft-ext new/build/check/test/pack/dev, catalogue …). Apps and the
 # launcher embed only `run_plugin` and use `default-features = false`.
 default = ["tools"]
-tools = ["dep:craft-ext-host", "dep:wasmi", "dep:zip", "dep:getrandom", "dep:ed25519-dalek", "dep:hex"]
+tools = ["dep:craft-ext-host", "dep:craft-ext-gpu", "dep:craft-ext-runtime", "dep:oxc", "dep:wasmi", "dep:zip", "dep:getrandom", "dep:ed25519-dalek", "dep:hex"]
 
 [dependencies]
 craft-ext-core.workspace = true
 craft-ext-store = { path = "../ext-store", features = ["net"] }
 craft-ext-host = { path = "../ext-host", optional = true }
+craft-ext-gpu = { workspace = true, optional = true }
+craft-ext-runtime = { workspace = true, optional = true }
+oxc = { version = "0.158", features = ["transformer", "codegen", "semantic"], optional = true }
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
