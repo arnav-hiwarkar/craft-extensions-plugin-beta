@@ -92,8 +92,8 @@ Recorded 2026-11-18. The newest instruction wins where two conflict.
   - Always pass the explicit repository to `gh`.
 - **Plugin-beta repos live together in `/Users/ash/Projects/plugin-beta/`**, so path dependencies work.
   - Each has a `plugin-beta` branch with remotes `forgejo` and `github`, and pushes go to both.
-  - The original six GitHub repos and the nine added on 2026-11-18 are public; Forgejo copies are
-    private.
+  - Every plugin-beta GitHub repo (`arnav-hiwarkar/*-plugin-beta`, `craft-plugins`, `egui-plugin-beta`)
+    is private, by owner request on 2026-11-19. Forgejo copies are private. Never make them public.
 - **Do not reclone or modify the owner's other checkouts in `~/Projects`.**
 - **Commits:**
   - author `Arnav Hiwarkar <arnav-hiwarkar@users.noreply.github.com>`;
