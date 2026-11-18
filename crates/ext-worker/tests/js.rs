@@ -238,3 +238,26 @@ fn a_float32_array_over_a_leased_buffer_changes_bytes_the_host_sees() {
     assert_eq!(worker.call(2, "stale", &Value::Null).result.map(|bytes| json(&bytes)), Ok(json!(0)));
     worker.shutdown();
 }
+
+#[test]
+fn a_leased_buffer_cannot_be_transferred_out_of_its_call() {
+    let buffer = Buffer::create(Layout::packed(Format::Rgba32F, 2, 1).unwrap()).unwrap();
+    let mut worker = Worker::start();
+    worker.channel.send(&Message::Lease(buffer.lease(7, Access::ReadWrite))).unwrap();
+    let exchange = worker.call(1, "escape", &json!({ "lease": 7 }));
+    assert_eq!(
+        exchange.result.map(|bytes| json(&bytes)),
+        Ok(json!({
+            "moved": [
+                "TypeError: a leased buffer cannot be moved by transfer; copy it with slice",
+                "TypeError: a leased buffer cannot be moved by transferToFixedLength; copy it with slice",
+                "TypeError: a leased buffer cannot be moved by transferToImmutable; copy it with slice",
+            ],
+            "replaced": "TypeError",
+            "own": 8,
+            "length": 8,
+        }))
+    );
+    assert_eq!(worker.call(2, "held", &Value::Null).result.map(|bytes| json(&bytes)), Ok(json!([0, true])));
+    worker.shutdown();
+}

@@ -61,3 +61,28 @@ export function brighten({ lease }) {
 export function stale() {
   return globalThis.kept.length;
 }
+
+export function escape({ lease }) {
+  const view = craft.lease(lease);
+  globalThis.held = new Float32Array(view.buffer);
+  const moved = ["transfer", "transferToFixedLength", "transferToImmutable"].map((name) => {
+    try {
+      globalThis.moved = new Float32Array(view.buffer[name]());
+      return "moved";
+    } catch (error) {
+      return `${error.name}: ${error.message}`;
+    }
+  });
+  let replaced;
+  try {
+    Object.defineProperty(ArrayBuffer.prototype, "transfer", { value: () => null });
+    replaced = "replaced";
+  } catch (error) {
+    replaced = error.name;
+  }
+  return { moved, replaced, own: new ArrayBuffer(8).transfer().byteLength, length: globalThis.held.length };
+}
+
+export function held() {
+  return [globalThis.held.length, globalThis.moved === undefined];
+}

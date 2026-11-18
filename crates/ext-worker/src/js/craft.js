@@ -1,4 +1,20 @@
 (host) => {
+  const apply = Reflect.apply;
+  const defineProperty = Object.defineProperty;
+  const lent = new WeakSet();
+  const lend = WeakSet.prototype.add;
+  const leased = WeakSet.prototype.has;
+  for (const name of ["transfer", "transferToFixedLength", "transferToImmutable"]) {
+    const original = ArrayBuffer.prototype[name];
+    if (typeof original !== "function") continue;
+    const guarded = {
+      [name](...args) {
+        if (apply(leased, lent, [this])) throw new TypeError(`a leased buffer cannot be moved by ${name}; copy it with slice`);
+        return apply(original, this, args);
+      },
+    }[name];
+    defineProperty(ArrayBuffer.prototype, name, { value: guarded, writable: false, enumerable: false, configurable: false });
+  }
   const pending = new Map();
   const listeners = new Map();
   const request = (op, args) =>
@@ -39,7 +55,11 @@
       return () => set.delete(entry);
     },
     log: (level, ...parts) => log(level, parts),
-    lease: (id) => host.lease(id),
+    lease(id) {
+      const view = host.lease(id);
+      apply(lend, lent, [view.buffer]);
+      return view;
+    },
   });
   const console = Object.freeze({
     log: (...parts) => log("info", parts),
