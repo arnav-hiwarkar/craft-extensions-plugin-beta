@@ -52,9 +52,7 @@ pub fn resolve_asset_url(url: &str, base: &str) -> Result<String> {
     if url.contains("://") {
         return Ok(url.to_string());
     }
-    let valid = !url.is_empty()
-        && !url.contains(['\\', '?', '#', ':'])
-        && url.split('/').all(|s| !s.is_empty() && s != "." && s != "..");
+    let valid = !url.is_empty() && !url.contains(['\\', '?', '#', ':']) && url.split('/').all(|s| !s.is_empty() && s != "." && s != "..");
     if !valid {
         return Err(error("relative asset URL must be plain path segments"));
     }
@@ -212,31 +210,19 @@ pub fn http() -> &'static ureq::Agent {
     static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
     AGENT.get_or_init(|| {
         let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
-        ureq::Agent::config_builder().tls_config(tls).timeout_global(Some(DOWNLOAD_TIMEOUT)).user_agent("craft-plugins").build().into()
+        ureq::Agent::config_builder()
+            .tls_config(tls)
+            .timeout_global(Some(DOWNLOAD_TIMEOUT))
+            .max_redirects(0)
+            .user_agent("craft-plugins")
+            .build()
+            .into()
     })
 }
 
 #[cfg(feature = "net")]
 fn get(url: &str, max: u64) -> Result<Vec<u8>> {
-    use std::io::Read;
-    let mut b = vec![];
-    if let Some(path) = url.strip_prefix("file://") {
-        // `file:////host/share/…` would reach a network share on Windows: local paths only.
-        if !path.starts_with('/') || path.starts_with("//") || path.contains(['?', '#', '\\']) {
-            return Err(error("file URL must be an absolute local path"));
-        }
-        std::fs::File::open(path).map_err(error)?.take(max.saturating_add(1)).read_to_end(&mut b).map_err(error)?;
-        if b.len() as u64 > max {
-            return Err(error("the download is too large"));
-        }
-        return Ok(b);
-    }
-    let mut response = http().get(url).call().map_err(error)?;
-    response.body_mut().as_reader().take(max.saturating_add(1)).read_to_end(&mut b).map_err(error)?;
-    if b.len() as u64 > max {
-        return Err(error("the download is too large"));
-    }
-    Ok(b)
+    crate::fetch::fetch(&mut crate::fetch::Http, url, max, None)
 }
 
 #[cfg(feature = "net")]
@@ -330,7 +316,13 @@ mod trust_tests {
         ] {
             assert!(check_asset_url(bad, repo).is_err(), "{bad}");
         }
-        for bad_repo in ["https://gitlab.com/alice/test", "https://github.com/alice", "https://github.com/alice/test/tree/main", "http://github.com/alice/test", ""] {
+        for bad_repo in [
+            "https://gitlab.com/alice/test",
+            "https://github.com/alice",
+            "https://github.com/alice/test/tree/main",
+            "http://github.com/alice/test",
+            "",
+        ] {
             assert!(check_asset_url("https://github.com/alice/test/releases/download/v1/a.zip", bad_repo).is_err(), "{bad_repo}");
         }
         // Relative and local assets don't depend on the repository.
