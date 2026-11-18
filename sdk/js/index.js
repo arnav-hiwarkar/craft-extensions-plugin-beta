@@ -61,39 +61,98 @@ export const app = Object.freeze({
   describe: (id) => call("app.describe", { id: String(id) }),
 });
 
-const names = (list) => ({ names: [...list].map(String) });
+const held = (family) => {
+  let names = new Set();
+  let tail = Promise.resolve();
+  const change = (edit) => {
+    const run = tail.then(async () => {
+      const next = edit(new Set(names));
+      if (next.size === 0) await call(`${family}.unsubscribe`, {});
+      else await call(`${family}.subscribe`, { names: [...next].sort() });
+      names = next;
+    });
+    tail = run.catch(() => undefined);
+    return run;
+  };
+  return Object.freeze({
+    add: (list) =>
+      change((next) => {
+        for (const name of list) next.add(String(name));
+        return next;
+      }),
+    remove: (list) =>
+      change((next) => {
+        for (const name of list) next.delete(String(name));
+        return next;
+      }),
+    names: () => [...names].sort(),
+  });
+};
+
+const subscribedEvents = held("events");
+const handlers = new Map();
+let listening = false;
+
+const deliver = (frame) => {
+  const list = frame && Array.isArray(frame.events) ? frame.events : [];
+  return Promise.all(list.flatMap(({ name, payload }) => [...(handlers.get(name) ?? [])].map((handler) => handler(payload))));
+};
 
 export const events = Object.freeze({
-  subscribe: (list) => call("events.subscribe", names(list)).then(() => undefined),
-  unsubscribe: (list) => call("events.unsubscribe", names(list)).then(() => undefined),
+  subscribe: (list) => subscribedEvents.add(list),
+  unsubscribe: (list) => subscribedEvents.remove(list),
+  subscribed: () => subscribedEvents.names(),
+  deliver,
   async on(name, handler) {
-    const local = host().on(String(name), handler);
-    await events.subscribe([name]);
+    const key = String(name);
+    if (!listening) {
+      host().on("events", deliver);
+      listening = true;
+    }
+    if (!handlers.has(key)) handlers.set(key, new Set());
+    const set = handlers.get(key);
+    const entry = (payload) => handler(payload);
+    set.add(entry);
+    try {
+      await subscribedEvents.add([key]);
+    } catch (error) {
+      set.delete(entry);
+      throw error;
+    }
     return () => {
-      local();
-      return events.unsubscribe([name]);
+      set.delete(entry);
+      return set.size === 0 ? subscribedEvents.remove([key]) : Promise.resolve();
     };
   },
 });
 
 export const verdict = Object.freeze({
-  continue: () => ({ continue: true }),
-  rewrite: (args) => ({ rewrite: plain(args) }),
-  cancel: (reason) => ({ cancel: String(reason) }),
+  continue: () => ({}),
+  rewrite: (args, id) => (id === undefined ? { args: plain(args) } : { id: String(id), args: plain(args) }),
+  cancel: (reason) => ({ cancel: true, reason: String(reason) }),
 });
 
+const POINTS = Object.freeze(["before-command", "after-command", "before-save", "before-export"]);
+const subscribedHooks = held("hooks");
+
+const fired = (value) => {
+  const hook = value && value.kind === "hook" ? value.payload : value;
+  if (!hook || !POINTS.includes(hook.hook)) throw new TypeError("this action is not a Craft hook");
+  if (hook.hook !== "before-command") return { hook: hook.hook, payload: hook.payload ?? null };
+  if (typeof hook.command !== "string") throw new TypeError("a before-command hook names no command");
+  return { hook: hook.hook, command: hook.command, args: hook.args ?? null };
+};
+
 export const hooks = Object.freeze({
-  async on(name, handler) {
-    const hook = String(name);
-    const local = host().on("hook", async (fired) => {
-      if (!fired || fired.hook !== hook) return;
-      const answer = await handler(fired.payload);
-      await call("hooks.answer", { call: fired.call, verdict: answer === undefined ? verdict.continue() : answer });
-    });
-    await call("hooks.register", { hook });
-    return () => {
-      local();
-      return call("hooks.unregister", { hook });
+  points: POINTS,
+  subscribe: (list) => subscribedHooks.add(list),
+  unsubscribe: (list) => subscribedHooks.remove(list),
+  subscribed: () => subscribedHooks.names(),
+  handle(handler) {
+    if (typeof handler !== "function") throw new TypeError("hooks.handle needs a function");
+    return async (value) => {
+      const answer = await handler(fired(value));
+      return answer === undefined ? verdict.continue() : answer;
     };
   },
 });

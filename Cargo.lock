@@ -696,6 +696,7 @@ version = "0.1.0"
 dependencies = [
  "craft-ext-core",
  "craft-ext-kernels",
+ "craft-ext-runtime",
  "rquickjs",
  "serde",
  "serde_json",

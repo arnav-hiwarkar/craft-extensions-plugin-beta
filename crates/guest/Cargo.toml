@@ -24,3 +24,4 @@ craft-ext-kernels = { path = "../ext-kernels" }
 
 [dev-dependencies]
 rquickjs.workspace = true
+craft-ext-runtime = { path = "../ext-runtime" }

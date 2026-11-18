@@ -18,9 +18,38 @@ export async function rename(name) {
   const results = await batch.commit();
   await ui.show(ui.dock("notes", "Notes"), 1, ui.column([ui.label(renamed.name)]));
   await events.on("selection.changed", () => {});
-  await hooks.on("before-save", (payload) => (payload.save_as ? undefined : verdict.cancel("Name the file first")));
+  await hooks.subscribe(["before-command"]);
   const shader = gpu.effect({ wgsl: "fn main() {}", entry: "main", params: ["amount"] });
   return { renamed, results, shader, same: craft.app === app };
+}
+
+export const guard = hooks.handle(({ command, args }) => {
+  if (command === "layer.delete") return verdict.cancel("Layers are locked");
+  if (command === "layer.add" && !args.name) return verdict.rewrite({ name: "Untitled" });
+  if (command === "layer.count") return verdict.rewrite({ name: "Counted" }, "layer.add");
+});
+
+export async function guarded(asks) {
+  const answers = [];
+  for (const ask of asks) answers.push(await guard(ask));
+  try {
+    await guard({ hook: "command:layer.add" });
+  } catch (error) {
+    answers.push(error.message);
+  }
+  return answers;
+}
+
+export async function listening() {
+  const seen = [];
+  const offSelection = await events.on("selection.changed", (payload) => seen.push(["selection", payload]));
+  const offTime = await events.on("time.changed", (payload) => seen.push(["time", payload]));
+  await events.deliver({ events: [{ name: "time.changed", payload: 1 }, { name: "selection.changed", payload: [4] }, { name: "document.saved", payload: null }] });
+  await offSelection();
+  await events.deliver({ events: [{ name: "selection.changed", payload: [5] }] });
+  const left = events.subscribed();
+  await offTime();
+  return { seen, left, after: events.subscribed() };
 }
 
 export async function refused() {
@@ -132,7 +161,7 @@ fn the_js_sdk_loads_as_an_es_module_in_quickjs_and_runs_app_commands_through_the
                 json!({ "surface": { "surface": "dock", "key": "notes", "title": "Notes" }, "rev": 1, "tree": { "type": "column", "children": [{ "type": "label", "text": "Title" }] } })
             ),
             ("events.subscribe".to_owned(), json!({ "names": ["selection.changed"] })),
-            ("hooks.register".to_owned(), json!({ "hook": "before-save" })),
+            ("hooks.subscribe".to_owned(), json!({ "names": ["before-command"] })),
         ]
     );
 }
@@ -142,4 +171,48 @@ fn a_refused_command_rejects_with_the_host_code() {
     let (result, asked) = drive("refused", Json::Null);
     assert_eq!(result, json!({ "code": -3, "message": "not found" }));
     assert_eq!(asked, vec![("app.run".to_owned(), json!({ "id": "app.quit" }))]);
+}
+
+#[test]
+fn a_hook_handler_answers_in_the_runtime_shapes() {
+    let asks = json!([
+        { "contribution": "guard", "kind": "hook", "payload": { "hook": "before-command", "command": "layer.delete", "args": { "layer": 2 } } },
+        { "hook": "before-command", "command": "layer.add", "args": {} },
+        { "hook": "before-command", "command": "layer.count", "args": {} },
+        { "hook": "before-command", "command": "layer.rename", "args": { "name": "Sky" } },
+    ]);
+    let (result, asked) = drive("guarded", asks);
+    assert_eq!(
+        result,
+        json!([
+            { "cancel": true, "reason": "Layers are locked" },
+            { "args": { "name": "Untitled" } },
+            { "id": "layer.add", "args": { "name": "Counted" } },
+            {},
+            "this action is not a Craft hook",
+        ])
+    );
+    assert_eq!(asked, Vec::new());
+}
+
+#[test]
+fn event_listeners_share_one_subscription_set_and_read_batched_frames() {
+    let (result, asked) = drive("listening", Json::Null);
+    assert_eq!(
+        result,
+        json!({
+            "seen": [["time", 1], ["selection", [4]]],
+            "left": ["time.changed"],
+            "after": [],
+        })
+    );
+    assert_eq!(
+        asked,
+        vec![
+            ("events.subscribe".to_owned(), json!({ "names": ["selection.changed"] })),
+            ("events.subscribe".to_owned(), json!({ "names": ["selection.changed", "time.changed"] })),
+            ("events.subscribe".to_owned(), json!({ "names": ["time.changed"] })),
+            ("events.unsubscribe".to_owned(), json!({})),
+        ]
+    );
 }

@@ -42,7 +42,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-/// What the app said about itself when it started the helper (its `hello` event).
+const NO_HELLO: &str = "the app has not sent its hello event, so this helper does not know which app it serves and runs nothing";
+
+/// What the app said about itself when it started the helper (its `hello` event). The helper runs
+/// no handler until the hello arrives: actions before it fail and events before it are logged and
+/// dropped.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hello {
     /// The app id, such as `"photocraft"`.
@@ -295,17 +299,20 @@ pub fn serve(mut channel: Channel, mut handler: impl FnMut(&mut Host, &Hello, Ev
     });
     let listener = listener.map_err(|e| e.to_string())?;
     let mut host = Host { inbox, deferred: VecDeque::new(), out: out.clone(), current: None, cancels };
-    let mut hello = Hello::default();
+    let mut hello: Option<Hello> = None;
     while let Some(message) = host.next() {
         match message {
             Message::Shutdown => break,
             Message::Event { name, payload } => {
                 let outcome = decode(&payload).and_then(|payload| match name.as_str() {
                     "hello" => {
-                        hello = Hello::from_value(&payload);
+                        hello = Some(Hello::from_value(&payload));
                         Ok(())
                     }
-                    _ => handler(&mut host, &hello, event_of(&name, payload)),
+                    _ => match &hello {
+                        Some(hello) => handler(&mut host, hello, event_of(&name, payload)),
+                        None => Err(NO_HELLO.to_owned()),
+                    },
                 });
                 if let Err(m) = outcome {
                     host.log(3, &format!("event {name} failed: {m}"));
@@ -313,12 +320,15 @@ pub fn serve(mut channel: Channel, mut handler: impl FnMut(&mut Host, &Hello, Ev
             }
             Message::Call { id, method, args } => {
                 let result = match method.as_str() {
-                    "run" => {
-                        host.current = Some(id);
-                        let ran = decode(&args).and_then(|args| handler(&mut host, &hello, action(args)));
-                        host.current = None;
-                        ran.map(|()| encode(&Value::Null)).map_err(|message| Fault { code: -1, message })
-                    }
+                    "run" => match &hello {
+                        Some(hello) => {
+                            host.current = Some(id);
+                            let ran = decode(&args).and_then(|args| handler(&mut host, hello, action(args)));
+                            host.current = None;
+                            ran.map(|()| encode(&Value::Null)).map_err(|message| Fault { code: -1, message })
+                        }
+                        None => Err(Fault { code: -7, message: NO_HELLO.to_owned() }),
+                    },
                     _ => Err(Fault { code: -3, message: format!("this helper has no method {method}") }),
                 };
                 out.send(&Message::Reply { id, result })?;
@@ -431,10 +441,29 @@ mod tests {
     }
 
     #[test]
+    fn nothing_runs_before_the_app_says_hello() {
+        let (mut app, helper) = Channel::pair().unwrap();
+        let served = std::thread::spawn(move || serve(helper, |_, hello, _| Err(format!("ran for {}", hello.app))));
+        app.hello().unwrap();
+        app.send(&Message::Event { name: "selection.changed".into(), payload: encode(&json!([1])) }).unwrap();
+        assert_eq!(app.recv().unwrap(), Message::Log { level: Level::Error, text: format!("event selection.changed failed: {NO_HELLO}") });
+        app.send(&Message::Call { id: 4, method: "run".into(), args: encode(&json!({"contribution": "stamp", "kind": "command", "payload": {}})) })
+            .unwrap();
+        assert_eq!(app.recv().unwrap(), Message::Reply { id: 4, result: Err(Fault { code: -7, message: NO_HELLO.into() }) });
+        app.send(&Message::Event { name: "hello".into(), payload: encode(&json!({"app": "figcraft", "contracts": []})) }).unwrap();
+        app.send(&Message::Call { id: 5, method: "run".into(), args: encode(&json!({"contribution": "stamp", "kind": "command", "payload": {}})) })
+            .unwrap();
+        assert_eq!(app.recv().unwrap(), Message::Reply { id: 5, result: Err(Fault { code: -1, message: "ran for figcraft".into() }) });
+        drop(app);
+        assert_eq!(served.join().unwrap(), Ok(()));
+    }
+
+    #[test]
     fn a_failed_event_is_logged_and_a_closed_app_ends_the_loop() {
         let (mut app, helper) = Channel::pair().unwrap();
         let served = std::thread::spawn(move || serve(helper, |_, _, _| Err("refused".into())));
         app.hello().unwrap();
+        app.send(&Message::Event { name: "hello".into(), payload: encode(&json!({"app": "photocraft", "contracts": []})) }).unwrap();
         app.send(&Message::Event { name: "selection.changed".into(), payload: encode(&json!([1])) }).unwrap();
         assert_eq!(app.recv().unwrap(), Message::Log { level: Level::Error, text: "event selection.changed failed: refused".into() });
         drop(app);

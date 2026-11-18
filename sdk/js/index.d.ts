@@ -1,4 +1,4 @@
-import type { Commands, Events, Hooks } from "./app.js";
+import type { Commands, Events } from "./app.js";
 
 type Known<T> = [keyof T] extends [never] ? string : Extract<keyof T, string>;
 type Field<T, K, F extends string, Fallback> = K extends keyof T ? (T[K] extends { [P in F]: infer V } ? V : Fallback) : Fallback;
@@ -8,8 +8,7 @@ export type ArgsOf<K extends string> = Field<Commands, K, "args", unknown>;
 export type ResultOf<K extends string> = Field<Commands, K, "result", unknown>;
 export type EventName = Known<Events>;
 export type PayloadOf<K extends string> = K extends keyof Events ? Events[K] : unknown;
-export type HookName = Known<Hooks>;
-export type HookPayloadOf<K extends string> = Field<Hooks, K, "payload", unknown>;
+export type HookPoint = "before-command" | "after-command" | "before-save" | "before-export";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
@@ -49,22 +48,34 @@ export declare const app: {
   describe(id: CommandId): Promise<unknown>;
 };
 
+export type EventFrame = { events: { name: EventName; payload: unknown }[] };
+
 export declare const events: {
   subscribe(names: EventName[]): Promise<void>;
   unsubscribe(names: EventName[]): Promise<void>;
+  subscribed(): EventName[];
+  deliver(frame: EventFrame): Promise<unknown[]>;
   on<K extends EventName>(name: K, handler: (payload: PayloadOf<K>) => unknown): Promise<() => Promise<void>>;
 };
 
-export type Verdict = { continue: true } | { rewrite: unknown } | { cancel: string };
+export type Fired =
+  | { hook: "before-command"; command: CommandId; args: unknown }
+  | { hook: Exclude<HookPoint, "before-command">; payload: unknown };
+
+export type Verdict = Record<string, never> | { id?: CommandId; args: unknown } | { cancel: true; reason: string };
 
 export declare const verdict: {
   continue(): Verdict;
-  rewrite(args: unknown): Verdict;
+  rewrite<K extends CommandId>(args: ArgsOf<K>, id?: K): Verdict;
   cancel(reason: string): Verdict;
 };
 
 export declare const hooks: {
-  on<K extends HookName>(name: K, handler: (payload: HookPayloadOf<K>) => Verdict | void | Promise<Verdict | void>): Promise<() => Promise<unknown>>;
+  readonly points: readonly HookPoint[];
+  subscribe(points: HookPoint[]): Promise<void>;
+  unsubscribe(points: HookPoint[]): Promise<void>;
+  subscribed(): HookPoint[];
+  handle(handler: (fired: Fired) => Verdict | void | Promise<Verdict | void>): (action: unknown) => Promise<Verdict>;
 };
 
 export type Node = { type: string; [field: string]: unknown };

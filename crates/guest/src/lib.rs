@@ -101,6 +101,7 @@ pub mod kernel;
 pub mod mock;
 pub mod nn;
 mod session;
+mod subscription;
 pub mod surface;
 mod tile;
 pub mod ui;
