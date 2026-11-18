@@ -1,4 +1,5 @@
 use super::fault::{INTERNAL, INVALID, NOT_FOUND};
+use super::legacy::Run;
 use craft_ext_core::limits::LIMITS;
 use craft_ext_ipc::{Cancel, Level};
 use std::time::Instant;
@@ -9,6 +10,7 @@ pub const LOG_BYTES: usize = 64 * 1024;
 pub const LOG_LINE_BYTES: usize = 4096;
 pub const LOG_MUTED: &str = "the plugin logged more than this call's budget; further lines are dropped";
 pub const IMPORTS: [&str; 4] = ["log", "call", "take", "result"];
+pub const MAX_CALLS: u32 = 100_000;
 const OP_BYTES: usize = 128;
 const TABLE_ELEMENTS: usize = 100_000;
 
@@ -17,6 +19,7 @@ pub enum Stop {
     Cancelled,
     Late,
     Memory,
+    Calls,
 }
 
 pub struct Data {
@@ -26,6 +29,7 @@ pub struct Data {
     pub cancel: Cancel,
     pub pending: Option<Vec<u8>>,
     pub logs: Vec<(Level, String)>,
+    pub run: Run,
     log_bytes: usize,
     muted: bool,
 }
@@ -39,6 +43,7 @@ impl Data {
             cancel: Cancel::default(),
             pending: None,
             logs: Vec::new(),
+            run: Run::default(),
             log_bytes: 0,
             muted: false,
         }
@@ -48,7 +53,7 @@ impl Data {
         *self = Data { deadline, cancel, ..Data::new(self.memory_cap) };
     }
 
-    fn log_room(&mut self, len: i32) -> Option<usize> {
+    pub fn log_room(&mut self, len: i32) -> Option<usize> {
         if self.muted {
             return None;
         }
@@ -89,11 +94,11 @@ impl ResourceLimiter for Data {
     }
 }
 
-fn memory(caller: &mut Caller<'_, Data>) -> Option<Memory> {
+pub fn memory(caller: &mut Caller<'_, Data>) -> Option<Memory> {
     caller.get_export("memory").and_then(|e| e.into_memory())
 }
 
-fn read(caller: &Caller<'_, Data>, memory: Memory, ptr: i32, len: usize) -> Result<Vec<u8>, i32> {
+pub fn read(caller: &Caller<'_, Data>, memory: Memory, ptr: i32, len: usize) -> Result<Vec<u8>, i32> {
     let start = usize::try_from(ptr).map_err(|_| INVALID)?;
     let end = start.checked_add(len).ok_or(INVALID)?;
     memory.data(caller).get(start..end).map(<[u8]>::to_vec).ok_or(INVALID)

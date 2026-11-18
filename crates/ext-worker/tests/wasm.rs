@@ -64,6 +64,31 @@ impl Worker {
         }
     }
 
+    fn run(&mut self, id: u64, input: &Value, mut host: impl FnMut(&str, Value) -> Result<Value, Fault>) -> (Vec<String>, Result<Value, Fault>) {
+        self.call(id, "run", input);
+        let mut asked = Vec::new();
+        loop {
+            match self.channel.recv().unwrap() {
+                Message::Reply { id: got, result } if got == id => return (asked, result.map(|bytes| uncbor(&bytes))),
+                Message::Call { id: call, method, args } => {
+                    asked.push(method.clone());
+                    let result = host(&method, uncbor(&args)).map(|value| cbor(&serde_json::to_vec(&value).unwrap()));
+                    self.channel.send(&Message::Reply { id: call, result }).unwrap();
+                }
+                Message::Log { .. } => {}
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+    }
+
+    fn refused(package: &[u8]) -> String {
+        let mut worker = Worker::start(package);
+        let Message::Log { level: Level::Error, text } = worker.channel.recv().unwrap() else { panic!("expected an error log") };
+        assert!(matches!(worker.channel.recv(), Err(Error::Closed)));
+        assert_eq!(worker.process.wait().unwrap().code(), Some(1));
+        text
+    }
+
     fn shutdown(mut self) {
         self.channel.send(&Message::Shutdown).unwrap();
         assert!(self.process.wait().unwrap().success());
@@ -79,6 +104,16 @@ fn cbor(json: &[u8]) -> Vec<u8> {
     };
     out.extend_from_slice(json);
     out
+}
+
+fn uncbor(bytes: &[u8]) -> Value {
+    let body = match bytes[0] {
+        head @ 0x40..0x58 => &bytes[1..][..usize::from(head - 0x40)],
+        0x58 => &bytes[2..][..usize::from(bytes[1])],
+        0x59 => &bytes[3..][..usize::from(u16::from_be_bytes([bytes[1], bytes[2]]))],
+        head => panic!("not a short CBOR byte string: {head:#x}"),
+    };
+    serde_json::from_slice(body).unwrap()
 }
 
 fn image(width: u32, height: u32) -> Vec<f32> {
@@ -184,10 +219,159 @@ fn mangled_modules_and_foreign_imports_are_refused_at_load_without_a_panic() {
         (b"\0asm\x01\0\0\0\x01\xff".to_vec(), "could not load the plugin: "),
         (HALFTONE[..HALFTONE.len() / 2].to_vec(), "could not load the plugin: "),
     ] {
-        let mut worker = Worker::start(&package);
-        let Message::Log { level: Level::Error, text } = worker.channel.recv().unwrap() else { panic!("expected an error log") };
+        let text = Worker::refused(&package);
         assert!(text.starts_with(expected), "{text}");
-        assert!(matches!(worker.channel.recv(), Err(Error::Closed)));
-        assert_eq!(worker.process.wait().unwrap().code(), Some(1));
     }
+}
+
+fn legacy(call_from: &str, output_from: &str, entry: &str) -> Vec<u8> {
+    wat::parse_str(format!(
+        r#"(module
+          (import "{call_from}" "call" (func $call (param i32 i32 i32 i32) (result i32)))
+          (import "{output_from}" "set_output" (func $set_output (param i32 i32)))
+          (memory (export "memory") 1)
+          (data (i32.const 0) "select.all") (data (i32.const 16) "ok")
+          (func (export "{entry}") (param $n i32) (result i32)
+            (drop (call $call (i32.const 0) (i32.const 10) (i32.const 0) (i32.const 0)))
+            (call $set_output (i32.const 16) (i32.const 2))
+            (i32.const 0)))"#
+    ))
+    .unwrap()
+}
+
+fn run_once(package: &[u8]) -> (Vec<String>, Result<Value, Fault>) {
+    let mut worker = Worker::start(package);
+    let outcome = worker.run(1, &json!({}), |_, _| Ok(json!({})));
+    worker.shutdown();
+    outcome
+}
+
+fn output(text: &str) -> Result<Value, Fault> {
+    Ok(json!({ "output": text, "ui": null, "widget": null }))
+}
+
+#[test]
+fn craft_and_figcraft_abi_6_modules_both_run_and_may_mix_both_import_names() {
+    for (calls, outputs, entry) in [
+        ("craft", "craft", "craft_run"),
+        ("figcraft", "figcraft", "figcraft_run"),
+        ("craft", "craft", "figcraft_run"),
+        ("figcraft", "figcraft", "craft_run"),
+        ("craft", "figcraft", "craft_run"),
+    ] {
+        assert_eq!(run_once(&legacy(calls, outputs, entry)), (vec!["select.all".to_string()], output("ok")), "{calls}/{outputs}/{entry}");
+    }
+}
+
+#[test]
+fn craft_run_wins_when_both_entry_points_are_exported() {
+    let both = wat::parse_str(
+        r#"(module
+          (import "craft" "set_output" (func $set_output (param i32 i32)))
+          (memory (export "memory") 1)
+          (data (i32.const 0) "new") (data (i32.const 8) "old")
+          (func (export "craft_run") (param i32) (result i32) (call $set_output (i32.const 0) (i32.const 3)) (i32.const 0))
+          (func (export "figcraft_run") (param i32) (result i32) (call $set_output (i32.const 8) (i32.const 3)) (i32.const 0)))"#,
+    )
+    .unwrap();
+    assert_eq!(run_once(&both), (Vec::new(), output("new")));
+}
+
+#[test]
+fn other_import_modules_wrong_signatures_and_bad_entry_points_are_refused_at_load() {
+    for (wat, expected) in [
+        (
+            r#"(module (import "craftx" "call" (func (param i32 i32 i32 i32) (result i32))) (memory (export "memory") 1) (func (export "craft_run") (param i32) (result i32) (i32.const 0)))"#,
+            "could not load the plugin: unknown import craftx::call",
+        ),
+        (
+            r#"(module (import "figcraft" "log" (func (param i32 i32 i32))) (memory (export "memory") 1) (func (export "figcraft_run") (param i32) (result i32) (i32.const 0)))"#,
+            "could not load the plugin: figcraft::log is imported with the wrong signature",
+        ),
+        (
+            r#"(module (memory (export "memory") 1) (func (export "craft_run") (result i32) (i32.const 0)) (func (export "figcraft_run") (param i32) (result i32) (i32.const 0)))"#,
+            "could not load the plugin: missing export craft_run(input_len: i32) -> i32",
+        ),
+        (
+            r#"(module (memory (export "memory") 1) (func (export "run") (param i32) (result i32) (i32.const 0)))"#,
+            "could not load the plugin: missing export craft_run(input_len: i32) -> i32",
+        ),
+    ] {
+        assert_eq!(Worker::refused(&wat::parse_str(wat).unwrap()), expected);
+    }
+}
+
+#[test]
+fn an_abi_6_run_reads_its_input_and_host_answers_from_the_reply_and_keeps_its_memory_between_runs() {
+    let module = wat::parse_str(
+        r#"(module
+          (import "figcraft" "call" (func $call (param i32 i32 i32 i32) (result i32)))
+          (import "figcraft" "reply_len" (func $len (result i32)))
+          (import "figcraft" "reply_read" (func $read (param i32 i32) (result i32)))
+          (import "figcraft" "set_output" (func $out (param i32 i32)))
+          (import "figcraft" "notify" (func $notify (param i32 i32)))
+          (import "craft" "selection" (func $selection (result i32)))
+          (memory (export "memory") 1)
+          (data (i32.const 0) "doc.get")
+          (global $runs (mut i32) (i32.const 0))
+          (func (export "figcraft_run") (param $n i32) (result i32)
+            (local $m i32)
+            (global.set $runs (i32.add (global.get $runs) (i32.const 1)))
+            (drop (call $read (i32.const 1024) (local.get $n)))
+            (call $notify (i32.const 1024) (local.get $n))
+            (drop (call $selection))
+            (local.set $m (call $len))
+            (drop (call $read (i32.const 2048) (local.get $m)))
+            (drop (call $call (i32.const 0) (i32.const 7) (i32.const 2048) (local.get $m)))
+            (local.set $m (call $len))
+            (drop (call $read (i32.const 4096) (local.get $m)))
+            (call $out (i32.const 4096) (local.get $m))
+            (i32.sub (global.get $runs) (i32.const 1))))"#,
+    )
+    .unwrap();
+    let mut worker = Worker::start(&module);
+    let mut seen = Vec::new();
+    let mut host = |method: &str, args: Value| {
+        seen.push(args.clone());
+        match method {
+            "legacy.selection" => Ok(json!(["1:2"])),
+            "doc.get" => Ok(json!({ "title": "A", "selected": args })),
+            _ => Err(Fault { code: -3, message: format!("no {method}") }),
+        }
+    };
+    assert_eq!(
+        worker.run(1, &json!({ "command": "go" }), &mut host),
+        (vec!["legacy.notify".to_string(), "legacy.selection".into(), "doc.get".into()], output(r#"{"selected":["1:2"],"title":"A"}"#))
+    );
+    assert_eq!(
+        worker.run(2, &json!({ "command": "again" }), &mut host),
+        (
+            vec!["legacy.notify".to_string(), "legacy.selection".into(), "doc.get".into()],
+            Err(Fault { code: -7, message: r#"{"selected":["1:2"],"title":"A"}"#.into() })
+        )
+    );
+    assert_eq!(seen[0], json!({ "message": r#"{"command":"go"}"# }));
+    assert_eq!(seen[1], Value::Null);
+    worker.shutdown();
+}
+
+#[test]
+fn an_endless_abi_6_run_ends_at_its_deadline_and_the_next_run_gets_a_fresh_instance() {
+    let module = wat::parse_str(
+        r#"(module
+          (memory (export "memory") 1)
+          (func (export "craft_run") (param $n i32) (result i32)
+            (loop $spin (br_if $spin (i32.gt_u (local.get $n) (i32.const 2))))
+            (i32.const 0)))"#,
+    )
+    .unwrap();
+    let mut worker = Worker::start(&module);
+    let started = Instant::now();
+    assert_eq!(
+        worker.run(1, &json!({ "deadline_ms": 100 }), |_, _| Ok(Value::Null)),
+        (Vec::new(), Err(Fault { code: -6, message: "the plugin took too long".into() }))
+    );
+    assert!(started.elapsed() < Duration::from_millis(150), "{:?}", started.elapsed());
+    assert_eq!(worker.run(2, &json!({}), |_, _| Ok(Value::Null)), (Vec::new(), output("")));
+    worker.shutdown();
 }

@@ -4,6 +4,7 @@ mod fault;
 mod host;
 mod instance;
 mod json;
+mod legacy;
 mod tiles;
 
 #[cfg(test)]
@@ -15,6 +16,7 @@ use instance::{Budget, Logs, Pool};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use wasmtime::Module;
 
 pub const CACHE_ENV: &str = "CRAFT_WORKER_CACHE";
 const MAX_MODULE_BYTES: usize = 32 * 1024 * 1024;
@@ -27,10 +29,23 @@ const EXPORTS: [&str; 4] = ["memory", "craft_alloc", "craft_reset", "craft_abi"]
 
 pub fn load(_manifest: &[u8], package: &[u8]) -> Result<Box<dyn Engine>, String> {
     let cache = std::env::var_os(CACHE_ENV).map(PathBuf::from);
-    match Wasm::load(package, cache.as_deref()) {
-        Ok((wasm, _)) => Ok(Box::new(wasm)),
-        Err(e) => Err(format!("could not load the plugin: {e}")),
+    let loaded = compile(package, cache.as_deref()).and_then(|(engine, module, _)| -> Result<Box<dyn Engine>, String> {
+        if module.get_export("craft_abi").is_some() {
+            Ok(Box::new(Wasm::load(&engine, &module)?))
+        } else {
+            Ok(Box::new(legacy::Legacy::load(&engine, &module)?))
+        }
+    });
+    loaded.map_err(|e| format!("could not load the plugin: {e}"))
+}
+
+fn compile(package: &[u8], cache: Option<&Path>) -> Result<(wasmtime::Engine, Module, cache::Origin), String> {
+    if package.len() > MAX_MODULE_BYTES {
+        return Err(format!("the module is larger than {MAX_MODULE_BYTES} bytes"));
     }
+    let engine = engine()?;
+    let (module, origin) = cache::module(&engine, cache, package)?;
+    Ok((engine, module, origin))
 }
 
 struct Wasm {
@@ -39,23 +54,18 @@ struct Wasm {
 }
 
 impl Wasm {
-    fn load(package: &[u8], cache: Option<&Path>) -> Result<(Wasm, cache::Origin), String> {
-        if package.len() > MAX_MODULE_BYTES {
-            return Err(format!("the module is larger than {MAX_MODULE_BYTES} bytes"));
-        }
-        let engine = engine()?;
-        let (module, origin) = cache::module(&engine, cache, package)?;
+    fn load(engine: &wasmtime::Engine, module: &Module) -> Result<Wasm, String> {
         if let Some(import) = module.imports().find(|i| i.module() != "craft" || !host::IMPORTS.contains(&i.name())) {
             return Err(format!("unknown import {}::{}", import.module(), import.name()));
         }
         if let Some(missing) = EXPORTS.iter().find(|name| module.get_export(name).is_none()) {
             return Err(format!("missing export {missing}"));
         }
-        let pre = host::linker(&engine)?.instantiate_pre(&module).map_err(|e| e.to_string())?;
+        let pre = host::linker(engine)?.instantiate_pre(module).map_err(|e| e.to_string())?;
         let wasm = Wasm { render: Pool::new(pre.clone(), RENDER_MEMORY), session: Pool::new(pre, SESSION_MEMORY) };
         let budget = Budget { deadline: Instant::now() + Duration::from_millis(DEFAULT_DEADLINE_MS), cancel: Default::default() };
         wasm.render.with(&budget, |_| Ok(())).1.map_err(|f| f.message)?;
-        Ok((wasm, origin))
+        Ok(wasm)
     }
 }
 

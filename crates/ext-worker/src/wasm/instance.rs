@@ -1,5 +1,5 @@
 use super::fault::{self, CANCELLED, Fault, NOT_FOUND};
-use super::host::{Data, Stop};
+use super::host::{Data, MAX_CALLS, Stop};
 use craft_ext_ipc::{Cancel, Level};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -41,7 +41,7 @@ impl Pool {
             Ok(instance) => instance,
             Err(e) => return (Vec::new(), Err(e)),
         };
-        instance.begin(budget);
+        begin(&mut instance.store, budget);
         let result = run(&mut instance);
         let logs = std::mem::take(&mut instance.store.data_mut().logs);
         if result.is_ok() {
@@ -53,22 +53,7 @@ impl Pool {
 
 impl Instance {
     fn new(pre: &InstancePre<Data>, memory_cap: usize) -> Result<Instance, Fault> {
-        let mut store = Store::new(pre.module().engine(), Data::new(memory_cap));
-        store.limiter(|data| data);
-        store.epoch_deadline_callback(|mut state| {
-            let data = state.data_mut();
-            let stop = if data.cancel.is_cancelled() {
-                Stop::Cancelled
-            } else if Instant::now() >= data.deadline {
-                Stop::Late
-            } else {
-                return Ok(UpdateDeadline::Continue(1));
-            };
-            data.stop = Some(stop);
-            Ok(UpdateDeadline::Interrupt)
-        });
-        store.data_mut().begin(Instant::now() + START_DEADLINE, Cancel::default());
-        store.set_epoch_deadline(1);
+        let mut store = store(pre.module().engine(), memory_cap);
         let instance = pre.instantiate(&mut store).map_err(|e| stopped(&store, &e))?;
         let memory = instance.get_memory(&mut store, "memory").ok_or_else(|| fault::invalid("the plugin exports no memory"))?;
         let abi = typed::<(), i32>(&instance, &mut store, "craft_abi")?;
@@ -79,11 +64,6 @@ impl Instance {
             return Err(fault::invalid(format!("built for plugin ABI {version}; this worker supports {ABI_VERSION}")));
         }
         Ok(Instance { store, instance, memory, alloc, reset })
-    }
-
-    fn begin(&mut self, budget: &Budget) {
-        self.store.data_mut().begin(budget.deadline, budget.cancel.clone());
-        self.store.set_epoch_deadline(1);
     }
 
     pub fn reset(&mut self) -> Result<(), Fault> {
@@ -126,17 +106,43 @@ impl Instance {
     }
 }
 
+pub fn store(engine: &wasmtime::Engine, memory_cap: usize) -> Store<Data> {
+    let mut store = Store::new(engine, Data::new(memory_cap));
+    store.limiter(|data| data);
+    store.epoch_deadline_callback(|mut state| {
+        let data = state.data_mut();
+        let stop = if data.cancel.is_cancelled() {
+            Stop::Cancelled
+        } else if Instant::now() >= data.deadline {
+            Stop::Late
+        } else {
+            return Ok(UpdateDeadline::Continue(1));
+        };
+        data.stop = Some(stop);
+        Ok(UpdateDeadline::Interrupt)
+    });
+    store.data_mut().begin(Instant::now() + START_DEADLINE, Cancel::default());
+    store.set_epoch_deadline(1);
+    store
+}
+
+pub fn begin(store: &mut Store<Data>, budget: &Budget) {
+    store.data_mut().begin(budget.deadline, budget.cancel.clone());
+    store.set_epoch_deadline(1);
+}
+
 fn typed<P: WasmParams, R: WasmResults>(instance: &wasmtime::Instance, store: &mut Store<Data>, name: &str) -> Result<TypedFunc<P, R>, Fault> {
     instance
         .get_typed_func::<P, R>(store, name)
         .map_err(|_| Fault { code: NOT_FOUND, message: format!("the plugin has no export {name} of the ABI {ABI_VERSION} type") })
 }
 
-fn stopped(store: &Store<Data>, error: &wasmtime::Error) -> Fault {
+pub fn stopped(store: &Store<Data>, error: &wasmtime::Error) -> Fault {
     match store.data().stop {
         Some(Stop::Cancelled) => Fault { code: CANCELLED, message: "cancelled".into() },
         Some(Stop::Late) => fault::budget("the plugin took too long"),
         Some(Stop::Memory) => fault::budget("the plugin used too much memory"),
+        Some(Stop::Calls) => fault::budget(format!("the plugin made more than {MAX_CALLS} host calls")),
         None => match error.downcast_ref::<Trap>() {
             Some(trap) => fault::internal(format!("the plugin crashed: {trap}")),
             None => fault::internal(format!("the plugin crashed: {error}")),

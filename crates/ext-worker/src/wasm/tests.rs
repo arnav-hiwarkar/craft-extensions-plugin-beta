@@ -1,4 +1,3 @@
-use super::Wasm;
 use super::cache::{Origin, entry};
 use sha2::Digest;
 
@@ -9,8 +8,8 @@ const MINIMAL: &str = r#"(module
   (func (export "craft_reset")))"#;
 
 fn origin(wasm: &[u8], dir: &std::path::Path) -> Origin {
-    match Wasm::load(wasm, Some(dir)) {
-        Ok((_, origin)) => origin,
+    match super::compile(wasm, Some(dir)) {
+        Ok((_, _, origin)) => origin,
         Err(e) => panic!("load failed: {e}"),
     }
 }
