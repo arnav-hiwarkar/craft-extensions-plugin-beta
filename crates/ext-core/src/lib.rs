@@ -14,6 +14,7 @@
 pub mod catalogue;
 pub mod contract;
 pub mod id;
+pub mod filetypes;
 pub mod form;
 pub mod licence;
 pub mod limits;
@@ -21,6 +22,7 @@ pub mod listing;
 pub mod manifest;
 pub mod path;
 pub mod permission;
+pub mod persist;
 pub mod project;
 pub mod review;
 pub mod text;
