@@ -118,12 +118,12 @@ export function files(io) {
       return false;
     }
     remove() {
-      const reply = io.step("fs.remove", { path: this.fsName });
+      const reply = io.post("fs.remove", { path: this.fsName });
       return reply.ok ? true : this.fail(reply);
     }
     rename(name) {
       const target = String(name).includes("/") ? normalize(name) : `${this.fsName.slice(0, this.fsName.lastIndexOf("/"))}/${name}`;
-      const reply = io.step("fs.rename", { from: this.fsName, to: target });
+      const reply = io.post("fs.rename", { from: this.fsName, to: target });
       if (!reply.ok) return this.fail(reply);
       this.fsName = target;
       return true;
@@ -245,14 +245,14 @@ export function files(io) {
       this.mode = null;
       this.dirty = false;
       if (!dirty) return true;
-      const reply = io.step("fs.write", { path: this.fsName, data: this.codec().encode(this.buffer) });
+      const reply = io.post("fs.write", { path: this.fsName, data: this.codec().encode(this.buffer) });
       return reply.ok ? true : this.fail(reply);
     }
     copy(target) {
       const to = target instanceof Entry ? target.fsName : normalize(target);
       const reply = io.step("fs.read", { path: this.fsName });
       if (!reply.ok) return this.fail(reply);
-      const written = io.step("fs.write", { path: to, data: asBytes(reply.value) });
+      const written = io.post("fs.write", { path: to, data: asBytes(reply.value) });
       return written.ok ? true : this.fail(written);
     }
     execute() {
@@ -273,7 +273,7 @@ export function files(io) {
       return found !== null && found.kind === "folder";
     }
     create() {
-      const reply = io.step("fs.mkdir", { path: this.fsName });
+      const reply = io.post("fs.mkdir", { path: this.fsName });
       return reply.ok ? true : this.fail(reply);
     }
     getFiles(mask) {

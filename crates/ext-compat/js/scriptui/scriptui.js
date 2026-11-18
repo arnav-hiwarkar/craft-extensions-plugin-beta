@@ -310,7 +310,7 @@ export function scriptui(io, prefix = "script") {
         surface.rev += 1;
         const tree = treeOf(this);
         surface.sent = JSON.stringify(tree);
-        const reply = io.step("ui.show", { surface: specOf(this), rev: surface.rev, tree });
+        const reply = io.post("ui.show", { surface: specOf(this), rev: surface.rev, tree });
         if (!reply.ok) {
           surface.open = false;
           throw new Error(reply.value && reply.value.message ? reply.value.message : "the window could not be shown");
@@ -327,7 +327,7 @@ export function scriptui(io, prefix = "script") {
       if (!surface || !surface.open) return;
       surface.open = false;
       surface.result = result === undefined ? 1 : result;
-      io.step("ui.close", { surface: this.id });
+      io.post("ui.close", { surface: this.id });
       guarded(() => fire(this, "close"));
     }
     center() {}
@@ -545,7 +545,7 @@ export function scriptui(io, prefix = "script") {
       if (sent === root.surface.sent) continue;
       root.surface.rev += 1;
       root.surface.sent = sent;
-      io.step("ui.update", { surface: root.id, rev: root.surface.rev, tree });
+      io.post("ui.update", { surface: root.id, rev: root.surface.rev, tree });
     }
   };
 

@@ -192,7 +192,8 @@ fn modules_load_only_from_the_package() {
             "Error resolving module 'node:child_process' from 'main.js': node:child_process is not a module in the package; only package files and craft: preludes can be imported",
         ),
         ("../../js.rs", "Error resolving module '../../js.rs' from 'main.js': ../../js.rs reaches outside the package"),
-        ("craft:extendscript", "Error resolving module 'craft:extendscript' from 'main.js': no prelude module named extendscript is available"),
+        ("craft:extendscript", "loaded"),
+        ("craft:nothing", "Error resolving module 'craft:nothing' from 'main.js': no prelude module named nothing is available"),
         ("./lib/math.js", "loaded"),
     ] {
         assert_eq!(worker.call(1, "reach", &json!(name)).result.map(|bytes| json(&bytes)), Ok(json!(message)), "{name}");

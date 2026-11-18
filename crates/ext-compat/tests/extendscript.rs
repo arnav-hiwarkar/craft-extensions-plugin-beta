@@ -160,8 +160,8 @@ fn validated(call: &Value) -> Value {
 }
 
 #[test]
-fn corpus_of_twenty_snippets_runs_to_the_expected_output() {
-    let corpus: [(&str, &str); 20] = [
+fn corpus_of_snippets_runs_to_the_expected_output() {
+    let corpus: [(&str, &str); 23] = [
         ("$.writeln(\"Hello, World!\");", "Hello, World!\n"),
         ("var a = [3, 1, 2]; a.sort(); $.write(a.join(\",\")); $.writeln(\"!\");", "1,2,3!\n"),
         (
@@ -223,6 +223,18 @@ fn corpus_of_twenty_snippets_runs_to_the_expected_output() {
         (
             "$.writeln(File($.fileName).name); $.writeln(Folder.current.fsName); Folder.current = \"~/data\"; $.writeln(File(\"a.txt\").exists);",
             "corpus.jsx\n~/scripts\ntrue\n",
+        ),
+        (
+            "counter = (typeof counter == \"undefined\") ? 0 : counter + 1; File(\"~/x.txt\").exists; File(\"~/y.txt\").exists; $.writeln(counter);",
+            "0\n",
+        ),
+        (
+            "var top = 5; function twice(n) { return n * 2; } $.writeln($.global.top); $.global.top = 6; $.writeln(top); $.writeln($.global.twice(top)); $.writeln(this === $.global); (function () { made = 3; })(); $.writeln($.global.made + \" \" + made); $.writeln(typeof missing);",
+            "5\n6\n12\ntrue\n3 3\nundefined\n",
+        ),
+        (
+            "$.evalFile(File(\"~/extra.jsx\")); $.writeln(fromEval); $.writeln($.global.fromEval); fromEval = \"changed\"; $.writeln($.global.fromEval);",
+            "evaluated\nevaluated\nchanged\n",
         ),
     ];
     for (index, (source, expected)) in corpus.into_iter().enumerate() {
@@ -408,4 +420,96 @@ fn file_dialogs_go_through_fs_pick() {
 fn every_prelude_is_named_for_the_worker() {
     let names: Vec<&str> = PRELUDES.iter().map(|(name, _)| *name).collect();
     assert_eq!(names, ["extendscript", "extendscript/files", "extendscript/units", "extendscript/xml", "scriptui"]);
+}
+
+#[test]
+fn implicit_globals_stay_inside_their_session() {
+    let es = seeded();
+    let first = es.run("counter = (typeof counter == \"undefined\") ? 0 : counter + 1; File(\"~/x.txt\").exists; $.writeln(counter);", json!({}));
+    assert_eq!(first["output"], "0\n");
+    assert_eq!(es.json("typeof globalThis.counter"), "undefined");
+    let second = es.run("$.writeln(typeof counter);", json!({}));
+    assert_eq!(second["output"], "undefined\n");
+}
+
+#[test]
+fn window_events_run_on_the_live_script_and_only_new_host_reads_replay_it() {
+    let es = seeded();
+    let source = r#"
+var w = new Window("dialog", "Live");
+var s = w.add("slider", undefined, 0, 0, 100);
+var seen = w.add("statictext", undefined, "0");
+var moves = 0;
+s.onChanging = function () { moves++; seen.text = String(moves); };
+var b = w.add("button", undefined, "Read");
+b.onClick = function () { var f = File("~/notes.txt"); f.open("r"); seen.text = f.readln(); f.close(); };
+w.add("button", undefined, "OK", { name: "ok" });
+$.writeln(File("~/notes.txt").exists);
+w.show();
+$.writeln(moves + " " + seen.text);
+"#;
+    es.eval(&format!(
+        "globalThis.attempts = 0; globalThis.result = undefined; start({}, {{ globals: () => {{ globalThis.attempts++; return {{}}; }} }})",
+        json!(source)
+    ));
+    assert_eq!(es.json("globalThis.result.state"), "waiting");
+    assert_eq!(es.json("attempts"), 2);
+    for rev in 1..=30 {
+        assert_eq!(es.send("script-1", rev, "script-1.1", json!(rev))["state"], "waiting");
+    }
+    assert_eq!(es.json("attempts"), 2);
+    assert_eq!(es.calls("ui.update").len(), 30);
+    assert_eq!(es.calls("ui.update")[29]["tree"]["children"][1], json!({ "type": "label", "text": "30" }));
+    es.send("script-1", 31, "script-1.3", Value::Null);
+    assert_eq!(es.json("attempts"), 5);
+    assert_eq!(es.calls("ui.update")[30]["tree"]["children"][1], json!({ "type": "label", "text": "alpha" }));
+    let done = es.send("script-1", 32, "script-1.4", Value::Null);
+    assert_eq!(done, json!({ "state": "done", "output": "true\n30 alpha\n", "errors": [], "windows": [] }));
+    assert_eq!(es.json("attempts"), 6);
+    assert_eq!(es.calls("ui.show").len(), 1);
+    assert_eq!(es.calls("ui.update").len(), 31);
+    assert_eq!(es.calls("ui.close").len(), 1);
+}
+
+#[test]
+fn a_failed_write_replays_the_script_into_its_error_path() {
+    let es = seeded();
+    let result = es.run(
+        "var f = File(\"/private/out.txt\"); f.open(\"w\"); f.write(\"x\"); $.writeln(f.close()); $.writeln(f.error); $.writeln(Folder(\"~/kept\").create());",
+        json!({}),
+    );
+    assert_eq!(result, json!({ "state": "done", "output": "false\npermission needed: files.read\ntrue\n", "errors": [], "windows": [] }));
+    assert_eq!(es.calls("fs.write").len(), 1);
+    assert_eq!(es.calls("fs.mkdir").len(), 1);
+    assert_eq!(es.json("files()['/private/out.txt'] ?? null"), Value::Null);
+}
+
+#[test]
+fn a_session_that_records_too_much_host_data_stops_with_a_clear_error() {
+    let es = seeded();
+    es.eval("seed({ '~/big.txt': 'x'.repeat(40 * 1024 * 1024) }, [])");
+    let result = es.run(
+        "var f = File(\"~/big.txt\"); f.open(\"r\"); var s = f.read(); f.close(); File(\"~/notes.txt\").exists; $.writeln(s.length);",
+        json!({}),
+    );
+    assert_eq!(
+        result,
+        json!({ "state": "done", "output": "", "errors": ["Error: the ExtendScript session was stopped: it waited on the host so often that replaying it passed 1000000 recorded steps, or it recorded more than 64 MiB of host data"], "windows": [] })
+    );
+}
+
+#[test]
+fn a_session_that_waits_on_the_host_too_often_stops_and_closes_its_windows() {
+    let es = seeded();
+    let result = es.run("var p = new Window(\"palette\", \"Busy\"); p.add(\"button\", undefined, \"Go\"); p.show(); for (var i = 0; i < 5000; i++) File(\"~/n\" + i + \".txt\").exists; $.writeln(\"never\");", json!({}));
+    assert_eq!(result["output"], "");
+    assert_eq!(
+        result["errors"],
+        json!([
+            "Error: the ExtendScript session was stopped: it waited on the host so often that replaying it passed 1000000 recorded steps, or it recorded more than 64 MiB of host data"
+        ])
+    );
+    assert_eq!(result["state"], "done");
+    assert_eq!(es.calls("ui.show").len(), 1);
+    assert_eq!(es.calls("ui.close"), [json!({ "op": "ui.close", "path": "script-1", "tree": null, "spec": null, "rev": null })]);
 }
