@@ -36,13 +36,23 @@ impl OverlayView {
 
     pub fn show(&mut self, ui: &mut Ui, rect: Rect, xf: Xf, host: &mut dyn Host) -> Vec<UiEvent> {
         let id = ui.scope_id().with(("craft-plugin-overlay", &self.key));
-        let r = ui.interact(rect, id, Sense::drag());
+        let reach = vec2(GRAB_RADIUS * 2.0, GRAB_RADIUS * 2.0);
+        let mut claimed = false;
+        for (wi, w) in self.handles.widgets().iter().enumerate() {
+            for (hi, p) in w.handles().into_iter().enumerate() {
+                let spot = Rect::from_center_size(xf.pt(p), reach).intersect(rect);
+                if spot.is_positive() {
+                    let r = ui.interact(spot, id.with((wi, hi)), Sense::drag());
+                    claimed |= r.hovered() || r.dragged();
+                }
+            }
+        }
         let (pressed, down, released, pos) =
             ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.primary_released(), i.pointer.interact_pos()));
         let mut out = Vec::new();
         let at = pos.map(|p| xf.back(p));
         if pressed
-            && r.hovered()
+            && claimed
             && let Some(a) = at
             && let Some(e) = self.handles.press(a, GRAB_RADIUS / xf.scale)
         {
@@ -79,7 +89,7 @@ impl OverlayView {
                 host.widget(&self.key, w.id(), bounds, w.label());
             }
         }
-        if self.handles.dragging().is_some() || r.hovered() && at.is_some_and(|a| self.handles.hit(a, GRAB_RADIUS / xf.scale).is_some()) {
+        if self.handles.dragging().is_some() || claimed && at.is_some_and(|a| self.handles.hit(a, GRAB_RADIUS / xf.scale).is_some()) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
         out.into_iter().map(|(widget, e)| UiEvent { surface: self.key.clone(), rev: self.rev, widget, value: UiValue::Handle(e) }).collect()

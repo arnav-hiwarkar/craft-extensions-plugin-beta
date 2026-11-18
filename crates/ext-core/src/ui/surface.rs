@@ -1,4 +1,4 @@
-use super::menu::Shortcut;
+use super::menu::{Keymap, Shortcut, Target};
 use super::tree::{Cursor, Node, UiError, icon_name, id, label, limits::MAX_CANVAS_SIDE};
 use serde::{Deserialize, Serialize};
 
@@ -78,6 +78,13 @@ impl SurfaceSpec {
         }
     }
 
+    fn shortcut(&self) -> Option<&Shortcut> {
+        match self {
+            Self::Tool { shortcut, .. } => shortcut.as_ref(),
+            Self::Dock { .. } | Self::Window { .. } | Self::Overlay { .. } => None,
+        }
+    }
+
     fn kind(&self) -> (&'static str, usize) {
         match self {
             Self::Dock { .. } => ("docked panels", MAX_DOCKS),
@@ -111,33 +118,48 @@ impl SurfaceSpec {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PluginSurfaces {
+    owner: String,
     specs: Vec<SurfaceSpec>,
 }
 
 impl PluginSurfaces {
-    pub fn open(&mut self, spec: SurfaceSpec) -> Result<(), UiError> {
+    pub fn new(owner: &str) -> Self {
+        Self { owner: owner.to_string(), specs: Vec::new() }
+    }
+
+    pub fn open(&mut self, spec: SurfaceSpec, keys: &mut Keymap) -> Result<(), UiError> {
         spec.check()?;
-        if let Some(i) = self.specs.iter().position(|s| s.key() == spec.key()) {
-            if std::mem::discriminant(&self.specs[i]) != std::mem::discriminant(&spec) {
+        let at = self.specs.iter().position(|s| s.key() == spec.key());
+        match at {
+            Some(i) if std::mem::discriminant(&self.specs[i]) != std::mem::discriminant(&spec) => {
                 return Err(UiError(format!("surface \"{}\" is already open as another kind", spec.key())));
             }
-            self.specs[i] = spec;
-            return Ok(());
+            Some(_) => {}
+            None => {
+                let (what, max) = spec.kind();
+                if self.specs.iter().filter(|s| std::mem::discriminant(*s) == std::mem::discriminant(&spec)).count() >= max {
+                    return Err(UiError(format!("a plugin can have at most {max} {what} open")));
+                }
+            }
         }
-        let (what, max) = spec.kind();
-        if self.specs.iter().filter(|s| std::mem::discriminant(*s) == std::mem::discriminant(&spec)).count() >= max {
-            return Err(UiError(format!("a plugin can have at most {max} {what} open")));
+        if let SurfaceSpec::Tool { key, .. } = &spec {
+            keys.rebind(spec.shortcut(), &self.owner, Target::Tool(key.clone()))?;
         }
-        self.specs.push(spec);
+        match at {
+            Some(i) => self.specs[i] = spec,
+            None => self.specs.push(spec),
+        }
         Ok(())
     }
 
-    pub fn close(&mut self, key: &str) -> bool {
-        let before = self.specs.len();
-        self.specs.retain(|s| s.key() != key);
-        self.specs.len() != before
+    pub fn close(&mut self, key: &str, keys: &mut Keymap) -> bool {
+        let Some(i) = self.specs.iter().position(|s| s.key() == key) else { return false };
+        if let SurfaceSpec::Tool { key, .. } = self.specs.remove(i) {
+            keys.unbind(&self.owner, &Target::Tool(key));
+        }
+        true
     }
 
     pub fn get(&self, key: &str) -> Option<&SurfaceSpec> {

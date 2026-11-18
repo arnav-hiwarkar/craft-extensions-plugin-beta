@@ -203,10 +203,10 @@ impl Handles {
 
     pub fn hit(&self, at: [f32; 2], radius: f32) -> Option<(usize, usize)> {
         let mut best: Option<(usize, usize, f32)> = None;
-        for (wi, w) in self.widgets.iter().enumerate() {
+        for (wi, w) in self.widgets.iter().enumerate().rev() {
             for (hi, h) in w.handles().into_iter().enumerate() {
                 let d = (h[0] - at[0]).hypot(h[1] - at[1]);
-                if d <= radius && best.is_none_or(|b| d <= b.2) {
+                if d <= radius && best.is_none_or(|b| d < b.2) {
                     best = Some((wi, hi, d));
                 }
             }

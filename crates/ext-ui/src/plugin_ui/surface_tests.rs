@@ -2,7 +2,7 @@ use super::*;
 use craft_ext_core::ui::handles::{CanvasWidget, HandlePhase, Overlay};
 use craft_ext_core::ui::tree::{DrawOp, Stop, Tree};
 use craft_ext_core::ui::widgets::{ColorWheel, Palette, curve_scene, gradient_scene, split_sizes, wheel_scene};
-use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, TextureHandle, epaint::ClippedShape, pos2, vec2};
+use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Sense, Shape, TextureHandle, epaint::ClippedShape, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -262,4 +262,56 @@ fn a_curve_point_drag_sends_the_new_points_once_on_release() {
         run(&mut ui, &mut host, vec![Event::PointerButton { pos: up, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
     assert_eq!(done.len(), 1, "{done:?}");
     assert_eq!(done[0].value, UiValue::Points(vec![[0.0, 0.0], [0.5, 0.75], [1.0, 1.0]]));
+}
+
+#[test]
+fn the_host_canvas_under_an_overlay_keeps_drags_that_start_off_a_handle() {
+    let ctx = egui::Context::default();
+    let overlay: Overlay = serde_json::from_value(json!({"widgets":[{"widget":"point","id":"pin","label":"Pin","at":[100,100]}]})).unwrap();
+    let mut view = OverlayView::new("overlay", 1, overlay).unwrap();
+    let mut host = Leases::default();
+    let origin = std::cell::Cell::new(Pos2::ZERO);
+    let mut time = 0.0;
+    let mut frame = |view: &mut OverlayView, events: Vec<Event>| {
+        time += 0.016;
+        let mut got = (Vec::new(), false);
+        ctx.run_ui(input(time, events), |root| {
+            egui::CentralPanel::default().show(root, |pane| {
+                let rect = pane.max_rect();
+                origin.set(rect.min);
+                let canvas = pane.interact(rect, pane.scope_id().with("host-canvas"), Sense::drag());
+                got.0 = view.show(pane, rect, Xf::new(rect.min, 1.0), &mut host);
+                got.1 = canvas.dragged();
+            });
+        })
+        .drop_without_applying_deltas();
+        got
+    };
+    let at = |x: f32, y: f32| origin.get() + vec2(x, y);
+    let press = |p: Pos2, pressed: bool| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    frame(&mut view, vec![]);
+    frame(&mut view, vec![Event::PointerMoved(at(300.0, 300.0))]);
+    let mut off = frame(&mut view, vec![press(at(300.0, 300.0), true)]).0;
+    let mut canvas_dragged = false;
+    for step in 1..=3 {
+        let (events, dragged) = frame(&mut view, vec![Event::PointerMoved(at(300.0 + 10.0 * step as f32, 300.0))]);
+        off.extend(events);
+        canvas_dragged |= dragged;
+    }
+    off.extend(frame(&mut view, vec![press(at(330.0, 300.0), false)]).0);
+    assert!(off.is_empty(), "{off:?}");
+    assert!(canvas_dragged);
+    frame(&mut view, vec![Event::PointerMoved(at(100.0, 100.0))]);
+    let (start, _) = frame(&mut view, vec![press(at(100.0, 100.0), true)]);
+    assert_eq!(start.len(), 1);
+    let mut canvas_dragged = false;
+    let mut last = None;
+    for step in 1..=3 {
+        let (events, dragged) = frame(&mut view, vec![Event::PointerMoved(at(100.0 + 10.0 * step as f32, 100.0))]);
+        canvas_dragged |= dragged;
+        last = events.last().cloned();
+    }
+    assert!(!canvas_dragged);
+    let Some(UiEvent { value: UiValue::Handle(h), .. }) = last else { panic!("no handle drag") };
+    assert_eq!((h.phase, h.at), (HandlePhase::Drag, [130.0, 100.0]));
 }

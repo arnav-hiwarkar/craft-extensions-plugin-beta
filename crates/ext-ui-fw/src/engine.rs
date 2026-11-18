@@ -1,12 +1,17 @@
-use craft::behavior::{ColumnKey, ColumnWidth, IconId, Selection as Picked, SelectionChange, SelectionModel as _, keyed};
+use craft::behavior::{
+    Axis as FwAxis, ColumnKey, ColumnWidth, DisplayOrder, IconId, ItemSource, Selection as Picked, SelectionChange, SelectionModel as _, keyed,
+};
 use craft::theme::Variant as FwVariant;
 use craft::theme::variant::{Emphasis, Tone as FwTone};
 use craft::ui::buttons::{Button, IconButton};
 use craft::ui::choice::{Checkbox, Radio, RadioGroup, Switch};
 use craft::ui::contract::{
     Bind, CollectionEvent, ColumnAlign, ColumnSpec, Entry, Props as _, Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _,
+    SizeLimits,
 };
 use craft::ui::display::{Badge, Divider, Icon, Picture, Progress, Shade, Spinner, Text};
+use craft::ui::docking::tree::FrameRules;
+use craft::ui::docking::{SplitArea, SplitFramesCx as _};
 use craft::ui::form::{Field, SliderField};
 use craft::ui::layout_components::{Grid, Row, Stack};
 use craft::ui::list::{List, ListRow};
@@ -20,12 +25,13 @@ use craft::ui::table::Table;
 use craft::ui::tabs::{Tab, TabStrip};
 use craft::ui::text::{NumberField, TextField};
 use craft_ext_core::form::{Choice, Form, FormState, Param, ParamKind, Value as FormValue, Values};
-use craft_ext_core::ui::tree::{self, Align, Node, Selection, TextStyle, Tone, UiEvent, UiValue, Variant};
+use craft_ext_core::ui::tree::{self, Align, Axis, Node, Selection, TextStyle, Tone, UiEvent, UiValue, Variant};
+use craft_ext_core::ui::widgets::TreeRow;
 use craft_ext_ui::plugin_ui::form::unit_label;
 use craft_ext_ui::plugin_ui::{EguiEngine, Engine, FormOptions, Host, Surface, form_rows};
-use egui::{ColorImage, Ui};
+use egui::{ColorImage, Sense, Ui, vec2};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
@@ -58,6 +64,8 @@ pub enum Drawn {
     RadioGroup,
     TabStrip,
     List,
+    TreeList,
+    SplitArea,
     Table,
     Progress,
     Spinner,
@@ -104,7 +112,9 @@ pub fn drawn(n: &Node) -> Drawn {
         Node::Form(_) => Drawn::ParamRows,
         Node::Component(_) => Drawn::HostComponent,
         Node::Unknown(_) => Drawn::Fallback,
-        Node::Canvas(_) | Node::Color(_) => Drawn::Egui,
+        Node::Tree(_) => Drawn::TreeList,
+        Node::Split(_) => Drawn::SplitArea,
+        Node::Canvas(_) | Node::Color(_) | Node::CurveEditor(_) | Node::GradientEditor(_) | Node::ColorWheel(_) | Node::ImageView(_) => Drawn::Egui,
     }
 }
 
@@ -253,14 +263,20 @@ impl Cx<'_> {
         }
     }
 
-    fn emit(&mut self, id: &str, source: UiValue, value: Option<UiValue>, keep: Keep) {
-        let Some(value) = value else { return };
+    fn hold(&mut self, id: &str, source: UiValue, value: Option<UiValue>, keep: Keep) -> Option<UiValue> {
+        let value = value?;
         let rev = match keep {
             Keep::ThisRevision => Some(self.surface.rev),
             Keep::UntilSourceChanges => None,
         };
         self.held.insert(id.to_owned(), Held { rev, source, shown: value.clone() });
-        self.send(id.to_owned(), value);
+        Some(value)
+    }
+
+    fn emit(&mut self, id: &str, source: UiValue, value: Option<UiValue>, keep: Keep) {
+        if let Some(value) = self.hold(id, source, value, keep) {
+            self.send(id.to_owned(), value);
+        }
     }
 
     fn send(&mut self, widget: String, value: UiValue) {
@@ -592,7 +608,149 @@ fn component(ui: &mut Ui, cx: &mut Cx<'_>, n: &Node, depth: usize) {
                 Notice::new(FwTone::Warn, Label::from(words)).show(ui);
             }
         },
-        Node::Spacer(_) | Node::Canvas(_) | Node::Color(_) => {}
+        Node::Tree(t) => tree_list(ui, cx, t),
+        Node::Split(s) => split(ui, cx, s, depth),
+        Node::Spacer(_)
+        | Node::Canvas(_)
+        | Node::Color(_)
+        | Node::CurveEditor(_)
+        | Node::GradientEditor(_)
+        | Node::ColorWheel(_)
+        | Node::ImageView(_) => {}
+    }
+}
+
+struct TreeOrder<'a> {
+    rows: &'a [TreeRow<'a>],
+    at: HashMap<&'a str, usize>,
+}
+
+impl DisplayOrder<String> for TreeOrder<'_> {
+    fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    fn key(&self, at: usize) -> String {
+        self.rows.get(at).map(|r| r.item.key.clone()).unwrap_or_default()
+    }
+
+    fn index_of(&self, key: &String) -> Option<usize> {
+        self.at.get(key.as_str()).copied()
+    }
+
+    fn depth(&self, at: usize) -> usize {
+        self.rows.get(at).map_or(0, |r| r.depth)
+    }
+
+    fn has_children(&self, at: usize) -> bool {
+        self.rows.get(at).is_some_and(|r| !r.item.children.is_empty())
+    }
+
+    fn open(&self, at: usize) -> bool {
+        self.rows.get(at).is_some_and(|r| r.open)
+    }
+
+    fn text(&self, at: usize) -> Option<Cow<'_, str>> {
+        self.rows.get(at).map(|r| Cow::Borrowed(r.item.label.as_str()))
+    }
+}
+
+impl ItemSource<String> for TreeOrder<'_> {}
+
+fn tree_list(ui: &mut Ui, cx: &mut Cx<'_>, t: &tree::Tree) {
+    let sid = ui.make_persistent_id(("craft-plugin-tree-open", cx.surface.key, &t.id));
+    let (mut open, source_open) = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<(BTreeSet<String>, Vec<String>)>(sid))
+        .unwrap_or_else(|| (t.expanded.iter().cloned().collect(), t.expanded.clone()));
+    if source_open != t.expanded {
+        open = t.expanded.iter().cloned().collect();
+    }
+    let source = UiValue::Keys(t.selected.clone());
+    let shown = keys(cx.shown(&t.id, source.clone()), &t.selected);
+    let rows = t.rows(&open);
+    let order = TreeOrder { rows: &rows, at: rows.iter().enumerate().map(|(i, r)| (r.item.key.as_str(), i)).collect() };
+    let mut list = List::<String>::new(shared(&t.label))
+        .id_salt(cx.salt(&t.id))
+        .select(select_mode(t.selection))
+        .header(false)
+        .tree(true)
+        .selection(Bind::given(Picked::new(shown.clone(), shown.last().cloned(), shown.first().cloned())));
+    if let Some(empty) = &t.empty {
+        list = list.empty(shared(empty));
+    }
+    let out = list.show_items(ui, &order, &mut |key, _| match order.index_of(key).and_then(|at| rows.get(at)) {
+        Some(r) => {
+            let mut row = ListRow::new(shared(&r.item.label)).depth(r.depth);
+            if !r.item.children.is_empty() {
+                row = row.group(r.open);
+            }
+            if let Some(d) = &r.item.detail {
+                row = row.detail(shared(d));
+            }
+            if let Some(name) = &r.item.icon {
+                row = row.icon(icon(name));
+            }
+            row
+        }
+        None => ListRow::new(Label::Empty),
+    });
+    cx.widget(&t.id, out.response.rect, &t.label);
+    for event in &out.events {
+        if let CollectionEvent::Open(change) = event {
+            if change.open {
+                open.insert(change.key.clone());
+            } else {
+                open.remove(&change.key);
+            }
+        }
+    }
+    collection(cx, &t.id, source, &shown, out.events);
+    ui.ctx().data_mut(|d| d.insert_temp(sid, (open, t.expanded.clone())));
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Pane {
+    First,
+    Second,
+}
+
+const SPLIT_HEIGHT: f32 = 320.0;
+
+fn split(ui: &mut Ui, cx: &mut Cx<'_>, s: &tree::Split, depth: usize) {
+    let source = UiValue::Number(f64::from(s.ratio));
+    let shown = number(&cx.shown(&s.id, source.clone()), f64::from(s.ratio));
+    let axis = match s.axis {
+        Axis::Horizontal => FwAxis::X,
+        Axis::Vertical => FwAxis::Y,
+    };
+    let avail = ui.available_size();
+    let height = if avail.y.is_finite() && avail.y > 64.0 { avail.y.min(4096.0) } else { SPLIT_HEIGHT };
+    let (rect, _) = ui.allocate_exact_size(vec2(avail.x, height), Sense::hover());
+    let limits = |_: &Pane| SizeLimits::default();
+    let stripless = |_: &Pane| true;
+    let rules = FrameRules::new(&limits).stripless(&stripless);
+    let out = SplitArea::pair(shared(&s.id), axis, (Pane::First, Pane::Second), shown as f32, rules).id_salt(cx.salt(&s.id)).show_at(
+        ui,
+        rect,
+        |ui, body| {
+            for (pane, at) in body.group_frames::<Pane>() {
+                let (salt, child) = match pane {
+                    Pane::First => ("first", &s.first),
+                    Pane::Second => ("second", &s.second),
+                };
+                Stack::new().id_salt((cx.surface.key, s.id.as_str(), salt)).show_at(ui, at, |ui, _| node(ui, cx, child, depth + 1));
+            }
+        },
+    );
+    cx.widget(&s.id, out.output.edit.response.rect, &s.id);
+    let share = out.output.share();
+    match (share.committed(), share.value()) {
+        (Some(v), _) => cx.emit(&s.id, source, number_edit(shown, Some(f64::from(*v))), Keep::UntilSourceChanges),
+        (None, Some(v)) => {
+            cx.hold(&s.id, source, number_edit(shown, Some(f64::from(*v))), Keep::UntilSourceChanges);
+        }
+        (None, None) => {}
     }
 }
 

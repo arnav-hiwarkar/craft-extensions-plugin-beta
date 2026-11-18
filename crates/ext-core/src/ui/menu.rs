@@ -165,9 +165,24 @@ impl MenuItem {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    Command(String),
+    Tool(String),
+}
+
+impl fmt::Display for Target {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Command(c) => write!(f, "\"{c}\""),
+            Self::Tool(t) => write!(f, "the tool \"{t}\""),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Binding {
     pub owner: String,
-    pub command: String,
+    pub target: Target,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -176,18 +191,30 @@ pub struct Keymap {
 }
 
 impl Keymap {
-    pub fn bind(&mut self, shortcut: &Shortcut, owner: &str, command: &str) -> Result<(), UiError> {
+    pub fn bind(&mut self, shortcut: &Shortcut, owner: &str, target: Target) -> Result<(), UiError> {
         match self.bound.get(shortcut) {
-            Some(b) if b.owner == owner && b.command == command => Ok(()),
+            Some(b) if b.owner == owner && b.target == target => Ok(()),
             Some(b) => {
                 let by = if b.owner == APP { "the app".to_string() } else { format!("\"{}\"", b.owner) };
-                Err(UiError(format!("{shortcut} is already used by {by} for \"{}\"", b.command)))
+                Err(UiError(format!("{shortcut} is already used by {by} for {}", b.target)))
             }
             None => {
-                self.bound.insert(shortcut.clone(), Binding { owner: owner.to_string(), command: command.to_string() });
+                self.bound.insert(shortcut.clone(), Binding { owner: owner.to_string(), target });
                 Ok(())
             }
         }
+    }
+
+    pub fn rebind(&mut self, shortcut: Option<&Shortcut>, owner: &str, target: Target) -> Result<(), UiError> {
+        if let Some(s) = shortcut {
+            self.bind(s, owner, target.clone())?;
+        }
+        self.bound.retain(|s, b| Some(s) == shortcut || b.owner != owner || b.target != target);
+        Ok(())
+    }
+
+    pub fn unbind(&mut self, owner: &str, target: &Target) {
+        self.bound.retain(|_, b| b.owner != owner || b.target != *target);
     }
 
     pub fn bind_menu(&mut self, owner: &str, items: &[MenuItem]) -> Result<(), UiError> {
@@ -195,7 +222,7 @@ impl Keymap {
         let mut staged = self.clone();
         for item in items {
             if let Some(s) = &item.shortcut {
-                staged.bind(s, owner, &item.command)?;
+                staged.bind(s, owner, Target::Command(item.command.clone()))?;
             }
         }
         *self = staged;

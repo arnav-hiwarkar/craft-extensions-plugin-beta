@@ -247,3 +247,185 @@ fn form_sections_split_the_rows_that_follow_them() {
     let leading: Vec<usize> = sections(&params[1..]).into_iter().map(|(_, rows)| rows.len()).collect();
     assert_eq!(leading, vec![2]);
 }
+
+struct Rects(std::collections::BTreeMap<String, egui::Rect>);
+
+impl Host for Rects {
+    fn widget(&mut self, _surface: &str, id: &str, rect: egui::Rect, _label: &str) {
+        self.0.insert(id.to_owned(), rect);
+    }
+}
+
+fn count(shapes: &[egui::Shape], into: &mut std::collections::BTreeMap<&'static str, usize>) {
+    for s in shapes {
+        let kind = match s {
+            egui::Shape::Vec(v) => {
+                count(v, into);
+                continue;
+            }
+            egui::Shape::Noop => continue,
+            egui::Shape::Circle(_) => "circle",
+            egui::Shape::Ellipse(_) => "ellipse",
+            egui::Shape::LineSegment { .. } => "line",
+            egui::Shape::Path(_) => "path",
+            egui::Shape::Band(_) => "band",
+            egui::Shape::Rect(_) => "rect",
+            egui::Shape::Text(_) => "text",
+            egui::Shape::Mesh(_) => "mesh",
+            egui::Shape::QuadraticBezier(_) | egui::Shape::CubicBezier(_) => "bezier",
+            egui::Shape::Callback(_) => "callback",
+        };
+        *into.entry(kind).or_default() += 1;
+    }
+}
+
+fn words(shapes: &[egui::Shape], into: &mut Vec<String>) {
+    for s in shapes {
+        match s {
+            egui::Shape::Vec(v) => words(v, into),
+            egui::Shape::Text(t) => into.push(t.galley.text().to_owned()),
+            _ => {}
+        }
+    }
+}
+
+struct Snapshot {
+    shapes: String,
+    words: Vec<String>,
+    host: Rects,
+}
+
+fn snapshot(engine: &mut dyn Engine, n: &Node) -> Snapshot {
+    let ctx = egui::Context::default();
+    let mut host = Rects(Default::default());
+    let mut shapes = Vec::new();
+    for frame in 0..2 {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 800.0))),
+            time: Some(f64::from(frame)),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |root| {
+            egui::CentralPanel::default().show(root, |pane| {
+                engine.draw(pane, Surface { key: "panel", rev: 1, tree: n }, &mut host);
+            });
+        });
+        shapes = std::mem::take(&mut out.shapes).into_iter().map(|c| c.shape).collect::<Vec<_>>();
+        out.drop_without_applying_deltas();
+    }
+    let mut map = std::collections::BTreeMap::new();
+    count(&shapes, &mut map);
+    let mut said = Vec::new();
+    words(&shapes, &mut said);
+    Snapshot { shapes: map.into_iter().map(|(k, n)| format!("{k}:{n}")).collect::<Vec<_>>().join(" "), words: said, host }
+}
+
+fn fw(n: &Node) -> Snapshot {
+    snapshot(&mut FrameworkEngine::default(), n)
+}
+
+fn egui_drawn(n: &Node) -> String {
+    snapshot(&mut EguiEngine::default(), n).shapes
+}
+
+fn stops() -> Vec<tree::Stop> {
+    vec![
+        tree::Stop { at: 0.0, rgba: [0.0, 0.0, 0.0, 1.0] },
+        tree::Stop { at: 0.5, rgba: [1.0, 0.0, 0.0, 1.0] },
+        tree::Stop { at: 1.0, rgba: [1.0; 4] },
+    ]
+}
+
+fn item(key: &str, children: Vec<tree::TreeItem>) -> tree::TreeItem {
+    tree::TreeItem { key: key.into(), label: key.to_uppercase(), icon: None, detail: None, children }
+}
+
+fn layers() -> Node {
+    Node::Tree(tree::Tree {
+        id: "t".into(),
+        label: "Layers".into(),
+        items: vec![item("g", vec![item("a", vec![]), item("b", vec![])]), item("c", vec![item("d", vec![])])],
+        selection: Selection::Single,
+        selected: vec![],
+        expanded: vec!["g".into()],
+        max_height: None,
+        hint: None,
+        empty: None,
+    })
+}
+
+#[test]
+fn the_new_drawn_widgets_paint_the_same_scene_in_the_framework_engine() {
+    let curve = Node::CurveEditor(tree::CurveEditor {
+        id: "c".into(),
+        label: "Curve".into(),
+        points: vec![[0.0, 0.0], [0.5, 0.7], [1.0, 1.0]],
+        size: None,
+        hint: None,
+        disabled: false,
+    });
+    let ramp =
+        Node::GradientEditor(tree::GradientEditor { id: "g".into(), label: "Ramp".into(), stops: stops(), size: None, hint: None, disabled: false });
+    let wheel = Node::ColorWheel(tree::ColorWheel {
+        id: "w".into(),
+        label: "Colour".into(),
+        rgba: [1.0, 0.0, 0.0, 1.0],
+        size: None,
+        hint: None,
+        disabled: false,
+    });
+    let view = Node::ImageView(tree::ImageView {
+        id: "v".into(),
+        label: "Preview".into(),
+        lease: "gone".into(),
+        width: 640,
+        height: 480,
+        size: None,
+        hint: None,
+    });
+    let drawn_as: Vec<Drawn> = [&curve, &ramp, &wheel, &view].into_iter().map(drawn).collect();
+    assert_eq!(drawn_as, vec![Drawn::Egui; 4]);
+    let shapes: Vec<String> = [&curve, &ramp, &wheel, &view].into_iter().map(|n| fw(n).shapes).collect();
+    assert_eq!(
+        shapes,
+        vec![
+            "circle:6 line:7 path:1 rect:3 text:1".to_owned(),
+            "mesh:1 path:6 rect:2 text:1".to_owned(),
+            "circle:4 line:1 mesh:37 rect:2 text:1".to_owned(),
+            "rect:4 text:1".to_owned(),
+        ]
+    );
+    for n in [&curve, &ramp, &wheel, &view] {
+        assert_eq!(fw(n).shapes, egui_drawn(n));
+    }
+    assert_eq!(fw(&curve).host.0.keys().collect::<Vec<_>>(), vec!["c"]);
+}
+
+#[test]
+fn a_tree_draws_as_a_framework_tree_list_of_its_open_rows() {
+    let t = layers();
+    assert_eq!(drawn(&t), Drawn::TreeList);
+    let shot = fw(&t);
+    assert_eq!(shot.shapes, "mesh:2 rect:5 text:4");
+    assert_eq!(shot.words, vec!["G", "A", "B", "C"]);
+    assert_eq!(shot.host.0.keys().collect::<Vec<_>>(), vec!["t"]);
+}
+
+#[test]
+fn a_split_keeps_both_children_in_the_framework_engine() {
+    let s = Node::Split(tree::Split {
+        id: "s".into(),
+        axis: Axis::Horizontal,
+        ratio: 0.25,
+        first: Box::new(button("left", None, false, Variant::Primary)),
+        second: Box::new(layers()),
+    });
+    assert_eq!(drawn(&s), Drawn::SplitArea);
+    let shot = fw(&s);
+    assert_eq!(shot.shapes, "mesh:2 path:1 rect:6 text:5");
+    assert_eq!(shot.words, vec!["left", "G", "A", "B", "C"]);
+    let (left, right, split) = (shot.host.0["left"], shot.host.0["t"], shot.host.0["s"]);
+    assert!(left.right() < right.left(), "{left:?} {right:?}");
+    assert_eq!((split.left(), split.width()), (8.0, 784.0));
+    assert!(right.left() > split.left() + 784.0 * 0.25 - 8.0, "{right:?}");
+}
