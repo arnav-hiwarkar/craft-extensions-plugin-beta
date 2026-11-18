@@ -1,6 +1,6 @@
 use craft_ext_core::id::ExtensionId;
 use craft_ext_ipc::Buffer;
-use craft_ext_runtime::files::{Dialogs, Files, INLINE_BYTES, Pick};
+use craft_ext_runtime::files::{Dialogs, Files, INLINE_BYTES, LENT_BYTES, Pick};
 use craft_ext_runtime::host::Code;
 use craft_media::isobmff::{AvcConfig, Brand, Mp4Writer, SampleEntry, TrackConfig, WriteSample, WriterOptions};
 use serde_json::{Value, json};
@@ -107,10 +107,37 @@ fn a_large_read_is_lent_as_shared_memory() {
     fs::write(&path, &big).unwrap();
     let read = serve(&mut files, "fs.read", json!({ "path": text(&path) })).unwrap();
     assert_eq!(read, json!({ "lease": 1, "bytes": big.len() }));
-    let lent = Buffer::open(&files.lease(1).unwrap()).unwrap();
+    let lent = Buffer::open(&files.lease(&plugin(), 1).unwrap()).unwrap();
     assert_eq!(&lent.pixels()[..big.len()], big.as_slice());
-    files.release(1);
-    assert!(files.lease(1).is_none());
+    files.release(&plugin(), 1);
+    assert!(files.lease(&plugin(), 1).is_none());
+}
+
+#[test]
+fn lent_reads_belong_to_one_plugin_and_are_capped_until_released() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut files, folder) = granted(root.path());
+    let big = folder.join("big.bin");
+    fs::write(&big, vec![7u8; INLINE_BYTES * 2]).unwrap();
+    let huge = folder.join("huge.bin");
+    fs::File::create(&huge).unwrap().set_len(LENT_BYTES as u64).unwrap();
+    assert_eq!(serve(&mut files, "fs.read", json!({ "path": text(&big) })).unwrap(), json!({ "lease": 1, "bytes": INLINE_BYTES * 2 }));
+    let refused = serve(&mut files, "fs.read", json!({ "path": text(&huge) })).unwrap_err();
+    assert_eq!(refused.code, Code::Budget);
+    assert_eq!(
+        refused.message,
+        format!("this plugin already holds 131072 lent bytes; release earlier reads before lending {LENT_BYTES} more (at most {LENT_BYTES})")
+    );
+    let other = ExtensionId::new("org.example.other").unwrap();
+    assert!(files.lease(&other, 1).is_none());
+    files.release(&other, 1);
+    assert!(files.lease(&plugin(), 1).is_some());
+    files.stopped(&plugin());
+    assert!(files.lease(&plugin(), 1).is_none());
+    assert_eq!(serve(&mut files, "fs.read", json!({ "path": text(&big) })).unwrap(), json!({ "lease": 2, "bytes": INLINE_BYTES * 2 }));
+    files.forget(&plugin()).unwrap();
+    assert!(files.lease(&plugin(), 2).is_none());
+    assert_eq!(serve(&mut files, "fs.read", json!({ "path": text(&big) })).unwrap_err().code, Code::Denied);
 }
 
 #[test]

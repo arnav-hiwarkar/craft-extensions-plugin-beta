@@ -6,7 +6,7 @@ use craft_ext_core::permission::Permission;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const BUDGET: Duration = Duration::from_millis(50);
 
@@ -94,17 +94,28 @@ impl Hooks {
         let (mut id, mut args) = (id.to_owned(), args);
         let mut rewritten: Option<Admitted> = None;
         let mut failures = Vec::new();
+        let deadline = Instant::now() + BUDGET;
         for caller in self.callers(grants, Point::BeforeCommand) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                failures.push((
+                    caller.plugin.clone(),
+                    OpError::new(Code::Budget, "the hooks before this command used its 50 ms; this hook was not asked"),
+                ));
+                continue;
+            }
             let payload = json!({ "hook": Point::BeforeCommand.name(), "command": id, "args": args });
-            let answer = match ask(&caller, &payload).recv_timeout(BUDGET) {
+            let answer = match ask(&caller, &payload).recv_timeout(left) {
                 Ok(Ok(answer)) => answer,
                 Ok(Err(error)) => {
                     failures.push((caller.plugin.clone(), error));
                     continue;
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    failures
-                        .push((caller.plugin.clone(), OpError::new(Code::Budget, "the hook did not answer within 50 ms; the command ran unchanged")));
+                    failures.push((
+                        caller.plugin.clone(),
+                        OpError::new(Code::Budget, "the hooks did not answer within the command's 50 ms; it ran with the rewrites made so far"),
+                    ));
                     continue;
                 }
                 Err(RecvTimeoutError::Disconnected) => {

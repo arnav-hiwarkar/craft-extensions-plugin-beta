@@ -30,7 +30,15 @@ impl Pending {
         pending
     }
 
+    fn holds(&self, event: &AppEvent) -> bool {
+        self.event.name == event.name && self.event.payload.get("document") == event.payload.get("document")
+    }
+
     fn merge(&mut self, newer: AppEvent) {
+        if newer.name != "document.changed" {
+            self.event = newer;
+            return;
+        }
         let held = match self.event.payload.get_mut("ids") {
             Some(Value::Array(held)) => std::mem::take(held),
             _ => Vec::new(),
@@ -82,7 +90,7 @@ impl Events {
             if !subscriber.names.contains(event.name) {
                 continue;
             }
-            match subscriber.pending.iter_mut().find(|pending| pending.event.name == event.name) {
+            match subscriber.pending.iter_mut().find(|pending| pending.holds(&event)) {
                 Some(pending) => pending.merge(event.clone()),
                 None => subscriber.pending.push(Pending::new(event.clone())),
             }

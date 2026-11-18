@@ -11,6 +11,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 pub const INLINE_BYTES: usize = 64 * 1024;
+pub const LENT_BYTES: usize = MAX_BUFFER_BYTES;
 const LEASE_ROW_PIXELS: u32 = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,7 +35,7 @@ pub struct Files {
     record: PathBuf,
     folders: BTreeMap<String, Vec<PathBuf>>,
     picked: BTreeMap<String, Vec<(PathBuf, Need)>>,
-    leases: BTreeMap<u64, Buffer>,
+    leases: BTreeMap<String, BTreeMap<u64, Buffer>>,
     next_lease: u64,
 }
 
@@ -53,6 +54,7 @@ impl Files {
     }
 
     pub fn forget(&mut self, plugin: &ExtensionId) -> Result<(), OpError> {
+        self.stopped(plugin);
         self.picked.remove(plugin.as_str());
         if self.folders.remove(plugin.as_str()).is_some() {
             self.save()?;
@@ -60,12 +62,21 @@ impl Files {
         Ok(())
     }
 
-    pub fn lease(&self, id: u64) -> Option<Lease> {
-        self.leases.get(&id).map(|buffer| buffer.lease(id, Access::Read))
+    pub fn lease(&self, plugin: &ExtensionId, id: u64) -> Option<Lease> {
+        self.leases.get(plugin.as_str())?.get(&id).map(|buffer| buffer.lease(id, Access::Read))
     }
 
-    pub fn release(&mut self, id: u64) {
-        self.leases.remove(&id);
+    pub fn release(&mut self, plugin: &ExtensionId, id: u64) {
+        if let Some(lent) = self.leases.get_mut(plugin.as_str()) {
+            lent.remove(&id);
+            if lent.is_empty() {
+                self.leases.remove(plugin.as_str());
+            }
+        }
+    }
+
+    pub fn stopped(&mut self, plugin: &ExtensionId) {
+        self.leases.remove(plugin.as_str());
     }
 
     pub fn serve(&mut self, plugin: &ExtensionId, op: &str, args: &Value, dialogs: &mut dyn Dialogs) -> Result<Value, OpError> {
@@ -73,7 +84,7 @@ impl Files {
             "fs.pick" => self.pick(plugin, args, dialogs),
             "fs.read" => {
                 let path = self.granted(plugin, args, "path", Need::Read)?;
-                self.read(&path, args)
+                self.read(plugin, &path, args)
             }
             "fs.write" => {
                 let path = self.granted(plugin, args, "path", Need::Write)?;
@@ -104,7 +115,7 @@ impl Files {
                 match media::decode(file, args)? {
                     media::Decoded::Info(info) => Ok(info),
                     media::Decoded::Sample(mut fields, bytes) => {
-                        fields.extend(self.bytes(bytes)?);
+                        fields.extend(self.bytes(plugin, bytes)?);
                         Ok(Value::Object(fields))
                     }
                 }
@@ -162,7 +173,7 @@ impl Files {
         }
     }
 
-    fn read(&mut self, path: &Path, args: &Value) -> Result<Value, OpError> {
+    fn read(&mut self, plugin: &ExtensionId, path: &Path, args: &Value) -> Result<Value, OpError> {
         let mut file = File::open(path).map_err(|e| io(path, &e))?;
         let size = file.metadata().map_err(|e| io(path, &e))?.len();
         let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0).min(size);
@@ -175,21 +186,21 @@ impl Files {
         if length <= INLINE_BYTES {
             let mut bytes = vec![0; length];
             file.read_exact(&mut bytes).map_err(|e| io(path, &e))?;
-            return Ok(Value::Object(self.bytes(bytes)?));
+            return Ok(Value::Object(self.bytes(plugin, bytes)?));
         }
-        let (id, buffer) = self.lend(length)?;
+        let (id, buffer) = self.lend(plugin, length)?;
         let into = buffer.pixels_mut().map_err(|e| internal(format!("the read buffer cannot be written: {e}")))?;
         file.read_exact(&mut into[..length]).map_err(|e| io(path, &e))?;
         Ok(json!({ "lease": id, "bytes": length }))
     }
 
-    fn bytes(&mut self, bytes: Vec<u8>) -> Result<Map<String, Value>, OpError> {
+    fn bytes(&mut self, plugin: &ExtensionId, bytes: Vec<u8>) -> Result<Map<String, Value>, OpError> {
         let mut fields = Map::new();
         if bytes.len() <= INLINE_BYTES {
             fields.insert("data".into(), Value::Array(bytes.into_iter().map(Value::from).collect()));
             return Ok(fields);
         }
-        let (id, buffer) = self.lend(bytes.len())?;
+        let (id, buffer) = self.lend(plugin, bytes.len())?;
         let into = buffer.pixels_mut().map_err(|e| internal(format!("the read buffer cannot be written: {e}")))?;
         into[..bytes.len()].copy_from_slice(&bytes);
         fields.insert("lease".into(), json!(id));
@@ -197,14 +208,23 @@ impl Files {
         Ok(fields)
     }
 
-    fn lend(&mut self, length: usize) -> Result<(u64, &mut Buffer), OpError> {
+    fn lend(&mut self, plugin: &ExtensionId, length: usize) -> Result<(u64, &mut Buffer), OpError> {
         let row = LEASE_ROW_PIXELS as usize * Format::Rgba8.bytes_per_pixel();
         let rows = u32::try_from(length.div_ceil(row)).map_err(|_| internal("the read is too large to lend"))?;
         let layout = Layout::packed(Format::Rgba8, LEASE_ROW_PIXELS, rows).map_err(|e| internal(format!("the read cannot be lent: {e}")))?;
+        let size = layout.byte_len().map_err(|e| internal(format!("the read cannot be lent: {e}")))?;
+        let lent = self.leases.entry(plugin.as_str().to_owned()).or_default();
+        let held: usize = lent.values().map(|buffer| buffer.pixels().len()).sum();
+        if held + size > LENT_BYTES {
+            return Err(OpError::new(
+                Code::Budget,
+                format!("this plugin already holds {held} lent bytes; release earlier reads before lending {size} more (at most {LENT_BYTES})"),
+            ));
+        }
         let buffer = Buffer::create(layout).map_err(|e| internal(format!("the read cannot be lent: {e}")))?;
         let id = self.next_lease;
         self.next_lease += 1;
-        Ok((id, self.leases.entry(id).or_insert(buffer)))
+        Ok((id, lent.entry(id).or_insert(buffer)))
     }
 
     fn save(&self) -> Result<(), OpError> {

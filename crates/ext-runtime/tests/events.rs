@@ -84,6 +84,33 @@ fn a_hundred_edits_in_one_frame_deliver_one_document_changed_with_every_touched_
 }
 
 #[test]
+fn each_document_keeps_its_own_changes_and_the_latest_selection_wins() {
+    let grants = Granted::new();
+    let mut events = Events::default();
+    events.subscribe(&caller("org.example.watch", &["app.events"]), &grants, &["document.changed", "selection.changed", "document.saved"]).unwrap();
+    events.push(AppEvent { name: "document.changed", payload: json!({ "document": "doc-a", "ids": [1, 2] }) });
+    events.push(AppEvent { name: "selection.changed", payload: json!({ "document": "doc-a", "ids": [1, 2] }) });
+    events.push(AppEvent { name: "document.changed", payload: json!({ "document": "doc-b", "ids": [9] }) });
+    events.push(AppEvent { name: "document.saved", payload: json!({ "document": "doc-a" }) });
+    events.push(AppEvent { name: "document.saved", payload: json!({ "document": "doc-b" }) });
+    events.push(AppEvent { name: "selection.changed", payload: json!({ "document": "doc-a", "ids": [3] }) });
+    events.push(AppEvent { name: "document.changed", payload: json!({ "document": "doc-a", "ids": [2, 4] }) });
+    assert_eq!(
+        events.frame(&grants),
+        vec![(
+            ExtensionId::new("org.example.watch").unwrap(),
+            json!({ "events": [
+                { "name": "document.changed", "payload": { "document": "doc-a", "ids": [1, 2, 4] } },
+                { "name": "selection.changed", "payload": { "document": "doc-a", "ids": [3] } },
+                { "name": "document.changed", "payload": { "document": "doc-b", "ids": [9] } },
+                { "name": "document.saved", "payload": { "document": "doc-a" } },
+                { "name": "document.saved", "payload": { "document": "doc-b" } },
+            ] })
+        )]
+    );
+}
+
+#[test]
 fn events_need_app_events_declared_and_granted() {
     let grants = Granted::new();
     let mut events = Events::default();
@@ -157,6 +184,43 @@ fn a_slow_hook_fails_open_within_its_50_ms_budget() {
     let Verdict::Run { id, args } = before.verdict else { panic!("expected the original command, got {:?}", before.verdict) };
     assert_eq!((id.as_str(), args), ("layer.add", json!({ "name": "Sky" })));
     assert_eq!(before.failures[0].1.code, Code::Budget);
+    for thread in late {
+        thread.join().unwrap();
+    }
+}
+
+#[test]
+fn three_slow_hooks_share_one_50_ms_budget_and_keep_the_rewrites_made_in_time() {
+    let grants = Granted::new();
+    let app = FakeApp::new();
+    let mut activity = Activity::default();
+    let mut hooks = Hooks::default();
+    for id in ["org.example.a", "org.example.b", "org.example.c"] {
+        hooks.subscribe(&caller(id, &["app.hooks", "document.edit:document"]), &grants, &["before-command"]).unwrap();
+    }
+    let mut late = Vec::new();
+    let mut asked = Vec::new();
+    let mut ask = |caller: &Caller, _: &Value| {
+        asked.push(caller.plugin.as_str().to_owned());
+        if caller.plugin.as_str() == "org.example.a" {
+            return answered(Ok(json!({ "args": { "name": "Fast" } })));
+        }
+        let (send, receive) = mpsc::channel();
+        late.push(std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            let _ = send.send(Ok(json!({ "cancel": true })));
+        }));
+        receive
+    };
+    let start = Instant::now();
+    let before = hooks.before_command(&app, &grants, &mut activity, "layer.add", json!({ "name": "Sky" }), &mut ask);
+    let waited = start.elapsed();
+    assert!(waited >= Duration::from_millis(50) && waited < Duration::from_millis(100), "{waited:?}");
+    assert_eq!(asked, vec!["org.example.a", "org.example.b"]);
+    let Verdict::Rewritten(admitted) = before.verdict else { panic!("expected the in-time rewrite, got {:?}", before.verdict) };
+    assert_eq!(admitted.label(), "Hook · org.example.a");
+    let failed: Vec<(&str, Code)> = before.failures.iter().map(|(plugin, error)| (plugin.as_str(), error.code)).collect();
+    assert_eq!(failed, vec![("org.example.b", Code::Budget), ("org.example.c", Code::Budget)]);
     for thread in late {
         thread.join().unwrap();
     }
