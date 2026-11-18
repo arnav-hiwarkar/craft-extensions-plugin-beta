@@ -2,15 +2,15 @@
 
 use craft_ext_core::id::{AppId, ExtensionId};
 use craft_ext_core::manifest::MANIFEST_NAME;
-use craft_ext_core::permission::Permission;
 use craft_ext_core::tier::Tier;
 use craft_ext_core::version::Version;
 use craft_ext_ipc::{EngineKind, Fault};
-use craft_ext_runtime::launch::{self, Consent, Probe};
+use craft_ext_runtime::launch::{self, CACHE_FOLDER, Probe};
 use craft_ext_runtime::supervisor::{Cause, Config, Context, Error, Key, Plugin, Process, Serve, Supervisor};
 use craft_ext_store::Store;
 use craft_ext_store::state::Origin;
 use std::io::{Cursor, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
@@ -33,6 +33,16 @@ contract = "app.session@1.0"
 label = "Run"
 module = "run.wasm"
 "#;
+
+const MINIMAL_WASM: &[u8] = &[
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x0d, 0x03, 0x60, 0x00, 0x01, 0x7f, 0x60, 0x01, 0x7f, 0x01, 0x7f, 0x60, 0x00, 0x00, 0x03,
+    0x04, 0x03, 0x00, 0x01, 0x02, 0x05, 0x03, 0x01, 0x00, 0x01, 0x07, 0x32, 0x04, 0x06, b'm', b'e', b'm', b'o', b'r', b'y', 0x02, 0x00, 0x09, b'c',
+    b'r', b'a', b'f', b't', b'_', b'a', b'b', b'i', 0x00, 0x00, 0x0b, b'c', b'r', b'a', b'f', b't', b'_', b'a', b'l', b'l', b'o', b'c', 0x00, 0x01,
+    0x0b, b'c', b'r', b'a', b'f', b't', b'_', b'r', b'e', b's', b'e', b't', 0x00, 0x02, 0x0a, 0x0f, 0x03, 0x04, 0x00, 0x41, 0x01, 0x0b, 0x05, 0x00,
+    0x41, 0x80, 0x08, 0x0b, 0x02, 0x00, 0x0b,
+];
+
+const ARGS: &[u8] = &[0x42, b'{', b'}'];
 
 struct NoCalls;
 
@@ -110,15 +120,48 @@ fn the_worker_profile_refuses_tcp_and_writes_outside_the_data_folder() {
 }
 
 #[test]
-fn a_confined_real_worker_answers_hello_and_native_processes_need_full_consent() {
+fn a_confined_real_worker_answers_hello() {
     let f = fixture();
     let plugin = f.plugin("org.example.warm");
     let pid = f.supervisor.prewarm(&plugin).unwrap();
     let active = f.supervisor.active();
     assert_eq!(active.len(), 1);
     assert_eq!((active[0].pid, active[0].spare, &active[0].key), (pid, true, &plugin.key));
-    assert_eq!(Consent::native_full(&[Permission::UiWindow]), None);
-    assert!(Consent::native_full(&[Permission::NativeFull]).is_some());
+}
+
+#[test]
+fn a_native_process_starts_only_while_the_store_grants_full_access() {
+    let f = fixture();
+    let plugin = Plugin { process: Process::Native { exe: worker() }, ..f.installed() };
+    assert_eq!(f.supervisor.prewarm(&plugin), Err(Error::NoConsent));
+    f.store.set_full_access(&app(), &plugin.key.id, true).unwrap();
+    assert!(f.supervisor.prewarm(&plugin).is_ok());
+    f.store.set_full_access(&app(), &plugin.key.id, false).unwrap();
+    assert_eq!(f.supervisor.prewarm(&plugin), Err(Error::NoConsent));
+}
+
+#[test]
+fn a_restarted_worker_loads_its_module_from_the_cache_in_its_data_folder() {
+    let f = fixture();
+    let plugin = Plugin {
+        process: Process::Worker { engine: EngineKind::Wasm, manifest: MANIFEST.as_bytes().to_vec(), archive: MINIMAL_WASM.to_vec() },
+        ..f.plugin("org.example.cached")
+    };
+    let cache = plugin.data.join(CACHE_FOLDER);
+    let entries = || std::fs::read_dir(&cache).unwrap().map(|e| e.unwrap().path()).collect::<Vec<_>>();
+    let first = f.supervisor.call(&plugin, Context::Command, "describe", ARGS);
+    assert_eq!(first, Err(Error::Fault(Fault { code: -3, message: "the plugin has no export craft_describe of the ABI 1 type".into() })));
+    let cached = entries();
+    assert_eq!(cached.len(), 1);
+    assert_eq!(cached[0].extension().unwrap(), "cwasm");
+    let inode = std::fs::metadata(&cached[0]).unwrap().ino();
+    let pid = f.supervisor.active()[0].pid;
+    assert!(signal(pid, "-KILL"));
+    assert!(until(Duration::from_secs(5), || f.supervisor.journal().len() == 1));
+    assert_eq!(f.supervisor.call(&plugin, Context::Command, "describe", ARGS), first);
+    assert_ne!(f.supervisor.active()[0].pid, pid);
+    assert_eq!(entries(), cached);
+    assert_eq!(std::fs::metadata(&cached[0]).unwrap().ino(), inode);
 }
 
 #[test]
@@ -126,7 +169,7 @@ fn a_crashing_worker_restarts_on_the_next_event_and_the_third_crash_in_a_minute_
     let f = fixture();
     let plugin = f.installed();
     for crashes in 1..=3 {
-        assert_eq!(f.supervisor.event(&plugin, "go", b""), Ok(()));
+        assert_eq!(f.supervisor.event(&plugin, "go", ARGS), Ok(()));
         assert!(until(Duration::from_secs(5), || f.supervisor.journal().len() == crashes));
         assert!(f.supervisor.active().is_empty());
     }
@@ -138,8 +181,8 @@ fn a_crashing_worker_restarts_on_the_next_event_and_the_third_crash_in_a_minute_
     assert!(until(Duration::from_secs(2), || quarantined().is_some()));
     let quarantine = quarantined().unwrap();
     assert_eq!((quarantine.version, quarantine.reason.as_str()), (plugin.key.version, "crashed 3 times in 60 s"));
-    assert_eq!(f.supervisor.event(&plugin, "go", b""), Err(Error::Quarantined));
-    assert_eq!(f.supervisor.call(&plugin, Context::Command, "run", b""), Err(Error::Quarantined));
+    assert_eq!(f.supervisor.event(&plugin, "go", ARGS), Err(Error::Quarantined));
+    assert_eq!(f.supervisor.call(&plugin, Context::Command, "run", ARGS), Err(Error::Quarantined));
 }
 
 #[test]
@@ -149,7 +192,7 @@ fn a_hung_worker_is_killed_at_its_call_deadline() {
     let pid = f.supervisor.prewarm(&plugin).unwrap();
     assert!(signal(pid, "-STOP"));
     let start = Instant::now();
-    let result = f.supervisor.call(&plugin, Context::Hook, "run", b"");
+    let result = f.supervisor.call(&plugin, Context::Hook, "run", ARGS);
     let took = start.elapsed();
     assert_eq!(result, Err(Error::Overrun(Context::Hook)));
     assert!(took >= Duration::from_millis(50) && took < Duration::from_millis(500), "took {took:?}");
@@ -165,7 +208,7 @@ fn a_worker_that_stops_answering_heartbeats_is_killed() {
     let plugin = f.plugin("org.example.silent");
     let pid = f.supervisor.prewarm(&plugin).unwrap();
     assert!(signal(pid, "-STOP"));
-    assert_eq!(f.supervisor.event(&plugin, "go", b""), Ok(()));
+    assert_eq!(f.supervisor.event(&plugin, "go", ARGS), Ok(()));
     assert!(until(Duration::from_secs(8), || f.supervisor.journal().len() == 1));
     assert_eq!(f.supervisor.journal()[0].cause, Cause::Unresponsive);
     assert!(!signal(pid, "-0"));
@@ -182,7 +225,7 @@ fn stop_all_with_eight_busy_workers_returns_within_100_ms() {
             .map(|plugin| {
                 let pid = supervisor.prewarm(plugin).unwrap();
                 assert!(signal(pid, "-STOP"));
-                let call = scope.spawn(move || supervisor.call(plugin, Context::Command, "run", b""));
+                let call = scope.spawn(move || supervisor.call(plugin, Context::Command, "run", ARGS));
                 assert!(until(Duration::from_secs(5), || supervisor.active().iter().any(|a| a.pid == pid && !a.spare)));
                 (pid, call)
             })
@@ -203,5 +246,15 @@ fn stop_all_with_eight_busy_workers_returns_within_100_ms() {
     });
     assert!(supervisor.active().is_empty());
     assert!(supervisor.journal().is_empty());
-    assert_eq!(supervisor.event(&plugins[0], "go", b""), Err(Error::Stopped));
+    assert_eq!(supervisor.event(&plugins[0], "go", ARGS), Err(Error::Stopped));
+}
+
+#[test]
+fn a_call_whose_arguments_cannot_be_framed_fails_without_harming_the_worker() {
+    let f = fixture();
+    let plugin = f.plugin("org.example.framed");
+    let pid = f.supervisor.prewarm(&plugin).unwrap();
+    let refused = f.supervisor.call(&plugin, Context::Command, "run", b"{}");
+    assert_eq!(refused, Err(Error::Fault(Fault { code: -1, message: "frame refused: malformed data".into() })));
+    assert_eq!(f.supervisor.active()[0].pid, pid);
 }

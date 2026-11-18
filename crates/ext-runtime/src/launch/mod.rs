@@ -1,5 +1,6 @@
 use craft_ext_core::permission::Permission;
 use craft_ext_ipc::Channel;
+use craft_ext_store::state::AppSetup;
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
@@ -12,6 +13,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const WORKER_PROFILE: &str = include_str!("../../profiles/worker.sb");
 const HOST_PROFILE: &str = include_str!("../../profiles/host.sb");
 const SANDBOX: &str = "/usr/bin/sandbox-exec";
+const CACHE_ENV: &str = "CRAFT_WORKER_CACHE";
+pub const CACHE_FOLDER: &str = ".craft-worker-cache";
 const PROBE_SHELL: &str = "/bin/bash";
 const PROBE_SCRIPT: &str = r#"exec 3<>"/dev/tcp/127.0.0.1/$1" && echo connected; echo x > "$2" && echo outside; echo x > "$3" && echo inside"#;
 
@@ -19,8 +22,8 @@ const PROBE_SCRIPT: &str = r#"exec 3<>"/dev/tcp/127.0.0.1/$1" && echo connected;
 pub struct Consent(());
 
 impl Consent {
-    pub fn native_full(granted: &[Permission]) -> Option<Consent> {
-        granted.contains(&Permission::NativeFull).then_some(Consent(()))
+    pub(crate) fn native_full(setup: &AppSetup) -> Option<Consent> {
+        (setup.full_access || setup.grants.contains(&Permission::NativeFull)).then_some(Consent(()))
     }
 }
 
@@ -81,17 +84,25 @@ impl Launch {
     }
 
     fn command(&self) -> Result<Command, LaunchError> {
-        let folders = match &self.confinement {
+        match &self.confinement {
             Confinement::Native(_) => {
                 let mut command = Command::new(real(&self.exe)?);
                 command.current_dir(real(&self.data)?);
-                return Ok(command);
+                Ok(command)
             }
-            Confinement::Worker => &[][..],
-            Confinement::Host { folders } => folders.as_slice(),
-        };
-        self_test()?;
-        seatbelt(&self.exe, &self.package, &self.data, folders, matches!(self.confinement, Confinement::Host { .. }))
+            Confinement::Worker => {
+                self_test()?;
+                let cache = self.data.join(CACHE_FOLDER);
+                fs::create_dir_all(&cache).map_err(|e| LaunchError::Path { path: cache.clone(), reason: e.to_string() })?;
+                let mut command = seatbelt(&self.exe, &self.package, &self.data, &[], false)?;
+                command.env(CACHE_ENV, real(&cache)?);
+                Ok(command)
+            }
+            Confinement::Host { folders } => {
+                self_test()?;
+                seatbelt(&self.exe, &self.package, &self.data, folders, true)
+            }
+        }
     }
 }
 

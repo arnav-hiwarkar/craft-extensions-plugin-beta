@@ -1,7 +1,7 @@
 use crate::launch::{Confinement, Consent, Launch, LaunchError};
 use craft_ext_core::id::{AppId, ExtensionId};
 use craft_ext_core::version::Version;
-use craft_ext_ipc::{EngineKind, Fault, Level, Message, PROTOCOL, Reader};
+use craft_ext_ipc::{EngineKind, Error as IpcError, Fault, Level, Message, PROTOCOL, Reader};
 use craft_ext_store::Store;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -22,6 +22,7 @@ pub const JOURNAL: usize = 64;
 pub const QUARANTINE_REASON: &str = "crashed 3 times in 60 s";
 const TICK: Duration = Duration::from_millis(100);
 const LOG_BYTES: usize = 300;
+const INVALID: i32 = -1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Context {
@@ -52,7 +53,7 @@ pub struct Key {
 pub enum Process {
     Worker { engine: EngineKind, manifest: Vec<u8>, archive: Vec<u8> },
     Host { exe: PathBuf, folders: Vec<PathBuf> },
-    Native { exe: PathBuf, consent: Consent },
+    Native { exe: PathBuf },
 }
 
 #[derive(Clone, Debug)]
@@ -102,6 +103,7 @@ pub enum Error {
     Launch(LaunchError),
     Store(String),
     Quarantined,
+    NoConsent,
     Stopped,
     Crashed,
     Overrun(Context),
@@ -114,6 +116,7 @@ impl fmt::Display for Error {
             Self::Launch(e) => e.fmt(f),
             Self::Store(e) => write!(f, "the plugin store could not be read: {e}"),
             Self::Quarantined => f.write_str("this plugin crashed too often and stays stopped until it is turned back on"),
+            Self::NoConsent => f.write_str("this plugin runs its own program and needs full access, which has not been granted"),
             Self::Stopped => f.write_str("plugins are stopped"),
             Self::Crashed => f.write_str("the plugin process ended"),
             Self::Overrun(context) => write!(f, "the plugin took longer than {:?} for a {context:?} call and was stopped", context.deadline()),
@@ -195,6 +198,15 @@ impl Shared {
         }
     }
 
+    fn finish(&self, id: u64, result: Result<Vec<u8>, Fault>) {
+        let mut pending = lock(&self.pending);
+        if pending.as_ref().is_some_and(|(waiting, _)| *waiting == id)
+            && let Some((_, tx)) = pending.take()
+        {
+            let _ = tx.send(Reply::Done(result));
+        }
+    }
+
     fn load(&self, process: &Process) {
         if let Process::Worker { engine, manifest, archive } = process {
             let _ = self.outbox.send(Message::Load { engine: *engine, manifest: manifest.clone(), package: archive.clone() });
@@ -212,8 +224,8 @@ impl Supervisor {
     }
 
     pub fn prewarm(&self, plugin: &Plugin) -> Result<u32, Error> {
-        let epoch = self.inner.admit(&plugin.key)?;
-        let worker = self.inner.start(plugin)?;
+        let (epoch, launch) = self.inner.admit(plugin)?;
+        let worker = self.inner.start(&plugin.key, &launch)?;
         let mut state = lock(&self.inner.state);
         if state.halted || state.epoch != epoch {
             drop(state);
@@ -292,7 +304,8 @@ impl Drop for Supervisor {
 }
 
 impl Inner {
-    fn admit(&self, key: &Key) -> Result<u64, Error> {
+    fn admit(&self, plugin: &Plugin) -> Result<(u64, Launch), Error> {
+        let key = &plugin.key;
         let epoch = {
             let state = lock(&self.state);
             if state.halted {
@@ -308,7 +321,12 @@ impl Inner {
         if setup.and_then(|s| s.quarantine.as_ref()).is_some_and(|q| q.version == key.version) {
             return Err(Error::Quarantined);
         }
-        Ok(epoch)
+        let (exe, confinement) = match &plugin.process {
+            Process::Worker { .. } => (self.config.worker.clone(), Confinement::Worker),
+            Process::Host { exe, folders } => (exe.clone(), Confinement::Host { folders: folders.clone() }),
+            Process::Native { exe } => (exe.clone(), Confinement::Native(setup.and_then(Consent::native_full).ok_or(Error::NoConsent)?)),
+        };
+        Ok((epoch, Launch { exe, confinement, package: plugin.package.clone(), data: plugin.data.clone() }))
     }
 
     fn worker_for(self: &Arc<Self>, plugin: &Plugin) -> Result<Arc<Shared>, Error> {
@@ -316,11 +334,11 @@ impl Inner {
         if let Some(worker) = lock(&self.state).workers.get(key).filter(|w| w.alive()) {
             return Ok(Arc::clone(worker));
         }
-        let epoch = self.admit(key)?;
+        let (epoch, launch) = self.admit(plugin)?;
         let spare = lock(&self.state).spare.take_if(|w| w.key == *key && w.alive());
         let worker = match spare {
             Some(worker) => worker,
-            None => self.start(plugin)?,
+            None => self.start(key, &launch)?,
         };
         let mut state = lock(&self.state);
         if state.halted || state.epoch != epoch {
@@ -339,18 +357,12 @@ impl Inner {
         Ok(worker)
     }
 
-    fn start(self: &Arc<Self>, plugin: &Plugin) -> Result<Arc<Shared>, Error> {
-        let (exe, confinement) = match &plugin.process {
-            Process::Worker { .. } => (self.config.worker.clone(), Confinement::Worker),
-            Process::Host { exe, folders } => (exe.clone(), Confinement::Host { folders: folders.clone() }),
-            Process::Native { exe, consent } => (exe.clone(), Confinement::Native(*consent)),
-        };
-        let launch = Launch { exe, confinement, package: plugin.package.clone(), data: plugin.data.clone() };
+    fn start(self: &Arc<Self>, key: &Key, launch: &Launch) -> Result<Arc<Shared>, Error> {
         let (channel, child) = launch.spawn().map_err(Error::Launch)?;
         let (reader, mut writer) = channel.split();
         let (outbox, queue) = mpsc::channel::<Message>();
         let shared = Arc::new(Shared {
-            key: plugin.key.clone(),
+            key: key.clone(),
             pid: child.id(),
             child: Mutex::new(child),
             outbox,
@@ -362,10 +374,17 @@ impl Inner {
             turn: Mutex::new(()),
             next_call: AtomicU64::new(1),
         });
+        let sender = Arc::downgrade(&shared);
         let spawned = thread::Builder::new().name("craft-ext-send".into()).spawn(move || {
             while let Ok(message) = queue.recv() {
-                if writer.send(&message).is_err() {
-                    return;
+                match writer.send(&message) {
+                    Ok(()) => {}
+                    Err(e @ (IpcError::Limit(_) | IpcError::Malformed)) => {
+                        if let (Message::Call { id, .. }, Some(shared)) = (&message, sender.upgrade()) {
+                            shared.finish(*id, Err(Fault { code: INVALID, message: e.to_string() }));
+                        }
+                    }
+                    Err(_) => return,
                 }
             }
         });
@@ -422,14 +441,7 @@ impl Inner {
 
     fn route(&self, worker: &Shared, message: Message) -> bool {
         match message {
-            Message::Reply { id, result } => {
-                let mut pending = lock(&worker.pending);
-                if pending.as_ref().is_some_and(|(waiting, _)| *waiting == id)
-                    && let Some((_, tx)) = pending.take()
-                {
-                    let _ = tx.send(Reply::Done(result));
-                }
-            }
+            Message::Reply { id, result } => worker.finish(id, result),
             Message::Progress { id, .. } => {
                 if let Some((_, tx)) = lock(&worker.pending).as_ref().filter(|(waiting, _)| *waiting == id) {
                     let _ = tx.send(Reply::Progress);
