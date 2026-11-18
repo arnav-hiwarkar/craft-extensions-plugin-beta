@@ -678,6 +678,7 @@ dependencies = [
  "craft-ext-host",
  "craft-ext-ipc",
  "craft-ext-kernels",
+ "craft-native",
  "craft-nn",
  "postcard",
  "rayon",

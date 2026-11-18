@@ -1,4 +1,6 @@
 use crate::launch::{Confinement, Consent, Launch, LaunchError};
+use crate::runtime::wire::Wire;
+use craft_ext_core::contract::Provided;
 use craft_ext_core::id::{AppId, ExtensionId};
 use craft_ext_core::version::Version;
 use craft_ext_ipc::{EngineKind, Error as IpcError, Fault, Level, Message, PROTOCOL, Reader};
@@ -72,6 +74,7 @@ pub struct Config {
     pub worker: PathBuf,
     pub store: Store,
     pub app: AppId,
+    pub provided: Provided,
     pub serve: Arc<dyn Serve>,
 }
 
@@ -207,9 +210,16 @@ impl Shared {
         }
     }
 
-    fn load(&self, process: &Process) {
-        if let Process::Worker { engine, manifest, archive } = process {
-            let _ = self.outbox.send(Message::Load { engine: *engine, manifest: manifest.clone(), package: archive.clone() });
+    fn load(&self, process: &Process, config: &Config) {
+        match process {
+            Process::Worker { engine, manifest, archive } => {
+                let _ = self.outbox.send(Message::Load { engine: *engine, manifest: manifest.clone(), package: archive.clone() });
+            }
+            Process::Native { .. } => {
+                let hello = serde_json::json!({ "app": config.app.as_str(), "contracts": config.provided.contracts });
+                let _ = self.outbox.send(Message::Event { name: "hello".to_owned(), payload: Wire::Json.encode(&hello) });
+            }
+            Process::Host { .. } => {}
         }
         self.loaded.store(true, Ordering::Release);
     }
@@ -353,7 +363,7 @@ impl Inner {
         }
         state.workers.insert(key.clone(), Arc::clone(&worker));
         drop(state);
-        worker.load(&plugin.process);
+        worker.load(&plugin.process, &self.config);
         Ok(worker)
     }
 

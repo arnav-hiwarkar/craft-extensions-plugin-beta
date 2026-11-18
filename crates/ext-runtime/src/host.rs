@@ -1,4 +1,6 @@
+use crate::caller::Identity;
 use craft_ext_core::classes::ClassTable;
+use craft_ext_core::contract::Provided;
 use craft_ext_core::id::ExtensionId;
 use craft_ext_core::permission::Permission;
 use craft_ext_core::ui::Node;
@@ -137,6 +139,9 @@ pub trait AppHost {
     fn adapter_ops(&self) -> &[OpSpec];
     fn run(&mut self, id: &str, args: Value) -> Result<Value, OpError>;
     fn op(&mut self, id: &str, args: Value) -> Result<Value, OpError>;
+    fn op_as(&mut self, _caller: &Identity, id: &str, args: Value) -> Result<Value, OpError> {
+        self.op(id, args)
+    }
     fn begin(&mut self, label: &str) -> Result<(), OpError>;
     fn commit(&mut self);
     fn abort(&mut self);
@@ -146,4 +151,7 @@ pub trait AppHost {
     fn poll_events(&mut self, into: &mut Vec<AppEvent>);
     fn hook_points(&self) -> &[HookPoint];
     fn gpu(&self) -> Option<&Self::Gpu>;
+    fn provided(&self) -> Provided {
+        Provided::default()
+    }
 }

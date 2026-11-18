@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use craft_ext_core::contract::Provided;
 use craft_ext_core::id::{AppId, ExtensionId};
 use craft_ext_core::manifest::MANIFEST_NAME;
 use craft_ext_core::tier::Tier;
@@ -72,7 +73,7 @@ fn app() -> AppId {
 fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().join("store"));
-    let config = Config { worker: worker(), store: store.clone(), app: app(), serve: Arc::new(NoCalls) };
+    let config = Config { worker: worker(), store: store.clone(), app: app(), provided: Provided::default(), serve: Arc::new(NoCalls) };
     Fixture { dir, store, supervisor: Supervisor::new(config) }
 }
 

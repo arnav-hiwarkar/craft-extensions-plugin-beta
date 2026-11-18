@@ -4,6 +4,7 @@ pub(crate) mod wire;
 
 pub use inbox::Wake;
 
+use crate::caller::{Acting, Identity};
 use crate::gate::{self, Activity, Caller, Cx, Grants};
 use crate::host::{AppHost, Code, OpError};
 use crate::supervisor::{self, Config, Context, Crash, Key, Supervisor};
@@ -108,6 +109,7 @@ pub struct Frame {
 
 struct Running {
     caller: Caller,
+    contribution: String,
     wire: Wire,
     txn: Txn,
 }
@@ -140,7 +142,8 @@ impl<A: AppHost> Runtime<A> {
         let (plugins, problems) = if safe_mode { Default::default() } else { load::load(&store, &view, &options.app) };
         let (inbox, inbound) = Inbox::new(options.wake);
         let serve: Arc<dyn supervisor::Serve> = inbox.clone();
-        let supervisor = Arc::new(Supervisor::new(Config { worker: options.worker, store: store.clone(), app: options.app.clone(), serve }));
+        let provided = host.provided();
+        let supervisor = Arc::new(Supervisor::new(Config { worker: options.worker, store: store.clone(), app: options.app.clone(), provided, serve }));
         Ok(Runtime {
             host,
             store,
@@ -227,7 +230,7 @@ impl<A: AppHost> Runtime<A> {
         let id = self.next;
         lane.send(job).map_err(|_| OpError::new(Code::Internal, "the plugin lane has stopped"))?;
         self.next += 1;
-        self.actions.insert(id, Running { caller, wire, txn: Txn::new(label) });
+        self.actions.insert(id, Running { caller, contribution: action.contribution, wire, txn: Txn::new(label) });
         Ok(ActionId(id))
     }
 
@@ -321,6 +324,13 @@ impl<A: AppHost> Runtime<A> {
         let json = wire.json(args).map_err(|e| fault(&e))?;
         let Runtime { host, view, activity, actions, .. } = self;
         let view = &*view;
+        let mut identity = Identity {
+            plugin: key.id.clone(),
+            name: loaded.name.clone(),
+            contribution: None,
+            contributions: loaded.contributions.keys().cloned().collect(),
+            granted: loaded.declared.iter().filter(|permission| view.allowed(&key.id, permission)).cloned().collect(),
+        };
         let result = match action {
             Some(action) => {
                 let Some(running) = actions.get_mut(&action) else {
@@ -329,8 +339,10 @@ impl<A: AppHost> Runtime<A> {
                 if !running.txn.ended() && stale(view, &running.caller) {
                     running.txn.end(host, OpError::denied("permissions changed while this was running"));
                 }
+                identity.contribution = Some(running.contribution.clone());
                 let caller = &running.caller;
-                running.txn.run(host, |host| gate::admit(&*host, &mut Cx { caller, grants: view, activity }, method, &json)?.execute(host, view))
+                let mut host = Acting { host, caller: &identity };
+                running.txn.run(&mut host, |host| gate::admit(&*host, &mut Cx { caller, grants: view, activity }, method, &json)?.execute(host, view))
             }
             None => {
                 let caller = Caller {
@@ -341,9 +353,10 @@ impl<A: AppHost> Runtime<A> {
                     generation: view.generation(&key.id),
                 };
                 let mut txn = Txn::new(caller.label.clone());
+                let mut host = Acting { host, caller: &identity };
                 let result = txn
-                    .run(host, |host| gate::admit(&*host, &mut Cx { caller: &caller, grants: view, activity }, method, &json)?.execute(host, view));
-                txn.finish(host, result)
+                    .run(&mut host, |host| gate::admit(&*host, &mut Cx { caller: &caller, grants: view, activity }, method, &json)?.execute(host, view));
+                txn.finish(&mut host, result)
             }
         };
         result.map(|value| wire.encode(&value)).map_err(|e| fault(&e))

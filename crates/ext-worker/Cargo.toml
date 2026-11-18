@@ -18,10 +18,15 @@ todo = "warn"
 name = "craft-plugin-worker"
 path = "src/main.rs"
 
+[[bin]]
+name = "craft-native-hello"
+path = "src/native_hello.rs"
+
 [dependencies]
 craft-ext-core.workspace = true
 craft-ext-ipc.workspace = true
 craft-ext-compat.workspace = true
+craft-native = { path = "../native-sdk" }
 craft-nn = { path = "../../../craft-libs/crates/nn" }
 serde.workspace = true
 serde_json.workspace = true
