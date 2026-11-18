@@ -5,6 +5,35 @@
 content and network model downloads are out of scope. Plugins run offline, with packaged or
 user-picked models and assets. This overrides decisions 9 and 17 and the network parts of 11, 23 and 24.
 
+## Briefing record (M-1)
+
+Date: 2026-11-19. The owner briefing (WS-COM-m-1) is accepted with the answers given on
+2026-11-18 and 2026-11-19. This record is the only WS0 commit before WS1 starts; every coding
+task depends on it. Each switchable answer names the `BUILD_DEFAULTS` field it sets in
+`ext-core` `policy.rs`; BD1 snapshots those fields and changes only in a decision commit.
+
+Open decisions, now answered:
+
+| Decision | Answer | `BUILD_DEFAULTS` field |
+| --- | --- | --- |
+| D-D docking web panels | Dock by default; `CefWindow` stays a per-panel option (2026-11-19) | `web = CefDocked` |
+| D-K native hosts in public releases | Build full capability now; `craft-pshost`, `craft-aehost` and the OFX bridge ship in beta builds only; public releases follow the owner's Adobe SDK licensing review (2026-11-19) | none: release channel, not a switch |
+| D-T CI hardware runners | Mac-only targeted hardware testing during the build; full cross-platform hardware CI after everything is verified on the Mac (2026-11-19) | none: CI runner plan, not a switch |
+| No plugin network | Plugins have no network access in this build (2026-11-18) | none: no switch sets plugin network; `sink::net` refuses `Origin::Plugin` |
+
+Widenings acknowledged (none vetoed):
+
+| Decision | Answer | `BUILD_DEFAULTS` field |
+| --- | --- | --- |
+| D-B automatic selection writes, script prefs | Both switches on | `selection_write_automatic = true`, `pref_groups_scripts_automation = true` |
+| D-C clipboard | Clipboard monitor on; reads logged | `clipboard_monitor = true` |
+| D-E full access | Full-access helpers and programs with `notice.full_access` | `native_full = true` |
+| D-F unconfined Windows | Unconfined launches only with WFP active | `allow_unconfined_windows = true` |
+| D-G native full access from any tier | `native.full` from any tier behind two-step consent | `native_full_community = true` |
+| D-P direct OS clipboard for native helpers | Native helpers use the OS clipboard at their level, disclosed by `notice.native_ui` | `native_ui_pasteboard = true` |
+
+Every other switch keeps its decided value: all on, with `windows_wfp = WhenInstalled` (D-U).
+
 Date: 2026-11-18. These are the choices only the owner can make. Each has a recommendation from
 the research, and the phase that cannot start without it. Answer the "Before P1" group first;
 nothing else blocks the start.

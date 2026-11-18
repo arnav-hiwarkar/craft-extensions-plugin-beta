@@ -61,11 +61,25 @@ library when implemented, with explicit unsupported behavior until then.
 
 ## Keep the existing trust boundaries
 
+Functionality comes first; every boundary is enforced at one sink per effect family
+and disclosed to the user (R30, amended 2026-11-19). A replacement keeps the full
+capability of what it replaces. It narrows nothing for safety alone: the risk is
+enforced once, where the effect happens, and the install sheet and notices say what
+the plugin can do. Each app routes every effect through one choke point per family
+(`sink::fs`, `sink::process`, `sink::clipboard`, `sink::prefs`, `sink::history`,
+`sink::plugins`, `sink::ui`, devices, capture, fonts, print, models and `sink::net`)
+per CON-SEC-sink-set@1. Plugin-origin rules live once in `craft-command-sinks`; app
+sinks adapt only app I/O types. `sink::net` refuses plugin origin, as this build has
+no plugin network. Where malicious behaviour cannot be prevented, the user is told
+the plugin is third-party and the capability is still offered.
+
 Wasm uses known operations, bounded data, host-captured scope and declared plus
-live-granted permissions, revalidated at commit. It gains no raw paths, arbitrary
-engine/CLI dispatcher, shell, process or socket backdoor. Native helpers require
-separate per-version full-access consent and remain out of process and supervised;
-they are not OS-sandboxed. Native host calls still use adapter authorization.
+live-granted permissions, revalidated at commit. Files, processes, shells and the
+clipboard reach it only through declared permissions served by their sinks, never
+as raw paths, an arbitrary engine/CLI dispatcher or a socket. Native helpers require
+separate per-version full-access consent with `notice.full_access` and remain out of
+process and supervised; they are not OS-sandboxed. Native host calls still use
+adapter authorization.
 External effects are not document Undo; PhotoCraft publication is per-file, not
 batch-atomic. FigCraft has no raster.filter until dispatch is implemented.
 
