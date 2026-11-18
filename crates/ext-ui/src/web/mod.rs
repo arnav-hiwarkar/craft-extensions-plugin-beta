@@ -1,5 +1,5 @@
 #[cfg(target_os = "macos")]
-mod apple;
+mod handle;
 #[cfg(target_os = "macos")]
 mod panel;
 

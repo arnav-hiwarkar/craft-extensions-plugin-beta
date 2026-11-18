@@ -1,4 +1,4 @@
-use super::apple::{self, Rules, Window};
+use super::handle::{self, Rules, Window};
 use craft_ext_runtime::host::{AppHost, Code, OpError};
 use craft_ext_runtime::runtime::{Outcome, Runtime};
 use craft_ext_runtime::web::{BLOCKED, BRIDGE, Page, SCHEME};
@@ -76,7 +76,7 @@ impl WebPanel {
             _window: window,
             page,
             state: State::Preparing,
-            rules: apple::compile(mtm, BLOCKED),
+            rules: handle::compile(mtm, BLOCKED),
             loaded,
             inbox,
             beat: Arc::default(),
@@ -113,7 +113,7 @@ impl WebPanel {
         match self.state {
             State::Preparing => match self.rules.take() {
                 Some(Ok(rules)) => {
-                    apple::attach(&self.webview, &rules);
+                    handle::attach(&self.webview, &rules);
                     self.load();
                 }
                 Some(Err(reason)) => self.state = State::Refused(reason),
