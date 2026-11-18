@@ -1,7 +1,8 @@
-use craft_ext_ipc::{Access, Buffer, Channel, Format, Layout, Message};
+use craft_ext_ipc::{Access, Buffer, Channel, Error, Format, Layout, Message};
 use std::process::Command;
 
 const CHILD: &str = "CRAFT_EXT_IPC_TWO_PROCESS_CHILD";
+const CRASH: &str = "CRAFT_EXT_IPC_TWO_PROCESS_CRASH";
 
 fn pattern(x: u32, y: u32) -> [u8; 4] {
     [x as u8, y as u8, (x * y) as u8, 255]
@@ -45,4 +46,19 @@ fn a_child_writes_a_leased_buffer_the_parent_reads() {
     assert_eq!(buffer.pixels()[148..160], [0; 12]);
     channel.send(&Message::Shutdown).unwrap();
     assert!(process.wait().unwrap().success());
+}
+
+#[test]
+fn a_child_that_dies_without_shutdown_closes_the_channel_while_the_command_lives() {
+    if std::env::var_os(CRASH).is_some() {
+        Channel::inherited().unwrap().hello().unwrap();
+        std::process::exit(3);
+    }
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", "a_child_that_dies_without_shutdown_closes_the_channel_while_the_command_lives", "--nocapture"]).env(CRASH, "1");
+    let (mut channel, mut process) = Channel::spawn(&mut command).unwrap();
+    channel.hello().unwrap();
+    assert!(matches!(channel.recv(), Err(Error::Closed)));
+    assert_eq!(process.wait().unwrap().code(), Some(3));
+    drop(command);
 }

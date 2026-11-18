@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use craft_ext_ipc::{Access, Buffer, Channel, Engine, Error, Fault, Format, Layout, Level, Message, Session, serve};
 
 struct Fill;
@@ -10,6 +12,20 @@ impl Engine for Fill {
                 let buffer = session.buffer(u64::from(args[1])).ok_or(Fault { code: -2, message: "no lease".into() })?;
                 buffer.pixels_mut().map_err(|e| Fault { code: -2, message: e.to_string() })?.fill(args[2]);
                 Ok(vec![0xf5])
+            }
+            "spin" => {
+                session.progress(0, 1).map_err(|e| Fault { code: -1, message: e.to_string() })?;
+                while !session.cancelled() {
+                    std::thread::yield_now();
+                }
+                Err(Fault { code: -5, message: "cancelled".into() })
+            }
+            "park" => {
+                let (woken, wait) = std::sync::mpsc::channel();
+                session.cancel().on_cancel(move || woken.send(()).unwrap());
+                session.progress(0, 1).map_err(|e| Fault { code: -1, message: e.to_string() })?;
+                wait.recv().unwrap();
+                Err(Fault { code: -5, message: "cancelled".into() })
             }
             _ => Err(Fault { code: -3, message: format!("unknown {method}") }),
         }
@@ -63,4 +79,33 @@ fn serve_refuses_a_message_only_a_worker_sends() {
     let running = std::thread::spawn(move || serve(&mut Fill, worker));
     host.send(&Message::Progress { id: 1, done: 0, total: 1 }).unwrap();
     assert!(matches!(running.join().unwrap(), Err(Error::Unexpected("Progress"))));
+}
+
+#[test]
+fn a_running_call_answers_heartbeats_and_stops_on_cancel_within_100_ms() {
+    let (mut host, worker) = Channel::pair().unwrap();
+    let running = std::thread::spawn(move || serve(&mut Fill, worker));
+    for (id, method) in [(7, "spin"), (8, "park")] {
+        host.send(&Message::Call { id, method: method.into(), args: vec![0xf6] }).unwrap();
+        assert_eq!(host.recv().unwrap(), Message::Progress { id, done: 0, total: 1 });
+        host.send(&Message::Heartbeat { seq: id }).unwrap();
+        assert_eq!(host.recv().unwrap(), Message::Heartbeat { seq: id });
+        host.send(&Message::Cancel { id: 99 }).unwrap();
+        host.send(&Message::Heartbeat { seq: 100 + id }).unwrap();
+        assert_eq!(host.recv().unwrap(), Message::Heartbeat { seq: 100 + id });
+        let asked = Instant::now();
+        host.send(&Message::Cancel { id }).unwrap();
+        assert_eq!(host.recv().unwrap(), Message::Reply { id, result: Err(Fault { code: -5, message: "cancelled".into() }) });
+        assert!(asked.elapsed() < Duration::from_millis(100), "{:?}", asked.elapsed());
+    }
+    host.send(&Message::Shutdown).unwrap();
+    assert!(running.join().unwrap().is_ok());
+}
+
+#[test]
+fn serve_returns_closed_when_the_host_goes_away() {
+    let (host, worker) = Channel::pair().unwrap();
+    let running = std::thread::spawn(move || serve(&mut Fill, worker));
+    drop(host);
+    assert!(matches!(running.join().unwrap(), Err(Error::Closed)));
 }

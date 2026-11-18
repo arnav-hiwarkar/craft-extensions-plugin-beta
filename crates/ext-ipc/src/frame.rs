@@ -2,6 +2,7 @@ use crate::error::Error;
 use crate::message::Message;
 use craft_ext_core::limits::LIMITS;
 use std::io::{self, BufReader, Read, Write};
+use std::net::Shutdown;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::process::{Child, Command, Stdio};
@@ -59,9 +60,17 @@ pub fn read_frame<R: Read>(reader: &mut R, body: &mut Vec<u8>) -> Result<(), Err
 }
 
 pub struct Channel {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
+    reader: Reader,
+    writer: Writer,
+}
+
+pub(crate) struct Reader {
+    stream: BufReader<UnixStream>,
     body: Vec<u8>,
+}
+
+pub(crate) struct Writer {
+    stream: UnixStream,
     out: Vec<u8>,
 }
 
@@ -73,8 +82,9 @@ impl Channel {
 
     pub fn spawn(command: &mut Command) -> Result<(Channel, Child), Error> {
         let (ours, theirs) = UnixStream::pair()?;
-        let child = command.stdin(Stdio::from(OwnedFd::from(theirs))).spawn()?;
-        Ok((Channel::new(ours)?, child))
+        let spawned = command.stdin(Stdio::from(OwnedFd::from(theirs))).spawn();
+        command.stdin(Stdio::null());
+        Ok((Channel::new(ours)?, spawned?))
     }
 
     pub fn inherited() -> Result<Channel, Error> {
@@ -84,22 +94,20 @@ impl Channel {
     }
 
     fn new(stream: UnixStream) -> Result<Channel, Error> {
-        let writer = stream.try_clone()?;
-        Ok(Channel { reader: BufReader::with_capacity(READ_BUFFER, stream), writer, body: Vec::new(), out: Vec::new() })
+        let writer = Writer { stream: stream.try_clone()?, out: Vec::new() };
+        Ok(Channel { reader: Reader { stream: BufReader::with_capacity(READ_BUFFER, stream), body: Vec::new() }, writer })
+    }
+
+    pub(crate) fn split(self) -> (Reader, Writer) {
+        (self.reader, self.writer)
     }
 
     pub fn send(&mut self, message: &Message) -> Result<(), Error> {
-        self.out.clear();
-        encode(message, &mut self.out)?;
-        self.writer.write_all(&self.out).map_err(|e| match e.kind() {
-            io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset => Error::Closed,
-            _ => Error::Io(e),
-        })
+        self.writer.send(message)
     }
 
     pub fn recv(&mut self) -> Result<Message, Error> {
-        read_frame(&mut self.reader, &mut self.body)?;
-        decode(&self.body)
+        self.reader.recv()
     }
 
     pub fn hello(&mut self) -> Result<(), Error> {
@@ -109,5 +117,27 @@ impl Channel {
             Message::Hello { protocol } => Err(Error::Version { ours: PROTOCOL, theirs: protocol }),
             other => Err(Error::Unexpected(other.kind())),
         }
+    }
+}
+
+impl Reader {
+    pub(crate) fn recv(&mut self) -> Result<Message, Error> {
+        read_frame(&mut self.stream, &mut self.body)?;
+        decode(&self.body)
+    }
+}
+
+impl Writer {
+    pub(crate) fn send(&mut self, message: &Message) -> Result<(), Error> {
+        self.out.clear();
+        encode(message, &mut self.out)?;
+        self.stream.write_all(&self.out).map_err(|e| match e.kind() {
+            io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset => Error::Closed,
+            _ => Error::Io(e),
+        })
+    }
+
+    pub(crate) fn close(&self) {
+        let _ = self.stream.shutdown(Shutdown::Both);
     }
 }

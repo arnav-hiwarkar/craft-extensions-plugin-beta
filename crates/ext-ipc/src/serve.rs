@@ -1,18 +1,59 @@
 use crate::error::Error;
-use crate::frame::Channel;
+use crate::frame::{Channel, Reader, Writer};
 use crate::message::{Fault, Level, Message};
 use crate::shm::Buffer;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 
 pub trait Engine {
     fn call(&mut self, method: &str, args: &[u8], session: &mut Session<'_>) -> Result<Vec<u8>, Fault>;
     fn event(&mut self, name: &str, payload: &[u8], session: &mut Session<'_>) -> Result<(), Fault>;
 }
 
+type Hook = Box<dyn FnOnce() + Send>;
+
+#[derive(Clone, Default)]
+pub struct Cancel(Arc<CancelState>);
+
+#[derive(Default)]
+struct CancelState {
+    cancelled: AtomicBool,
+    hooks: Mutex<Vec<Hook>>,
+}
+
+impl Cancel {
+    pub fn is_cancelled(&self) -> bool {
+        self.0.cancelled.load(Ordering::Acquire)
+    }
+
+    pub fn on_cancel(&self, hook: impl FnOnce() + Send + 'static) {
+        let mut hooks = lock(&self.0.hooks);
+        if self.is_cancelled() {
+            drop(hooks);
+            hook();
+        } else {
+            hooks.push(Box::new(hook));
+        }
+    }
+
+    fn cancel(&self) {
+        let hooks = {
+            let mut hooks = lock(&self.0.hooks);
+            self.0.cancelled.store(true, Ordering::Release);
+            std::mem::take(&mut *hooks)
+        };
+        hooks.into_iter().for_each(|hook| hook());
+    }
+}
+
 pub struct Session<'a> {
-    channel: &'a mut Channel,
+    writer: &'a Mutex<Writer>,
     leases: &'a mut BTreeMap<u64, Buffer>,
     call: Option<u64>,
+    cancel: Cancel,
 }
 
 impl Session<'_> {
@@ -22,45 +63,113 @@ impl Session<'_> {
 
     pub fn progress(&mut self, done: u64, total: u64) -> Result<(), Error> {
         match self.call {
-            Some(id) => self.channel.send(&Message::Progress { id, done, total }),
+            Some(id) => lock(self.writer).send(&Message::Progress { id, done, total }),
             None => Ok(()),
         }
     }
 
     pub fn log(&mut self, level: Level, text: &str) -> Result<(), Error> {
-        self.channel.send(&Message::Log { level, text: text.to_owned() })
+        lock(self.writer).send(&Message::Log { level, text: text.to_owned() })
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.cancel.is_cancelled()
+    }
+
+    pub fn cancel(&self) -> Cancel {
+        self.cancel.clone()
     }
 }
 
-pub fn serve(engine: &mut dyn Engine, mut channel: Channel) -> Result<(), Error> {
+enum Inbound {
+    Call { id: u64, method: String, args: Vec<u8>, cancel: Cancel },
+    Message(Message),
+}
+
+type Calls = Mutex<BTreeMap<u64, Cancel>>;
+
+pub fn serve(engine: &mut dyn Engine, channel: Channel) -> Result<(), Error> {
+    let (reader, writer) = channel.split();
+    let writer = Arc::new(Mutex::new(writer));
+    let calls = Arc::new(Calls::default());
+    let (inbound, received) = mpsc::channel();
+    let listener = thread::Builder::new().name("craft-ext-ipc-listen".into()).spawn({
+        let writer = Arc::clone(&writer);
+        let calls = Arc::clone(&calls);
+        move || listen(reader, &writer, &calls, &inbound)
+    })?;
+    let result = dispatch(engine, &received, &writer, &calls);
+    lock(&writer).close();
+    let joined = listener.join();
+    result?;
+    joined.map_err(|_| Error::Closed)
+}
+
+fn listen(mut reader: Reader, writer: &Mutex<Writer>, calls: &Calls, inbound: &Sender<Result<Inbound, Error>>) {
+    loop {
+        let next = match reader.recv() {
+            Ok(Message::Heartbeat { seq }) => match lock(writer).send(&Message::Heartbeat { seq }) {
+                Ok(()) => continue,
+                Err(e) => Err(e),
+            },
+            Ok(Message::Cancel { id }) => {
+                let cancel = lock(calls).get(&id).cloned();
+                if let Some(cancel) = cancel {
+                    cancel.cancel();
+                }
+                continue;
+            }
+            Ok(Message::Call { id, method, args }) => {
+                let cancel = Cancel::default();
+                lock(calls).insert(id, cancel.clone());
+                Ok(Inbound::Call { id, method, args, cancel })
+            }
+            Ok(message) => Ok(Inbound::Message(message)),
+            Err(e) => Err(e),
+        };
+        let more = matches!(next, Ok(Inbound::Call { .. } | Inbound::Message(Message::Event { .. } | Message::Lease(_) | Message::Release { .. })));
+        if inbound.send(next).is_err() || !more {
+            return;
+        }
+    }
+}
+
+fn dispatch(engine: &mut dyn Engine, received: &Receiver<Result<Inbound, Error>>, writer: &Mutex<Writer>, calls: &Calls) -> Result<(), Error> {
     let mut leases = BTreeMap::new();
     loop {
-        match channel.recv()? {
-            Message::Heartbeat { seq } => channel.send(&Message::Heartbeat { seq })?,
-            Message::Call { id, method, args } => {
-                let mut session = Session { channel: &mut channel, leases: &mut leases, call: Some(id) };
+        match received.recv().map_err(|_| Error::Closed)?? {
+            Inbound::Call { id, method, args, cancel } => {
+                let mut session = Session { writer, leases: &mut leases, call: Some(id), cancel: cancel.clone() };
                 let result = engine.call(&method, &args, &mut session);
-                channel.send(&Message::Reply { id, result })?;
+                let mut running = lock(calls);
+                if running.get(&id).is_some_and(|current| Arc::ptr_eq(&current.0, &cancel.0)) {
+                    running.remove(&id);
+                }
+                drop(running);
+                lock(writer).send(&Message::Reply { id, result })?;
             }
-            Message::Event { name, payload } => {
-                let mut session = Session { channel: &mut channel, leases: &mut leases, call: None };
+            Inbound::Message(Message::Event { name, payload }) => {
+                let mut session = Session { writer, leases: &mut leases, call: None, cancel: Cancel::default() };
                 if let Err(fault) = engine.event(&name, &payload, &mut session) {
                     let text = format!("event {name} failed ({}): {}", fault.code, fault.message);
-                    channel.send(&Message::Log { level: Level::Error, text })?;
+                    lock(writer).send(&Message::Log { level: Level::Error, text })?;
                 }
             }
-            Message::Lease(lease) => match Buffer::open(&lease) {
+            Inbound::Message(Message::Lease(lease)) => match Buffer::open(&lease) {
                 Ok(buffer) => {
                     leases.insert(lease.id, buffer);
                 }
-                Err(_) => channel.send(&Message::Release { id: lease.id })?,
+                Err(_) => lock(writer).send(&Message::Release { id: lease.id })?,
             },
-            Message::Release { id } => {
+            Inbound::Message(Message::Release { id }) => {
                 leases.remove(&id);
             }
-            Message::Cancel { .. } => {}
-            Message::Shutdown => return Ok(()),
-            other => return Err(Error::Unexpected(other.kind())),
+            Inbound::Message(Message::Shutdown) => return Ok(()),
+            Inbound::Message(other) => return Err(Error::Unexpected(other.kind())),
         }
     }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
