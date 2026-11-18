@@ -169,12 +169,14 @@ impl Store {
                         if r.sha256 != sha {
                             return Err(error("this version already has different bytes"));
                         }
-                        let p = s.packages.get_mut(&m.id).ok_or_else(|| error("package record missing"))?;
-                        let release = p.releases.get_mut(&m.version).ok_or_else(|| error("release record missing"))?;
-                        release.origin = Some(origin.clone());
-                        release.tier = tier;
-                        p.origin = origin.clone();
-                        return Ok(());
+                        if self.verify(&m.id, m.version, &sha).is_ok() {
+                            let p = s.packages.get_mut(&m.id).ok_or_else(|| error("package record missing"))?;
+                            let release = p.releases.get_mut(&m.version).ok_or_else(|| error("release record missing"))?;
+                            release.origin = Some(origin.clone());
+                            release.tier = tier;
+                            p.origin = origin.clone();
+                            return Ok(());
+                        }
                     }
                 }
                 let parent = self.package_dir(&m.id);

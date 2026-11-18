@@ -288,6 +288,28 @@ fn list_for_reports_runs_does_not_run_and_damaged() {
 }
 
 #[test]
+fn reinstalling_the_same_bytes_repairs_a_damaged_release() {
+    let t = tempfile::tempdir().unwrap();
+    let store = Store::at(t.path());
+    let app = photocraft();
+    let bytes = package_with("org.example.test", "1.0.0", "1.2", &[]);
+    let installed = store.install_bytes(&bytes, Tier::Community, catalogue()).unwrap();
+    std::fs::remove_dir_all(&installed.dir).unwrap();
+
+    let again = store.install_bytes(&bytes, Tier::Community, catalogue()).unwrap();
+
+    assert_eq!(again.dir, installed.dir);
+    assert!(again.dir.join("run.wasm").is_file());
+    assert_eq!(
+        store.list_for(&app, &provides(2)).unwrap(),
+        vec![Listed { id: id(), version: Version::new(1, 0, 0), sha256: installed.sha256.clone(), state: Runnable::Runs }]
+    );
+    std::fs::remove_file(again.dir.join("run.wasm")).unwrap();
+    store.install_bytes(&bytes, Tier::Community, catalogue()).unwrap();
+    assert_eq!(store.list_for(&app, &provides(2)).unwrap()[0].state, Runnable::Runs);
+}
+
+#[test]
 fn list_for_follows_the_active_release_and_the_kill_list() {
     let t = tempfile::tempdir().unwrap();
     let store = Store::at(t.path());
