@@ -28,6 +28,7 @@ const MACOS_HOME_TREES: &[&str] = &[
     "Library/PreferencePanes",
     ".ssh",
     ".config/fish",
+    ".config/git",
 ];
 
 const MACOS_HOME_FILES: &[&str] = &[
@@ -44,6 +45,11 @@ const MACOS_HOME_FILES: &[&str] = &[
     ".bash_login",
     ".bash_logout",
     ".profile",
+    ".bash_aliases",
+    ".cshrc",
+    ".tcshrc",
+    ".login",
+    ".logout",
     ".gitconfig",
 ];
 
@@ -84,6 +90,10 @@ const LINUX_HOME_TREES: &[&str] = &[
     ".config/fish",
     ".local/share/applications",
     ".local/share/dbus-1/services",
+    ".config/autostart-scripts",
+    ".config/plasma-workspace/env",
+    ".config/plasma-workspace/shutdown",
+    ".config/git",
     ".ssh",
 ];
 
@@ -97,6 +107,10 @@ const LINUX_HOME_FILES: &[&str] = &[
     ".zshenv",
     ".zprofile",
     ".zlogin",
+    ".zlogout",
+    ".bash_aliases",
+    ".cshrc",
+    ".tcshrc",
     ".xprofile",
     ".xinitrc",
     ".xsession",
@@ -126,8 +140,15 @@ const LINUX_SYSTEM_TREES: &[&str] = &[
 
 const LINUX_SYSTEM_FILES: &[&str] = &["/etc/crontab", "/etc/profile", "/etc/bash.bashrc", "/etc/environment", "/etc/rc.local", "/etc/ld.so.preload"];
 
-const WINDOWS_HOME_TREES: &[&str] =
-    &[r"AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup", r"Documents\WindowsPowerShell", r"Documents\PowerShell", ".ssh"];
+const WINDOWS_HOME_TREES: &[&str] = &[
+    r"AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup",
+    r"AppData\Roaming\Microsoft\Word\STARTUP",
+    r"AppData\Roaming\Microsoft\Excel\XLSTART",
+    r"Documents\WindowsPowerShell",
+    r"Documents\PowerShell",
+    r".config\git",
+    ".ssh",
+];
 
 const WINDOWS_HOME_FILES: &[&str] = &[".gitconfig"];
 
@@ -142,6 +163,10 @@ const WINDOWS_SYSTEM_TREES: &[&str] = &[
 const WINDOWS_REGISTRY_KEYS: &[&str] = &[
     r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
     r"HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce",
+    r"HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnceEx",
+    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders",
+    r"HKCU\Software\Microsoft\Command Processor",
     r"HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run",
     r"HKCU\Software\Microsoft\Windows NT\CurrentVersion\Windows",
     r"HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon",
@@ -149,6 +174,10 @@ const WINDOWS_REGISTRY_KEYS: &[&str] = &[
     r"HKCU\Environment",
     r"HKLM\Software\Microsoft\Windows\CurrentVersion\Run",
     r"HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnce",
+    r"HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnceEx",
+    r"HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+    r"HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders",
+    r"HKLM\Software\Microsoft\Command Processor",
     r"HKLM\Software\Microsoft\Windows\CurrentVersion\RunServices",
     r"HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run",
     r"HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
@@ -219,6 +248,9 @@ mod tests {
             (PersistKind::File, "/Users/ana/.bash_profile"),
             (PersistKind::Tree, "/usr/lib/cron/tabs"),
             (PersistKind::File, "/Users/ana/Library/Preferences/com.apple.loginitems.plist"),
+            (PersistKind::Tree, "/Users/ana/.config/git"),
+            (PersistKind::File, "/Users/ana/.cshrc"),
+            (PersistKind::File, "/Users/ana/.tcshrc"),
         ] {
             assert!(has(&mac, kind, path), "macos {path}");
         }
@@ -230,6 +262,11 @@ mod tests {
             (PersistKind::File, "/home/ana/.bashrc"),
             (PersistKind::File, "/home/ana/.profile"),
             (PersistKind::File, "/etc/crontab"),
+            (PersistKind::File, "/home/ana/.bash_aliases"),
+            (PersistKind::File, "/home/ana/.zlogout"),
+            (PersistKind::Tree, "/home/ana/.config/autostart-scripts"),
+            (PersistKind::Tree, "/home/ana/.config/plasma-workspace/env"),
+            (PersistKind::Tree, "/home/ana/.config/git"),
         ] {
             assert!(has(&linux, kind, path), "linux {path}");
         }
@@ -241,10 +278,16 @@ mod tests {
             (PersistKind::Tree, r"D:\Users\ana\Documents\WindowsPowerShell"),
             (PersistKind::RegistryKey, r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"),
             (PersistKind::RegistryKey, r"HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnce"),
+            (PersistKind::RegistryKey, r"HKCU\Software\Microsoft\Command Processor"),
+            (PersistKind::RegistryKey, r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"),
+            (PersistKind::RegistryKey, r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders"),
+            (PersistKind::RegistryKey, r"HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnceEx"),
+            (PersistKind::Tree, r"D:\Users\ana\AppData\Roaming\Microsoft\Word\STARTUP"),
+            (PersistKind::Tree, r"D:\Users\ana\AppData\Roaming\Microsoft\Excel\XLSTART"),
         ] {
             assert!(has(&windows, kind, path), "windows {path}");
         }
-        assert_eq!((mac.len(), linux.len(), windows.len()), (51, 45, 30));
+        assert_eq!((mac.len(), linux.len(), windows.len()), (57, 53, 41));
         assert!(mac.iter().chain(&linux).all(|p| p.kind != PersistKind::RegistryKey));
     }
 }

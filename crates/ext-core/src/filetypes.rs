@@ -70,26 +70,41 @@ pub struct PathTable {
 }
 
 impl PathTable {
-    pub fn new(os: Os, network_mounts: &[&str], picked_roots: &[&str]) -> PathTable {
-        let parse = |list: &[&str]| list.iter().filter_map(|p| segments(os, p).ok()).collect();
-        PathTable { os, network_mounts: parse(network_mounts), picked_roots: parse(picked_roots) }
+    pub fn new(os: Os, network_mounts: &[&str], picked_roots: &[&str]) -> Result<PathTable, PathRefusal> {
+        let network_mounts = network_mounts.iter().map(|mount| normalised(os, &bare_drive_as_root(os, mount))).collect::<Result<_, _>>()?;
+        let picked_roots = picked_roots.iter().filter_map(|root| segments(os, root).ok()).collect();
+        Ok(PathTable { os, network_mounts, picked_roots })
     }
 }
 
 pub fn admit_path(path: &str, table: &PathTable) -> Result<Admission, PathRefusal> {
     let parts = segments(table.os, path)?;
-    let under = |root: &Vec<String>| parts.starts_with(root);
-    if !table.network_mounts.iter().any(under) {
+    let mounts: Vec<&Vec<String>> = table.network_mounts.iter().filter(|mount| parts.starts_with(mount)).collect();
+    if mounts.is_empty() {
         return Ok(Admission::Local);
     }
-    if table.picked_roots.iter().any(under) {
+    let picked_on_mount = |root: &Vec<String>| parts.starts_with(root) && mounts.iter().all(|mount| root.starts_with(mount));
+    if table.picked_roots.iter().any(picked_on_mount) {
         Ok(Admission::PickedNetworkRoot)
     } else {
         Err(PathRefusal::NetworkPath)
     }
 }
 
+fn bare_drive_as_root(os: Os, mount: &str) -> String {
+    match mount.as_bytes() {
+        [letter, b':'] if os == Os::Windows && letter.is_ascii_alphabetic() => format!("{mount}\\"),
+        _ => mount.to_owned(),
+    }
+}
+
 fn segments(os: Os, path: &str) -> Result<Vec<String>, PathRefusal> {
+    let parts = normalised(os, path)?;
+    lexical_network(os, &parts)?;
+    Ok(parts)
+}
+
+fn normalised(os: Os, path: &str) -> Result<Vec<String>, PathRefusal> {
     if path.is_empty() || path.contains('\0') {
         return Err(PathRefusal::BadPath);
     }
@@ -127,7 +142,9 @@ fn segments(os: Os, path: &str) -> Result<Vec<String>, PathRefusal> {
     if os == Os::Macos && parts.starts_with(&owned(&["system", "volumes", "data"])) {
         parts.drain(..3);
     }
-    lexical_network(os, &parts)?;
+    if os == Os::Macos && matches!(parts.first().map(String::as_str), Some("tmp" | "var" | "etc")) {
+        parts.insert(0, "private".to_owned());
+    }
     Ok(parts)
 }
 
@@ -345,7 +362,23 @@ pub const OFFLINE_OPEN: &[&str] = &[
 pub fn file_type(name: &str) -> FileType {
     let name = name.trim_end_matches(['/', '\\']);
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
-    let base = base.split(':').next().unwrap_or(base).trim_end_matches(['.', ' ']);
+    let before_stream = base.split(':').next().unwrap_or(base);
+    [base, before_stream].into_iter().map(extension_type).min_by_key(|kind| kind.strictness()).unwrap_or(FileType::Unlisted)
+}
+
+impl FileType {
+    const fn strictness(self) -> u8 {
+        match self {
+            FileType::Executable => 0,
+            FileType::BrowserLike => 1,
+            FileType::Unlisted => 2,
+            FileType::OfflineOpen => 3,
+        }
+    }
+}
+
+fn extension_type(base: &str) -> FileType {
+    let base = base.trim_end_matches(['.', ' ']);
     let Some((_, ext)) = base.rsplit_once('.') else {
         return FileType::Unlisted;
     };
@@ -389,7 +422,7 @@ mod tests {
     ];
 
     fn refused(os: Os, extra: &[&str], mounts: &[&str]) -> usize {
-        let table = PathTable::new(os, mounts, &[]);
+        let table = PathTable::new(os, mounts, &[]).unwrap();
         let all: Vec<&str> = HOSTILE_ALL.iter().chain(extra).copied().collect();
         for path in &all {
             assert_eq!(admit_path(path, &table), Err(PathRefusal::NetworkPath), "{os:?} {path}");
@@ -410,8 +443,12 @@ mod tests {
                 "/System/Volumes/Data/Volumes/NAS/x.png",
                 "/Users/a/../../Volumes/NAS/x.png",
                 "/Volumes//NAS/./x.png",
+                "/var/automount/Network/x.png",
+                "/tmp/nas/x.png",
+                "/System/Volumes/Data/private/tmp/nas/x.png",
+                "/Users/a/../../tmp/./nas/x.png",
             ],
-            &["/Volumes/NAS"],
+            &["/Volumes/NAS", "/private/tmp/nas"],
         );
         let linux = refused(
             Os::Linux,
@@ -438,38 +475,52 @@ mod tests {
                 r"z:\dir\x.png",
                 r"C:\mnt\nas.\x.png",
                 r"C:\Users\a\..\..\mnt\NAS\x.png",
+                r"Y:\x.png",
             ],
-            &[r"Z:\", r"C:\mnt\nas"],
+            &[r"Z:\", r"C:\mnt\nas", "Y:"],
         );
-        assert_eq!((mac, linux, windows), (27, 25, 29));
+        assert_eq!((mac, linux, windows), (31, 25, 30));
         assert_eq!((PathRefusal::NetworkPath.code(), PathRefusal::NetworkPath.kind()), (-9, "NetworkPath"));
     }
 
     #[test]
     fn picked_roots_on_network_mounts_are_admitted_and_badged() {
-        let mac = PathTable::new(Os::Macos, &["/Volumes/NAS"], &["/Volumes/NAS/Projects"]);
+        let mac = PathTable::new(Os::Macos, &["/Volumes/NAS"], &["/Volumes/NAS/Projects"]).unwrap();
         assert_eq!(admit_path("/Volumes/nas/projects/a.png", &mac), Ok(Admission::PickedNetworkRoot));
         assert_eq!(admit_path("/Volumes/NAS/Projects/../Other/a.png", &mac), Err(PathRefusal::NetworkPath));
         assert_eq!(admit_path("/Users/a/Documents/a.png", &mac), Ok(Admission::Local));
         assert_eq!(admit_path("/Volumes/USB/a.png", &mac), Ok(Admission::Local));
-        let win = PathTable::new(Os::Windows, &[r"Z:\"], &[r"Z:\Projects"]);
+        let win = PathTable::new(Os::Windows, &[r"Z:\"], &[r"Z:\Projects"]).unwrap();
         assert_eq!(admit_path("z:/projects/a.png", &win), Ok(Admission::PickedNetworkRoot));
         assert_eq!(admit_path(r"\\?\C:\Users\a\a.png", &win), Ok(Admission::Local));
-        let unc_picked = PathTable::new(Os::Windows, &[], &[r"\\server\share"]);
+        let parent_picked = PathTable::new(Os::Linux, &["/home/a/nas"], &["/home/a", "/"]).unwrap();
+        assert_eq!(admit_path("/home/a/nas/x.png", &parent_picked), Err(PathRefusal::NetworkPath));
+        assert_eq!(admit_path("/home/a/notes.txt", &parent_picked), Ok(Admission::Local));
+        let volumes_picked = PathTable::new(Os::Macos, &["/Volumes/NAS"], &["/Volumes"]).unwrap();
+        assert_eq!(admit_path("/Volumes/NAS/x.png", &volumes_picked), Err(PathRefusal::NetworkPath));
+        let bare_drive = PathTable::new(Os::Windows, &["Z:"], &[]).unwrap();
+        assert_eq!(admit_path(r"Z:\x.png", &bare_drive), Err(PathRefusal::NetworkPath));
+        assert_eq!(admit_path(r"C:\x.png", &bare_drive), Ok(Admission::Local));
+        let unc_picked = PathTable::new(Os::Windows, &[], &[r"\\server\share"]).unwrap();
         assert_eq!(admit_path(r"\\server\share\a.png", &unc_picked), Err(PathRefusal::NetworkPath));
     }
 
     #[test]
     fn relative_url_and_magic_paths_are_bad_paths() {
-        let linux = PathTable::new(Os::Linux, &[], &[]);
+        let linux = PathTable::new(Os::Linux, &[], &[]).unwrap();
         for path in ["", "a.png", "../a.png", "file:///home/a/a.png", "file://localhost/a.png", "/proc/1/root/mnt/x", "/dev/fd/3/x", "/a\0b"] {
             assert_eq!(admit_path(path, &linux), Err(PathRefusal::BadPath), "{path}");
         }
-        let win = PathTable::new(Os::Windows, &[], &[]);
+        let win = PathTable::new(Os::Windows, &[], &[]).unwrap();
         for path in [r"\Users\a.png", "C:a.png", r"C:\a\...\b"] {
             assert_eq!(admit_path(path, &win), Err(PathRefusal::BadPath), "{path}");
         }
         assert_eq!(PathRefusal::BadPath.code(), -1);
+        assert_eq!(PathTable::new(Os::Windows, &[r"\\server\share"], &[]), Err(PathRefusal::NetworkPath));
+        assert_eq!(PathTable::new(Os::Windows, &["Z"], &[]), Err(PathRefusal::BadPath));
+        assert_eq!(PathTable::new(Os::Linux, &["nas"], &[]), Err(PathRefusal::BadPath));
+        let gvfs = PathTable::new(Os::Linux, &["/run/user/1000/gvfs"], &[]).unwrap();
+        assert_eq!(admit_path("/run/user/1000/gvfs/x.png", &gvfs), Err(PathRefusal::NetworkPath));
     }
 
     #[test]
@@ -481,7 +532,7 @@ mod tests {
             .map(|token| body.matches(token).count())
             .sum::<usize>();
         assert_eq!(fs_access, 0);
-        let table = PathTable::new(Os::current(), &["/nonexistent-mount-7f3a"], &["/nonexistent-mount-7f3a/picked"]);
+        let table = PathTable::new(Os::current(), &["/nonexistent-mount-7f3a"], &["/nonexistent-mount-7f3a/picked"]).unwrap();
         assert_eq!(admit_path("/nonexistent-mount-7f3a/picked/x.png", &table), Ok(Admission::PickedNetworkRoot));
     }
 
@@ -491,6 +542,10 @@ mod tests {
             ("photo.jpg.exe", FileType::Executable),
             ("Run.BAT. ", FileType::Executable),
             ("evil.exe:stream", FileType::Executable),
+            ("payload:x.sh", FileType::Executable),
+            ("/tmp/a:b.command", FileType::Executable),
+            ("page.html:x.png", FileType::BrowserLike),
+            ("render.png:zone", FileType::Unlisted),
             ("/Applications/Tool.app/", FileType::Executable),
             ("page.HTML", FileType::BrowserLike),
             (r"C:\x\link.url", FileType::BrowserLike),
