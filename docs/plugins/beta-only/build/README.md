@@ -4,6 +4,8 @@ How the v3 architecture gets built. The owner's rules are in [../owner-instructi
 
 | Path | Role |
 |---|---|
+| `lean-plan.md` | The current plan (2026-11-20): lean architecture, cuts, reuse |
+| `tasks-v3.jsonl` | The superseded 388-task v3 graph, reference only |
 | `tasks.jsonl` | The task graph: one record per coder-sized task, with owned paths, the spec components and tests it completes, dependencies and status |
 | `plans/graph-<area>.json` | Planner output per area, merged into `tasks.jsonl` |
 | `plans/<task>.md` | The implementation plan each task's planner writes |

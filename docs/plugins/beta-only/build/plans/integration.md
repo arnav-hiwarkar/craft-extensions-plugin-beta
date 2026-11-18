@@ -138,3 +138,16 @@ and the critical path is 35 tasks. Tasks in waves 0 to 3 changed only in `notes`
 | 14 | The new `T-cmd-48` is the beta-native-hosts packaging gate. The host tasks are noted and `T-cmd-46` depends on the gate. |
 | 16 | The root-manifest owners also own `Cargo.lock`, and planners may not add those files through extra_paths. Notes on the frozen `T-sdktrust-01` and `T-iso-01`. The workflow's extra_paths claiming is unchanged. |
 | 18 | `T-iso-01` (frozen) keeps the transport unit through its notes. The new `T-iso-46` (engine) and `T-iso-47` (helpers) register the other units, and `T-iso-06/13/25` depend on them. |
+
+## craft-libs decision (orchestrator, 2026-11-19)
+
+The F tasks found that craft-libs HEAD has drifted from the apps' pins:
+- craft-ui is now the framework facade;
+- craft-quit, craft-update, craft-timeline and craft-font-catalog changed their features and APIs.
+
+Patching every app onto HEAD would mean porting their UIs, which is upstream work and not plugin work. So:
+- **egui only:** apps keep their pinned git revisions for the existing craft-libs crates, and only egui is patched to `../egui`.
+- **Path dependencies for new crates:** new plugin-platform crates live in `../craft-libs`, and apps use them through direct path dependencies.
+- **No drifted dependencies:** those new crates must not depend on the drifted crates, so no duplicate crate copies arise.
+
+PhotoCraft and craft-extensions already pin the newest revision, so their full patch (F2, F4) stays.

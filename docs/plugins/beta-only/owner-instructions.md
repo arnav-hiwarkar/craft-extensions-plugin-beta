@@ -163,6 +163,13 @@ Recorded 2026-11-18. The newest instruction wins where two conflict.
 - **Engineering standard:** a senior engineer's design. Simple, straightforward, maintainable, fluid
   and scalable, and proven to work in reality by tests.
 
+## Lean plan (2026-11-20)
+
+The owner judged the v3 task graph (388 tasks) overcomplicated and too slow. The build now follows
+[build/lean-plan.md](build/lean-plan.md) and its 56-task `build/tasks.jsonl`. It extends the working
+platform with one mechanism per need, and cuts infrastructure that does not change what a plugin can
+do. architecture-v3 and `build/tasks-v3.jsonl` remain reference only.
+
 ## Network plugins are out of scope for now (2026-11-18)
 
 The owner chose to skip plugin network access entirely in this build. That covers:

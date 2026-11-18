@@ -32,6 +32,7 @@ const RULES = `Ground rules (beta workspace ${ROOT}; repos are siblings there, e
 - Spec brief for your task: run \`python3 ${B}/scripts/brief.py --task <ID>\`. Spec records are the source of truth; architecture docs are in ${B}/../architecture-v3 (grep them, never read whole).
 - Local builds: only \`${B}/bin/lcargo\` with check, clippy, test or run scoped to one crate (-p or --manifest-path). Never plain cargo build, --workspace or --release. Mac-only, targeted, cheap checks.
 - Other agents edit other paths of the same repos at the same time. Touch only your task's paths plus the minimum registration edits (workspace Cargo.toml members, mod lines, lib exports); never revert, reformat, stash, reset or checkout files you did not change. Format only your own files (rustfmt <files>). If a build fails in a file you do not own, wait 2 minutes and retry once, then report it.
+- Checks: run clippy with --no-deps. A check that fails only in code you did not touch, and fails the same way at your base commit, is pre-existing: report it ok=true with summary starting 'pre-existing:'. ok=false means your change broke something or your own tests fail.
 - Code: no code comments (rustdoc only in craft-extensions crates/guest). Simple, deep modules, one authority per behaviour, the right call is the only call. Tests call code as users do and assert literal results. Fail closed. Follow the engineering rules in the repo AGENTS.md.
 - Git: \`git add <explicit paths>\` then \`git -c user.name='Arnav Hiwarkar' -c user.email='arnav-hiwarkar@users.noreply.github.com' commit -m "<ID>: <short summary> [skip ci]" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" -- <explicit paths>\`. If .git/index.lock exists, wait 5 s and retry. Never push, never amend others' commits, never use storytold remotes.`
 
@@ -90,8 +91,18 @@ ${RULES}`, { label: `fix:${L}`, phase: 'Fix', effort: 'medium', schema: IMPL })
   return { id: t.id, status: open.length ? 'attention' : 'done', commits, open, minor }
 }
 
-const tasks = args.tasks
-const done = new Set([...(args.done || []), ...tasks.filter(t => t.status === 'done').map(t => t.id)])
+const TASKS_SCHEMA = { type: 'object', properties: { tasks: { type: 'array', items: { type: 'object', properties: {
+  id: { type: 'string' }, repo: { type: 'string' }, paths: { type: 'array', items: { type: 'string' } }, deps: { type: 'array', items: { type: 'string' } },
+  size: { type: 'string' }, wave: { type: 'number' } }, required: ['id', 'repo', 'paths', 'deps', 'size', 'wave'] } },
+  done: { type: 'array', items: { type: 'string' } } }, required: ['tasks', 'done'] }
+let input = args
+if (args.maxWave !== undefined) {
+  input = await agent(`Run exactly: python3 ${B}/scripts/graph.py batch ${args.maxWave}
+Return its JSON output unchanged as the structured result (fields tasks and done; drop the status field of each task). Do nothing else.`, { label: 'load-tasks', model: 'sonnet', effort: 'low', schema: TASKS_SCHEMA })
+  log(`loaded ${input.tasks.length} tasks up to wave ${args.maxWave}`)
+}
+const tasks = input.tasks
+const done = new Set([...(input.done || []), ...tasks.filter(t => t.status === 'done').map(t => t.id)])
 const pending = tasks.filter(t => (t.status || 'todo') === 'todo').sort((a, b) => (a.wave - b.wave) || a.id.localeCompare(b.id))
 const running = new Map()
 const results = []
