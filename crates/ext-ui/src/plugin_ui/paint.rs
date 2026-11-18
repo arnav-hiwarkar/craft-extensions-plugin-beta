@@ -18,13 +18,13 @@ impl Xf {
     pub fn new(offset: Pos2, scale: f32) -> Self {
         Self { offset, scale: if scale.is_finite() && scale > 0.0 { scale } else { 1.0 } }
     }
-    fn pt(&self, p: [f32; 2]) -> Pos2 {
+    pub fn pt(&self, p: [f32; 2]) -> Pos2 {
         pos2(self.offset.x + fin(p[0]) * self.scale, self.offset.y + fin(p[1]) * self.scale)
     }
     fn len(&self, v: f32) -> f32 {
         (fin(v) * self.scale).clamp(0.0, 1e6)
     }
-    fn back(&self, p: Pos2) -> [f32; 2] {
+    pub fn back(&self, p: Pos2) -> [f32; 2] {
         [(p.x - self.offset.x) / self.scale, (p.y - self.offset.y) / self.scale]
     }
 }

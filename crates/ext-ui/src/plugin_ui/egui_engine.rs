@@ -18,6 +18,9 @@ use craft_ext_core::ui::tree::{
 use egui::{Color32, Id, Pos2, Rect, Response, RichText, Sense, TextureHandle, Ui, Vec2, pos2, vec2};
 use std::collections::HashMap;
 
+mod widgets;
+pub use widgets::palette;
+
 /// Deepest tree drawn. `Node::validate` already bounds depth; this keeps drawing bounded anyway.
 const MAX_DRAW_DEPTH: usize = 32;
 
@@ -493,6 +496,12 @@ fn node(ui: &mut Ui, cx: &mut Cx<'_>, n: &Node, depth: usize) {
             rows(ui, cx, &l.id, &l.label, l.hint.as_deref(), &keys, l.selection, &l.selected, l.max_height, width, None, &paint);
         }
         Node::Canvas(c) => canvas(ui, cx, c),
+        Node::CurveEditor(c) => widgets::curve_editor(ui, cx, c),
+        Node::GradientEditor(g) => widgets::gradient_editor(ui, cx, g),
+        Node::ColorWheel(w) => widgets::color_wheel(ui, cx, w),
+        Node::ImageView(v) => widgets::image_view(ui, cx, v),
+        Node::Tree(t) => widgets::tree(ui, cx, t),
+        Node::Split(s) => widgets::split(ui, cx, s, depth),
         Node::Form(f) => {
             let state = FormState {
                 rev: cx.rev,
@@ -696,8 +705,9 @@ fn rows(
     width: f32,
     head: Option<&PaintHead<'_>>,
     paint: &PaintRow<'_>,
-) {
+) -> Option<(usize, f32)> {
     let sid = cx.id("rows", id);
+    let mut clicked_at = None;
     let (mut selected, old, mut anchor) = ui
         .ctx()
         .data_mut(|d| d.get_temp::<(Vec<String>, Vec<String>, Option<usize>)>(sid))
@@ -738,6 +748,11 @@ fn rows(
             }
             let ink = if on { visuals.selection.stroke.color } else { visuals.text_color() };
             paint(ui.painter(), rect, i, ink);
+            if r.clicked()
+                && let Some(p) = r.interact_pointer_pos()
+            {
+                clicked_at = Some((i, p.x - rect.left()));
+            }
             if r.double_clicked() {
                 activated = Some(key.to_string());
             } else if r.clicked() && mode != Selection::None {
@@ -774,6 +789,7 @@ fn rows(
         cx.emit(id, UiValue::Activate { activate: k });
     }
     ui.ctx().data_mut(|d| d.insert_temp(sid, (selected, source.to_vec(), anchor)));
+    clicked_at
 }
 
 fn icon_widget(ui: &mut Ui, name: &str, size: f32, tint: Option<Color32>) -> Response {

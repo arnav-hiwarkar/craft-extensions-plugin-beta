@@ -11,7 +11,11 @@
 use crate::limits::LIMITS;
 use serde::{Deserialize, Serialize};
 
+pub mod handles;
+pub mod menu;
+pub mod surface;
 pub mod tree;
+pub mod widgets;
 
 pub const MAX_NODES: usize = LIMITS.surface_nodes;
 pub const MAX_DEPTH: usize = LIMITS.ui_depth;

@@ -23,6 +23,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
+pub use super::handles::{CanvasWidget, HandleEvent, HandlePhase, Overlay};
+pub use super::widgets::{Axis, ColorWheel, CurveEditor, GradientEditor, ImageView, Split, Tree, TreeItem};
+
 pub use super::UiError;
 
 /// The UI level this build understands.
@@ -198,6 +201,12 @@ pub enum Node {
     Spacer(Spacer),
     Badge(Badge),
     Notice(Notice),
+    CurveEditor(CurveEditor),
+    GradientEditor(GradientEditor),
+    ColorWheel(ColorWheel),
+    ImageView(ImageView),
+    Tree(Tree),
+    Split(Split),
     /// A node from a newer UI level, or a known node with invalid fields (refused by `validate`).
     #[serde(untagged)]
     Unknown(Unknown),
@@ -224,7 +233,7 @@ pub const KINDS_1_0: &[&str] = &[
 /// Node types added in level 1.1.
 pub const KINDS_1_1: &[&str] =
     &["tabs", "collapsible", "scroll", "grid", "table", "list", "number", "text-area", "progress", "toggle", "radio", "icon", "spacer"];
-pub const KINDS_1_2: &[&str] = &["badge", "notice"];
+pub const KINDS_1_2: &[&str] = &["badge", "notice", "curve-editor", "gradient-editor", "color-wheel", "image-view", "tree", "split"];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -929,7 +938,7 @@ impl Gradient {
     }
 }
 
-fn sample_stops(stops: &[Stop], t: f32) -> [f32; 4] {
+pub(crate) fn sample_stops(stops: &[Stop], t: f32) -> [f32; 4] {
     let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.0 };
     let (Some(first), Some(last)) = (stops.first(), stops.last()) else { return [0.0; 4] };
     if t <= first.at {
@@ -982,7 +991,10 @@ pub enum UiValue {
     Color([f32; 4]),
     Point([f64; 2]),
     Keys(Vec<String>),
+    Points(Vec<[f32; 2]>),
+    Stops(Vec<Stop>),
     Activate { activate: String },
+    Handle(HandleEvent),
     Pointer(PointerEvent),
 }
 
@@ -1095,6 +1107,12 @@ impl Node {
             Node::Spacer(_) => "spacer",
             Node::Badge(_) => "badge",
             Node::Notice(_) => "notice",
+            Node::CurveEditor(_) => "curve-editor",
+            Node::GradientEditor(_) => "gradient-editor",
+            Node::ColorWheel(_) => "color-wheel",
+            Node::ImageView(_) => "image-view",
+            Node::Tree(_) => "tree",
+            Node::Split(_) => "split",
             Node::Unknown(u) => &u.kind,
         }
     }
@@ -1109,6 +1127,7 @@ impl Node {
             Node::Collapsible(c) => c.children.iter().collect(),
             Node::Tabs(t) => t.tabs.iter().flat_map(|t| t.children.iter()).collect(),
             Node::Component(c) => vec![&*c.fallback],
+            Node::Split(s) => vec![&*s.first, &*s.second],
             Node::Unknown(u) => u.fallback.iter().map(|b| &**b).collect(),
             _ => vec![],
         }
@@ -1130,7 +1149,14 @@ impl Node {
 
     pub fn first_1_2_feature(&self) -> Option<&str> {
         let own = match self {
-            Node::Badge(_) | Node::Notice(_) => Some(self.kind()),
+            Node::Badge(_)
+            | Node::Notice(_)
+            | Node::CurveEditor(_)
+            | Node::GradientEditor(_)
+            | Node::ColorWheel(_)
+            | Node::ImageView(_)
+            | Node::Tree(_)
+            | Node::Split(_) => Some(self.kind()),
             Node::Button(b) if b.variant != Variant::default() => Some("button variant"),
             Node::Label(l) if l.tone != Tone::default() => Some("label tone"),
             Node::TextInput(t) if t.search => Some("search field"),
@@ -1220,6 +1246,22 @@ impl Node {
                 icon_name(l.icon.as_deref())
             }
             Node::Separator => Ok(()),
+            Node::CurveEditor(c) => c.check(),
+            Node::GradientEditor(g) => g.check(),
+            Node::ColorWheel(w) => w.check(),
+            Node::ImageView(v) => v.check(),
+            Node::Tree(t) => {
+                cx.count = cx.count.saturating_add(t.check()?);
+                if cx.count > MAX_NODES {
+                    return Err(UiError("the plugin's interface is too large".into()));
+                }
+                Ok(())
+            }
+            Node::Split(s) => {
+                s.check()?;
+                s.first.walk(depth + 1, cx)?;
+                s.second.walk(depth + 1, cx)
+            }
             Node::Badge(b) => text_len(&b.text, 64, "badge"),
             Node::Notice(n) => {
                 if let Some(t) = &n.title {
@@ -1587,33 +1629,33 @@ fn paint_ok(p: &Paint) -> bool {
     }
 }
 
-fn id(text: &str, what: &str) -> Result<(), UiError> {
+pub(super) fn id(text: &str, what: &str) -> Result<(), UiError> {
     if text.is_empty() || text.len() > MAX_ID {
         return Err(UiError(format!("{what} \"{text}\" must be 1 to {MAX_ID} bytes")));
     }
     Ok(())
 }
-fn label(text: &str, owner: &str) -> Result<(), UiError> {
+pub(super) fn label(text: &str, owner: &str) -> Result<(), UiError> {
     if text.trim().is_empty() || text.len() > MAX_LABEL {
         return Err(UiError(format!("control \"{owner}\" needs an id and a visible label")));
     }
     validate_text(text, MAX_LABEL, Lines::Many).map_err(|e| UiError(format!("label of \"{owner}\": {e}")))
 }
 /// An interactive control: a stable id and a visible label, plus an optional hint.
-fn control(i: &str, l: &str, h: Option<&str>) -> Result<(), UiError> {
+pub(super) fn control(i: &str, l: &str, h: Option<&str>) -> Result<(), UiError> {
     if i.is_empty() || i.len() > MAX_ID {
         return Err(UiError(format!("control \"{i}\" needs an id and a visible label")));
     }
     label(l, i)?;
     hint(h)
 }
-fn hint(h: Option<&str>) -> Result<(), UiError> {
+pub(super) fn hint(h: Option<&str>) -> Result<(), UiError> {
     match h {
         Some(h) if !h.is_empty() => validate_text(h, MAX_HINT, Lines::Many).map_err(|e| UiError(format!("hint: {e}"))),
         _ => Ok(()),
     }
 }
-fn text_len(t: &str, max: usize, owner: &str) -> Result<(), UiError> {
+pub(super) fn text_len(t: &str, max: usize, owner: &str) -> Result<(), UiError> {
     if t.chars().take(max + 1).count() > max {
         return Err(UiError(format!("text in \"{owner}\" is too long")));
     }
@@ -1625,7 +1667,7 @@ fn options(owner: &str, opts: &[String]) -> Result<(), UiError> {
     }
     opts.iter().try_for_each(|o| text_len(o, MAX_LABEL, owner))
 }
-fn icon_name(name: Option<&str>) -> Result<(), UiError> {
+pub(super) fn icon_name(name: Option<&str>) -> Result<(), UiError> {
     match name {
         Some(n) if n.is_empty() || n.len() > 32 || !n.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_') => {
             Err(UiError(format!("icon name \"{n}\" is invalid")))
@@ -1681,6 +1723,14 @@ fn explain_known(kind: &str, rest: &Map<String, Value>) -> Option<String> {
         "radio" => why::<Radio>(v),
         "icon" => why::<Icon>(v),
         "spacer" => why::<Spacer>(v),
+        "badge" => why::<Badge>(v),
+        "notice" => why::<Notice>(v),
+        "curve-editor" => why::<CurveEditor>(v),
+        "gradient-editor" => why::<GradientEditor>(v),
+        "color-wheel" => why::<ColorWheel>(v),
+        "image-view" => why::<ImageView>(v),
+        "tree" => why::<Tree>(v),
+        "split" => why::<Split>(v),
         _ => return None,
     })
 }

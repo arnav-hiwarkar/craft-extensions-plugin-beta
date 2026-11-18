@@ -16,14 +16,19 @@
 pub mod egui_engine;
 pub mod form;
 pub mod icons;
+pub mod menus;
+pub mod overlay;
 pub mod paint;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod surface_tests;
 
 pub use craft_ext_core::ui::tree::{Node, UiEvent, UiValue};
 pub use egui_engine::EguiEngine;
 pub use form::{FormOptions, FormView, form_rows};
+pub use overlay::OverlayView;
 pub use paint::{Xf, paint_ops};
 
 use craft_ext_core::ui::tree::Component;
@@ -86,6 +91,9 @@ pub trait Host {
     /// Draws a form node's title above its rows.
     fn form_titles(&self) -> bool {
         false
+    }
+    fn leased_image(&mut self, _ctx: &egui::Context, _lease: &str) -> Option<egui::TextureId> {
+        None
     }
 }
 
@@ -190,6 +198,35 @@ impl PluginUi {
         let window = egui::Window::new(title).id(egui::Id::unique(("craft-plugin-surface", key))).open(open).resizable(true).default_width(280.0);
         style(window).show(ctx, |ui| events = self.draw_json(ui, key, rev, tree, host));
         if !*open {
+            self.forget(key);
+        }
+        events
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn viewport(
+        &mut self,
+        ctx: &egui::Context,
+        key: &str,
+        title: &str,
+        rev: u64,
+        tree: Option<&serde_json::Value>,
+        size: Option<[f32; 2]>,
+        open: &mut bool,
+        host: &mut dyn Host,
+    ) -> Vec<UiEvent> {
+        if !*open {
+            return Vec::new();
+        }
+        let [w, h] = size.unwrap_or([320.0, 240.0]);
+        let builder = egui::ViewportBuilder::default().with_title(title).with_inner_size([w, h]);
+        let id = egui::ViewportId::from_hash_of(("craft-plugin-viewport", key));
+        let (events, closed) = ctx.show_viewport_immediate(id, builder, |ui, _| {
+            let events = egui::ScrollArea::both().show(ui, |ui| self.draw_json(ui, key, rev, tree, host)).inner;
+            (events, ui.ctx().input(|i| i.viewport().close_requested()))
+        });
+        if closed {
+            *open = false;
             self.forget(key);
         }
         events
