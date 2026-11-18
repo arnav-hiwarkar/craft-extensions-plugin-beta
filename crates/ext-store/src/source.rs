@@ -85,10 +85,9 @@ pub(crate) fn admit(manifest: &Manifest, origin: &Origin) -> Result<()> {
 }
 
 pub(crate) fn check_replacement(installed: &Origin, incoming: &Origin) -> Result<()> {
-    let Origin::Source(source) = incoming else { return Ok(()) };
-    match publisher(installed) {
-        Some(p) if p != source.publisher() => {
-            Err(error(format!("this plugin id is already installed from {p}; a package from {} may not replace it", source.publisher())))
+    match (publisher(installed), publisher(incoming)) {
+        (Some(was), Some(now)) if was != now => {
+            Err(error(format!("this plugin id is already installed from {was}; a package from {now} may not replace it")))
         }
         _ => Ok(()),
     }

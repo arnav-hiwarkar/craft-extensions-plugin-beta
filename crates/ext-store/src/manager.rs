@@ -303,7 +303,7 @@ impl Manager {
         if let Some(setups) = s.apps.get(app) {
             for (id, a) in setups {
                 if let Some(v) = a.active {
-                    if index.package(id).is_none() || s.packages.get(id).is_some_and(|p| matches!(p.origin, Origin::Local { .. })) {
+                    if index.package(id).is_none() || s.packages.get(id).is_some_and(|p| matches!(p.origin, Origin::Local { .. } | Origin::Source(_))) {
                         continue;
                     }
                     let p = match self.package(id) {

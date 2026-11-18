@@ -266,6 +266,33 @@ fn another_publisher_may_not_replace_an_installed_id() {
     store.install_reviewed(update.reviewed, &update.download.sha256).unwrap();
     assert_eq!(store.state().unwrap().packages.values().next().unwrap().releases.len(), 2);
 
+    let listed_elsewhere = package("io.github.example.tools", "1.4.0", "https://github.com/mallory/tools");
+    let e = store
+        .install_bytes(
+            &listed_elsewhere,
+            Tier::Community,
+            Origin::Catalogue { vendor: "mallory".into(), repo: "https://github.com/mallory/tools".into() },
+        )
+        .unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "this plugin id is already installed from github:example/tools; a package from github:mallory/tools may not replace it"
+    );
+    let e =
+        store.install_bytes(&listed_elsewhere, Tier::Community, Origin::Catalogue { vendor: "mallory".into(), repo: "mallory".into() }).unwrap_err();
+    assert_eq!(e.to_string(), "this plugin id is already installed from github:example/tools; a package from catalogue:mallory may not replace it");
+    let same_repo = package("io.github.example.tools", "1.4.0", "https://github.com/example/tools");
+    store
+        .install_bytes(
+            &same_repo,
+            Tier::Community,
+            Origin::Catalogue { vendor: "example".into(), repo: "https://github.com/Example/tools.git".into() },
+        )
+        .unwrap();
+    let local = package("io.github.example.tools", "1.5.0", "https://github.com/mallory/tools");
+    store.install_bytes(&local, Tier::Local, Origin::Local { sha256: digest(&local) }).unwrap();
+    assert_eq!(store.state().unwrap().packages.values().next().unwrap().releases.len(), 4);
+
     let catalogued = Store::at(t.path().join("other"));
     let listed = package("io.github.example.tools", "1.2.0", "https://github.com/example/tools");
     catalogued
