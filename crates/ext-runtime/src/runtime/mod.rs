@@ -102,6 +102,7 @@ pub struct Outcome {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Frame {
     pub ran: usize,
+    pub waiting: usize,
     pub repaint: bool,
 }
 
@@ -234,13 +235,22 @@ impl<A: AppHost> Runtime<A> {
         let start = Instant::now();
         self.refresh();
         self.queue.extend(self.inbound.try_iter());
+        let mut later = VecDeque::new();
         let mut ran = 0;
         while start.elapsed() < budget {
             let Some(item) = self.queue.pop_front() else { break };
+            if held(&item, self.owner()) {
+                later.push_back(item);
+                continue;
+            }
             self.handle(item);
             ran += 1;
         }
-        Frame { ran, repaint: !self.queue.is_empty() }
+        later.append(&mut self.queue);
+        self.queue = later;
+        let owner = self.owner();
+        let waiting = self.queue.iter().filter(|item| matches!(item, Inbound::Call { .. })).count();
+        Frame { ran, waiting, repaint: self.queue.iter().any(|item| !held(item, owner)) }
     }
 
     pub fn stop_all(&mut self) {
@@ -278,6 +288,10 @@ impl<A: AppHost> Runtime<A> {
                 running.txn.end(&mut self.host, revoked.clone());
             }
         }
+    }
+
+    fn owner(&self) -> Option<u64> {
+        self.actions.iter().find(|(_, running)| running.txn.open()).map(|(id, _)| *id)
     }
 
     fn handle(&mut self, item: Inbound) {
@@ -335,6 +349,13 @@ impl<A: AppHost> Runtime<A> {
 impl<A: AppHost> Drop for Runtime<A> {
     fn drop(&mut self) {
         self.supervisor.stop_all();
+    }
+}
+
+fn held(item: &Inbound, owner: Option<u64>) -> bool {
+    match item {
+        Inbound::Call { action, .. } => owner.is_some_and(|owner| *action != Some(owner)),
+        Inbound::Finished { .. } => false,
     }
 }
 

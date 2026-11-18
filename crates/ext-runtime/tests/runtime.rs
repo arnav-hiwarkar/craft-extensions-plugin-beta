@@ -1,7 +1,7 @@
 use craft_ext_core::id::ExtensionId;
 use craft_ext_core::permission::Permission;
 use craft_ext_runtime::host::{Code, OpError};
-use craft_ext_runtime::runtime::{Action, ActionKind, BUDGET, Runtime};
+use craft_ext_runtime::runtime::{Action, ActionId, ActionKind, BUDGET, Outcome, Runtime};
 use craft_ext_runtime::testkit::{self, EDIT, End, FakeApp, Harness, legacy_plugin, pump_until, settle, submit};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -133,5 +133,44 @@ fn a_panic_in_the_adapter_returns_internal_and_the_runtime_keeps_serving() {
     let outcomes = settle(&mut runtime, LIMIT);
     assert!(outcomes[0].result.is_ok(), "{:?}", outcomes[0].result);
     assert_eq!(runtime.host().layers, vec!["Background", "A"]);
+    assert_eq!(runtime.host().undo, vec!["Run · Probe"]);
+}
+
+fn overlapped(a_end: End) -> (Runtime<FakeApp>, Vec<Outcome>, ActionId, ActionId) {
+    let harness = Harness::new();
+    let a = harness.install("org.example.first", &legacy_plugin(&[add("A1"), add("A2"), add("A3"), add("A4")], a_end), &[EDIT]);
+    let b = harness.install("org.example.second", &legacy_plugin(&[add("B1"), add("B2")], End::Return), &[EDIT]);
+    let mut runtime = harness.runtime(FakeApp::new());
+    let first = runtime.dispatch(run(&a)).unwrap();
+    assert!(pump_until(&mut runtime, LIMIT, |runtime| runtime.host().layers.contains(&"A1".to_string())));
+    let second = runtime.dispatch(run(&b)).unwrap();
+    let start = Instant::now();
+    while runtime.pump(Duration::ZERO).waiting < 2 {
+        assert!(start.elapsed() < LIMIT, "the second plugin never called while the first was open");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let mut outcomes = Vec::new();
+    assert!(pump_until(&mut runtime, LIMIT, |runtime| {
+        outcomes.extend(runtime.outcomes());
+        outcomes.len() == 2
+    }));
+    outcomes.sort_by_key(|outcome| outcome.action);
+    (runtime, outcomes, first, second)
+}
+
+#[test]
+fn two_overlapping_plugin_actions_are_two_undo_steps_in_order() {
+    let (runtime, outcomes, first, second) = overlapped(End::Return);
+    assert_eq!(outcomes.iter().map(|o| (o.action, o.result.is_ok())).collect::<Vec<_>>(), vec![(first, true), (second, true)]);
+    assert_eq!(runtime.host().layers, vec!["Background", "A1", "A2", "A3", "A4", "B1", "B2"]);
+    assert_eq!(runtime.host().undo, vec!["Run · Probe", "Run · Probe"]);
+}
+
+#[test]
+fn rolling_back_one_plugin_action_keeps_an_overlapping_action_from_another_plugin() {
+    let (runtime, outcomes, first, second) = overlapped(End::Trap);
+    assert_eq!(outcomes.iter().map(|o| (o.action, o.result.is_ok())).collect::<Vec<_>>(), vec![(first, false), (second, true)]);
+    assert_eq!(outcomes[0].result.as_ref().unwrap_err().code, Code::Internal);
+    assert_eq!(runtime.host().layers, vec!["Background", "B1", "B2"]);
     assert_eq!(runtime.host().undo, vec!["Run · Probe"]);
 }

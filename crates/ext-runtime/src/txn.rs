@@ -43,6 +43,10 @@ impl Txn {
         Txn { label, state: State::Idle }
     }
 
+    pub(crate) fn open(&self) -> bool {
+        matches!(self.state, State::Open)
+    }
+
     pub(crate) fn ended(&self) -> bool {
         matches!(self.state, State::Ended(_))
     }
