@@ -58,6 +58,7 @@ def main():
         t = next(json.loads(l) for l in open(os.path.join(os.path.dirname(HERE), "tasks.jsonl")) if json.loads(l)["id"] == a.task)
         ids += t.get("cmp", []) + t.get("tst", []) + t.get("refs", [])
         header.append("TASK " + json.dumps(t, ensure_ascii=False))
+        header.append("ARCHITECTURE: the build follows " + os.path.join(os.path.dirname(HERE), "lean-plan.md") + " (read the parts your task touches). Spec records below are background detail; where they ask for more machinery than lean-plan.md, lean-plan.md wins.")
     lines, missing, dropped = build(ids, ents, a.cap)
     print("\n".join(header + lines))
     if missing:
