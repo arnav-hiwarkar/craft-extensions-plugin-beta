@@ -5,12 +5,18 @@
 content and network model downloads are out of scope. Plugins run offline, with packaged or
 user-picked models and assets. This overrides decisions 9 and 17 and the network parts of 11, 23 and 24.
 
+Date: 2026-11-18. These are the choices only the owner can make. Each has a recommendation from
+the research, and the phase that cannot start without it. Answer the "Before P1" group first;
+nothing else blocks the start.
+
+Format: **Decision**, then the recommendation, the main alternative, and what it costs.
+
 ## Briefing record (M-1)
 
 Date: 2026-11-19. The owner briefing (WS-COM-m-1) is accepted with the answers given on
 2026-11-18 and 2026-11-19. This record is the only WS0 commit before WS1 starts; every coding
 task depends on it. Each switchable answer names the `BUILD_DEFAULTS` field it sets in
-`ext-core` `policy.rs`; BD1 snapshots those fields and changes only in a decision commit.
+`ext-runtime/src/policy.rs` (CMP-SEC-ext-runtime-policy); BD1 snapshots those fields and changes only in a decision commit.
 
 Open decisions, now answered:
 
@@ -20,6 +26,8 @@ Open decisions, now answered:
 | D-K native hosts in public releases | Build full capability now; `craft-pshost`, `craft-aehost` and the OFX bridge ship in beta builds only; public releases follow the owner's Adobe SDK licensing review (2026-11-19) | none: release channel, not a switch |
 | D-T CI hardware runners | Mac-only targeted hardware testing during the build; full cross-platform hardware CI after everything is verified on the Mac (2026-11-19) | none: CI runner plan, not a switch |
 | No plugin network | Plugins have no network access in this build (2026-11-18) | none: no switch sets plugin network; `sink::net` refuses `Origin::Plugin` |
+
+D-D overrides decision 11's own-window, never-docked rule; `CefWindow` remains a per-panel option.
 
 Widenings acknowledged (none vetoed):
 
@@ -33,12 +41,6 @@ Widenings acknowledged (none vetoed):
 | D-P direct OS clipboard for native helpers | Native helpers use the OS clipboard at their level, disclosed by `notice.native_ui` | `native_ui_pasteboard = true` |
 
 Every other switch keeps its decided value: all on, with `windows_wfp = WhenInstalled` (D-U).
-
-Date: 2026-11-18. These are the choices only the owner can make. Each has a recommendation from
-the research, and the phase that cannot start without it. Answer the "Before P1" group first;
-nothing else blocks the start.
-
-Format: **Decision**, then the recommendation, the main alternative, and what it costs.
 
 ## Before P1: metadata and one runtime
 
@@ -95,7 +97,7 @@ work, plus an IPC hop per call (target ≤5 µs, unmeasured). The core API is ba
 Alternative: in-process Wasmtime (measured faster for chatty plugins; one bug from the user's
 document).
 
-**11. DECIDED 2026-11-18: a separate web window, behind `ui.web`.** The owner chose an out-of-process
+**11. DECIDED 2026-11-18, docking overridden by D-D (2026-11-19): a separate web window, behind `ui.web`.** The owner chose an out-of-process
 system webview shown as its own OS window, never docked, over the recommendation of no webview. See
 architecture §10 T6 for the safeguards. Original recommendation, not adopted: no webview for plugin UI. Recommended: host-drawn tiers only (declarative tree, canvas, host
 editors, GPU viewer). A webview cannot dock, clip or theme in egui or wgpu, adds WebKitGTK on Linux,
