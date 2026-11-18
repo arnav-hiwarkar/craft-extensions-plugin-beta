@@ -1,21 +1,23 @@
-//! All transitions serialize under the cross-process lock and atomically publish generation+1.
 use crate::{
+    lock::StoreLock,
+    reviewed::{Reviewed, admit},
     state::*,
     unpack::{Caps, unpack_into},
 };
 use craft_ext_core::{
     catalogue::{Revocation, Severity},
+    contract::Provided,
     id::{AppId, ExtensionId},
-    manifest::{MANIFEST_NAME, Manifest},
+    manifest::{Compat, MANIFEST_NAME, Manifest},
     permission::Permission,
     tier::Tier,
     version::{Version, VersionReq},
 };
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, File, TryLockError},
+    fs,
     path::{Path, PathBuf},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 #[derive(Debug)]
 pub struct StoreError(pub String);
@@ -35,15 +37,11 @@ pub fn digest(b: &[u8]) -> String {
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
-const LOCK_WAIT: Duration = Duration::from_secs(5);
-/// Holds the cross-process lock for as long as it lives.
-struct Lock(File);
-
-impl Drop for Lock {
-    fn drop(&mut self) {
-        let _ = self.0.unlock();
-    }
+pub fn folder_name(id: &ExtensionId) -> String {
+    digest(id.as_str().to_ascii_lowercase().as_bytes())[..32].to_string()
 }
+pub const RELEASES_DIR: &str = "releases";
+const STAGING_DIR: &str = "staging";
 
 #[derive(Clone, Debug)]
 pub struct Store {
@@ -56,6 +54,19 @@ pub struct Installed {
     pub sha256: String,
     pub dir: PathBuf,
     pub manifest: Manifest,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Runnable {
+    Runs,
+    DoesNotRun(String),
+    Damaged(String),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub id: ExtensionId,
+    pub version: Version,
+    pub sha256: String,
+    pub state: Runnable,
 }
 impl Store {
     pub fn at(root: impl Into<PathBuf>) -> Self {
@@ -70,31 +81,11 @@ impl Store {
     pub fn state(&self) -> Result<StoreState> {
         StoreState::read(&self.state_path())
     }
-    fn lock(&self) -> Result<Lock> {
-        fs::create_dir_all(&self.root).map_err(|_| error("the store files could not be saved"))?;
-        let file = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(self.root.join(".lock"))
-            .map_err(|_| error("the store files could not be saved"))?;
-        let started = Instant::now();
-        loop {
-            match file.try_lock() {
-                Ok(()) => return Ok(Lock(file)),
-                Err(TryLockError::WouldBlock) if started.elapsed() < LOCK_WAIT => std::thread::sleep(Duration::from_millis(20)),
-                Err(TryLockError::WouldBlock) => return Err(error("another app is changing plugins; try again")),
-                Err(TryLockError::Error(_)) => return Err(error("the store files could not be saved")),
-            }
-        }
-    }
-
     fn update<T>(&self, f: impl FnOnce(&mut StoreState) -> Result<T>) -> Result<T> {
         self.update_cleanup(|s| f(s).map(|out| (out, Vec::new())))
     }
-    // Publish removals before deleting bytes: a failed state write must retain every recorded release.
     fn update_cleanup<T>(&self, f: impl FnOnce(&mut StoreState) -> Result<(T, Vec<PathBuf>)>) -> Result<T> {
-        let _lock = self.lock()?;
+        let _lock = StoreLock::acquire(&self.root)?;
         let mut s = self.state()?;
         let (out, remove) = f(&mut s)?;
         s.generation = s.generation.checked_add(1).ok_or_else(|| error("store generation exhausted"))?;
@@ -110,40 +101,66 @@ impl Store {
         }
         Ok(out)
     }
-    pub fn release_dir(&self, id: &ExtensionId, v: Version, sha: &str) -> PathBuf {
-        self.root.join("releases").join(id.as_str()).join(format!("{v}-{}", sha.get(..12).unwrap_or(sha)))
+    pub fn package_dir(&self, id: &ExtensionId) -> PathBuf {
+        self.root.join(RELEASES_DIR).join(folder_name(id))
+    }
+    pub fn release_dir(&self, id: &ExtensionId, sha: &str) -> PathBuf {
+        self.package_dir(id).join(sha)
     }
     pub fn manifest(&self, s: &StoreState, id: &ExtensionId, v: Version) -> Result<Manifest> {
         let r = s.packages.get(id).and_then(|p| p.releases.get(&v)).ok_or_else(|| error("that release is not installed"))?;
-        Manifest::parse(&fs::read(self.release_dir(id, v, &r.sha256).join(MANIFEST_NAME)).map_err(error)?).map_err(error)
+        self.verify(id, v, &r.sha256).map_err(error)
+    }
+    fn verify(&self, id: &ExtensionId, v: Version, sha: &str) -> std::result::Result<Manifest, String> {
+        let dir = self.release_dir(id, sha);
+        let text = crate::state_read(dir.join(MANIFEST_NAME), craft_ext_core::manifest::MAX_MANIFEST_BYTES)
+            .map_err(|_| format!("release {v} is missing from the store; reinstall it"))?;
+        let m = Manifest::parse(&text).map_err(|e| format!("release {v} cannot be read: {e}"))?;
+        if &m.id != id || m.version != v {
+            return Err(format!("release {v} holds a different plugin; reinstall it"));
+        }
+        let required = m.contributions.iter().flat_map(|c| c.module.iter().chain(c.files.iter())).chain(m.native.iter().flat_map(|n| n.executables.values()));
+        if let Some(missing) = required.into_iter().find(|p| !dir.join(p.as_str()).is_file()) {
+            return Err(format!("release {v} is missing {missing}; reinstall it"));
+        }
+        Ok(m)
     }
     pub fn install_bytes(&self, b: &[u8], tier: Tier, origin: Origin) -> Result<Installed> {
-        let sha = digest(b);
-        if let Origin::Local { sha256 } = &origin
-            && sha256 != &sha
-        {
-            return Err(error("local origin digest does not match"));
-        }
-        let stage = self.root.join("staging").join(format!(
+        let reviewed = Reviewed::new(b.to_vec(), tier, origin)?;
+        let sha = reviewed.sha256.clone();
+        self.install_reviewed(reviewed, &sha)
+    }
+    pub fn install_reviewed(&self, reviewed: Reviewed, approved: &str) -> Result<Installed> {
+        self.install_with(reviewed, approved, || Ok(()))
+    }
+    fn install_with(&self, reviewed: Reviewed, approved: &str, before_record: impl FnOnce() -> Result<()>) -> Result<Installed> {
+        reviewed.check_sha256(approved)?;
+        let Reviewed { bytes, sha256: sha, tier, origin, .. } = reviewed;
+        let stage = self.root.join(STAGING_DIR).join(format!(
             "{}-{}",
             std::process::id(),
             SystemTime::now().duration_since(UNIX_EPOCH).map_err(error)?.as_nanos()
         ));
+        let package = std::cell::OnceCell::new();
         let result = (|| {
-            let m = unpack_into(b, &stage, Caps::default()).map_err(error)?;
-            craft_ext_core::tier::check_id(tier, &m.id).map_err(error)?;
-            let dir = self.release_dir(&m.id, m.version, &sha);
+            let m = unpack_into(&bytes, &stage, Caps::default()).map_err(error)?;
+            admit(&m, tier, &origin, &sha)?;
+            let dir = self.release_dir(&m.id, &sha);
+            let _ = package.set(self.package_dir(&m.id));
             let mut moved = false;
             let result = self.update(|s| {
                 if s.revocations.iter().any(|r| r.severity >= Severity::BlockNew && r.matches(&m.id, m.version, &sha, origin.vendor())) {
                     return Err(error("this release has been withdrawn"));
                 }
                 if let Some(p) = s.packages.get(&m.id) {
-                    let same_origin = p.origin == origin;
-                    if !same_origin {
+                    if p.origin != origin {
                         for apps in s.apps.values_mut() {
                             if let Some(a) = apps.get_mut(&m.id) {
-                                a.grants.clear(); a.full_access = false; a.enabled.clear(); a.active = None; a.pending = None;
+                                a.grants.clear();
+                                a.full_access = false;
+                                a.enabled.clear();
+                                a.active = None;
+                                a.pending = None;
                                 a.grant_generation += 1;
                             }
                         }
@@ -160,14 +177,15 @@ impl Store {
                         return Ok(());
                     }
                 }
-                fs::create_dir_all(dir.parent().ok_or_else(|| error("invalid release directory"))?).map_err(error)?;
-                // Not recorded in state, so any directory here is left from an interrupted install
-                // (its name carries the archive digest); clear it so this version can install again.
+                let parent = self.package_dir(&m.id);
+                fs::create_dir_all(&parent).map_err(error)?;
                 if dir.exists() {
                     fs::remove_dir_all(&dir).map_err(error)?;
                 }
                 fs::rename(&stage, &dir).map_err(error)?;
                 moved = true;
+                sync_dir(&parent)?;
+                before_record()?;
                 s.packages
                     .entry(m.id.clone())
                     .or_insert_with(|| PackageRec { origin: origin.clone(), releases: Default::default() })
@@ -182,13 +200,42 @@ impl Store {
                 let _ = fs::remove_dir_all(&dir);
             }
             result?;
-            Ok(Installed { id: m.id.clone(), version: m.version, sha256: sha, dir, manifest: m })
+            Ok(Installed { id: m.id.clone(), version: m.version, sha256: sha.clone(), dir, manifest: m })
         })();
-        let _ = fs::remove_dir_all(stage);
+        let _ = fs::remove_dir_all(&stage);
+        if result.is_err()
+            && let Some(package) = package.get()
+        {
+            let _ = fs::remove_dir(package);
+        }
         result
     }
+    pub fn list_for(&self, app: &AppId, provided: &Provided) -> Result<Vec<Listed>> {
+        let s = self.state()?;
+        Ok(s.packages
+            .iter()
+            .filter_map(|(id, p)| {
+                let setup = s.apps.get(app).and_then(|a| a.get(id));
+                let v = setup.and_then(|a| a.active).or_else(|| p.releases.keys().next_back().copied())?;
+                let Some(r) = p.releases.get(&v) else {
+                    return Some(Listed { id: id.clone(), version: v, sha256: String::new(), state: Runnable::Damaged(format!("release {v} is missing from the store; reinstall it")) });
+                };
+                let quarantine = setup.and_then(|a| a.quarantine.as_ref()).filter(|q| q.version == v);
+                let state = match (self.verify(id, v, &r.sha256), quarantine) {
+                    (Err(why), _) => Runnable::Damaged(why),
+                    (Ok(_), _) if s.blocked(id, v, &r.sha256, Severity::Disable) => Runnable::DoesNotRun("this release has been withdrawn".into()),
+                    (Ok(_), Some(q)) => Runnable::DoesNotRun(format!("stopped after a problem: {}", q.reason)),
+                    (Ok(m), None) => match m.compat(app, provided) {
+                        Compat::Incompatible { reasons } => Runnable::DoesNotRun(reasons.join("; ")),
+                        _ => Runnable::Runs,
+                    },
+                };
+                Some(Listed { id: id.clone(), version: v, sha256: r.sha256.clone(), state })
+            })
+            .collect())
+    }
     pub fn private_dir(&self, app: &AppId, id: &ExtensionId) -> PathBuf {
-        self.root.join("data").join(app.as_str()).join(id.as_str())
+        self.root.join("data").join(app.as_str()).join(folder_name(id))
     }
     pub fn set_active(&self, app: &AppId, id: &ExtensionId, v: Version) -> Result<()> {
         self.update(|s| {
@@ -297,8 +344,6 @@ impl Store {
             if on {
                 a.enabled.insert(c.into());
             } else if a.enabled.remove(c) {
-                // Hosts recheck the generation between steps and before commit, so work already
-                // running for the disabled contribution stops even while others stay enabled.
                 a.grant_generation += 1;
             }
             Ok(())
@@ -388,7 +433,7 @@ impl Store {
     pub fn uninstall(&self, id: &ExtensionId) -> Result<()> {
         self.update_cleanup(|s| {
             s.packages.remove(id);
-            let mut remove = vec![self.root.join("releases").join(id.as_str())];
+            let mut remove = vec![self.package_dir(id)];
             for (app, a) in &mut s.apps {
                 a.remove(id);
                 remove.push(self.private_dir(app, id));
@@ -398,7 +443,7 @@ impl Store {
                 for entry in fs::read_dir(data).map_err(error)? {
                     let entry = entry.map_err(error)?;
                     if entry.file_type().map_err(error)?.is_dir() {
-                        remove.push(entry.path().join(id.as_str()));
+                        remove.push(entry.path().join(folder_name(id)));
                     }
                 }
             }
@@ -416,7 +461,7 @@ impl Store {
                         .filter_map(|a| a.get(id))
                         .any(|a| a.active == Some(*v) || a.pending == Some(*v) || a.pin.is_some_and(|p| p.matches(*v)));
                     if !keep {
-                        remove.push(self.release_dir(id, *v, &r.sha256));
+                        remove.push(self.release_dir(id, &r.sha256));
                     }
                     keep
                 });
@@ -438,8 +483,6 @@ impl Store {
     pub fn publish_catalogue(&self, serial: u64, now: u64, revocations: Vec<Revocation>) -> Result<()> {
         self.publish_catalogue_with(serial, now, revocations, || Ok(()))
     }
-    /// [`Store::publish_catalogue`], running `write_cache` under the store lock after the serial
-    /// check and before the state is saved.
     pub fn publish_catalogue_with(&self, serial: u64, now: u64, revocations: Vec<Revocation>, write_cache: impl FnOnce() -> Result<()>) -> Result<()> {
         self.update(|s| {
             if serial < s.catalogue_serial { return Err(error("the catalogue is older than one already seen")); }
@@ -485,4 +528,71 @@ fn process_alive(pid: u32) -> bool {
 #[cfg(not(any(unix, windows)))]
 fn process_alive(_pid: u32) -> bool {
     true
+}
+
+fn sync_dir(dir: &Path) -> Result<()> {
+    #[cfg(unix)]
+    craft_atomic::sync_file(&fs::File::open(dir).map_err(error)?).map_err(error)?;
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
+}
+
+#[cfg(test)]
+mod crash_tests {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+    use super::*;
+    use crate::testutil::package;
+
+    fn catalogue() -> Origin {
+        Origin::Catalogue { vendor: "example".into(), repo: "test".into() }
+    }
+
+    fn review(version: &str) -> (Reviewed, String) {
+        let r = Reviewed::new(package(version, "", b"wasm"), Tier::Community, catalogue()).unwrap();
+        let sha = r.sha256.clone();
+        (r, sha)
+    }
+
+    #[test]
+    fn a_crash_during_an_update_keeps_the_old_install() {
+        let t = tempfile::tempdir().unwrap();
+        let store = Store::at(t.path());
+        let app = AppId::new("photocraft").unwrap();
+        let (v1, sha1) = review("1.0.0");
+        let old = store.install_reviewed(v1, &sha1).unwrap();
+        store.set_active(&app, &old.id, old.version).unwrap();
+        let before = store.state().unwrap();
+
+        let (v2, sha2) = review("2.0.0");
+        let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| store.install_with(v2.clone(), &sha2, || panic!("power cut"))));
+        assert!(crashed.is_err());
+
+        let after = store.state().unwrap();
+        assert_eq!(after.generation, before.generation);
+        assert_eq!(after.packages[&old.id].releases.keys().copied().collect::<Vec<_>>(), [Version::new(1, 0, 0)]);
+        assert_eq!(after.apps[&app][&old.id].active, Some(Version::new(1, 0, 0)));
+        assert_eq!(store.manifest(&after, &old.id, old.version).unwrap(), old.manifest);
+        let provided = Provided::new(&[("app.session", 1, 0)]);
+        assert_eq!(store.list_for(&app, &provided).unwrap()[0].state, Runnable::Runs);
+        assert_eq!(store.list_for(&app, &provided).unwrap()[0].version, Version::new(1, 0, 0));
+
+        let retried = store.install_reviewed(v2, &sha2).unwrap();
+        assert_eq!(retried.version, Version::new(2, 0, 0));
+        assert_eq!(fs::read(retried.dir.join("run.wasm")).unwrap(), b"wasm");
+        assert_eq!(fs::read(old.dir.join("run.wasm")).unwrap(), b"wasm");
+    }
+
+    #[test]
+    fn a_first_install_that_fails_after_writing_the_bundle_leaves_no_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let store = Store::at(t.path());
+        let (r, sha) = review("1.0.0");
+        let id = r.manifest.id.clone();
+        let e = store.install_with(r, &sha, || Err(error("disk full"))).unwrap_err();
+        assert_eq!(e.to_string(), "disk full");
+        assert!(!store.package_dir(&id).exists());
+        assert!(store.state().unwrap().packages.is_empty());
+        assert_eq!(fs::read_dir(t.path().join(STAGING_DIR)).unwrap().count(), 0);
+    }
 }

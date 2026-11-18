@@ -76,7 +76,7 @@ impl Manager {
         {
             return Err(missing());
         }
-        let root = self.store.release_dir(&id, version, &record.sha256).canonicalize().map_err(error)?;
+        let root = self.store.release_dir(&id, &record.sha256).canonicalize().map_err(error)?;
         let path = root.join(file).canonicalize().map_err(|_| missing())?;
         if !path.starts_with(root) || !path.is_file() {
             return Err(error("resource is outside its package"));

@@ -1,13 +1,17 @@
 //! Shared plugin persistence, grants and management. Installs never enable contributions.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 pub mod catalogue;
+mod lock;
+pub mod fetch;
 pub mod location;
 pub mod manager;
+pub mod reviewed;
 pub mod state;
 pub mod store;
 pub mod unpack;
 pub mod view;
 pub use manager::Manager;
+pub use reviewed::Reviewed;
 pub use store::Store;
 pub(crate) fn state_read(path: std::path::PathBuf, max: usize) -> store::Result<Vec<u8>> {
     use std::io::Read;

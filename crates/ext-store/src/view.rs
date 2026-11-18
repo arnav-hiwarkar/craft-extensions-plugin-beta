@@ -107,7 +107,7 @@ impl GrantView {
                         })
                         .map(|c| c.id.clone())
                         .collect();
-                    out.releases.push((id.clone(), v, self.store.release_dir(id, v, &r.sha256), m, enabled));
+                    out.releases.push((id.clone(), v, self.store.release_dir(id, &r.sha256), m, enabled));
                 }
             }
         }

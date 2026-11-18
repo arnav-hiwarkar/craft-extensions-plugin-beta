@@ -1,24 +1,16 @@
-//! Unpacking an extension archive that nobody has vouched for.
-//!
-//! Invariants: paths stay inside the destination, links and encryption are refused,
-//! total output and compression ratios are bounded, and referenced payloads must exist.
-
 use craft_ext_core::manifest::{MANIFEST_NAME, MAX_MANIFEST_BYTES, Manifest, ManifestError};
-use craft_ext_core::path::{PathError, validate_path};
+use craft_ext_core::path::{PathError, validate_all, validate_path};
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Write};
 use std::path::Path;
 use zip::ZipArchive;
 
-/// Limits applied before and while reading. The defaults suit the largest kind (a resource pack).
 #[derive(Clone, Copy, Debug)]
 pub struct Caps {
-    /// Largest archive accepted, in bytes.
     pub max_archive: u64,
-    /// Largest allowed ratio of unpacked to packed size for one file.
     pub max_ratio: u64,
 }
 
@@ -32,6 +24,7 @@ impl Default for Caps {
 pub enum UnpackError {
     TooBig,
     NotAnArchive,
+    TrailingBytes,
     TooManyEntries,
     NoManifest,
     Manifest(ManifestError),
@@ -52,6 +45,7 @@ impl fmt::Display for UnpackError {
         match self {
             UnpackError::TooBig => f.write_str("the package file is too big"),
             UnpackError::NotAnArchive => f.write_str("this is not a package file"),
+            UnpackError::TrailingBytes => f.write_str("the package file has extra bytes after its end"),
             UnpackError::TooManyEntries => f.write_str("the package holds too many files"),
             UnpackError::NoManifest => f.write_str("the package has no description of itself"),
             UnpackError::Manifest(e) => write!(f, "{e}"),
@@ -71,45 +65,100 @@ impl fmt::Display for UnpackError {
 
 impl std::error::Error for UnpackError {}
 
-/// Most entries (files and folders) any archive may hold, checked before anything is read.
 pub const MAX_ENTRIES: usize = 600;
-/// Ratio checks apply only above this size; tiny files may compress very well and cost nothing.
 const RATIO_FLOOR: u64 = 1024 * 1024;
+const END_RECORD: usize = 22;
+const MIN_DIRECTORY_ENTRY: usize = 46;
 
-/// Checks and unpacks `bytes` into `dest`, which must be an empty or new folder. On error `dest` may
-/// hold partial files; the caller removes it.
+pub fn check(bytes: &[u8], caps: Caps) -> Result<Manifest, UnpackError> {
+    read(bytes, caps, None)
+}
+
 pub fn unpack_into(bytes: &[u8], dest: &Path, caps: Caps) -> Result<Manifest, UnpackError> {
+    read(bytes, caps, Some(dest))
+}
+
+fn le16(b: &[u8], at: usize) -> usize {
+    b.get(at..at + 2).map_or(0, |s| usize::from(u16::from_le_bytes([s[0], s[1]])))
+}
+
+fn le32(b: &[u8], at: usize) -> usize {
+    b.get(at..at + 4).map_or(0, |s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]) as usize)
+}
+
+fn central_directory(bytes: &[u8]) -> Result<(), UnpackError> {
+    let end = bytes.len().checked_sub(END_RECORD).ok_or(UnpackError::NotAnArchive)?;
+    let record = &bytes[end..];
+    if !record.starts_with(b"PK\x05\x06") {
+        return Err(if bytes.windows(4).any(|w| w == b"PK\x05\x06") { UnpackError::TrailingBytes } else { UnpackError::NotAnArchive });
+    }
+    let (disk, directory_disk, here, entries) = (le16(record, 4), le16(record, 6), le16(record, 8), le16(record, 10));
+    let (size, offset, comment) = (le32(record, 12), le32(record, 16), le16(record, 20));
+    if comment != 0 {
+        return Err(UnpackError::TrailingBytes);
+    }
+    if disk != 0 || directory_disk != 0 || here != entries {
+        return Err(UnpackError::Unsupported);
+    }
+    if entries > MAX_ENTRIES {
+        return Err(UnpackError::TooManyEntries);
+    }
+    if offset.checked_add(size) != Some(end) || entries * MIN_DIRECTORY_ENTRY > size {
+        return Err(UnpackError::NotAnArchive);
+    }
+    if entries > 0 && !bytes.starts_with(b"PK\x03\x04") {
+        return Err(UnpackError::NotAnArchive);
+    }
+    Ok(())
+}
+
+fn check_names(files: &[String], dirs: &[String]) -> Result<(), UnpackError> {
+    validate_all(files.iter().map(String::as_str)).map_err(UnpackError::BadName)?;
+    let lower: BTreeSet<String> = files.iter().map(|f| f.to_ascii_lowercase()).collect();
+    let mut spelled: BTreeMap<String, &str> = BTreeMap::new();
+    for dir in dirs {
+        validate_path(dir).map_err(UnpackError::BadName)?;
+        let key = dir.to_ascii_lowercase();
+        if lower.contains(&key) || spelled.insert(key.clone(), dir).is_some_and(|seen| seen != dir) {
+            return Err(UnpackError::BadName(PathError::CaseCollision));
+        }
+        let inside = format!("{key}/");
+        if files.iter().any(|f| f.to_ascii_lowercase().starts_with(&inside) && !f.starts_with(&format!("{dir}/"))) {
+            return Err(UnpackError::BadName(PathError::CaseCollision));
+        }
+    }
+    Ok(())
+}
+
+fn read(bytes: &[u8], caps: Caps, dest: Option<&Path>) -> Result<Manifest, UnpackError> {
     if bytes.len() as u64 > caps.max_archive {
         return Err(UnpackError::TooBig);
     }
+    central_directory(bytes)?;
     let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|_| UnpackError::NotAnArchive)?;
     if zip.len() > MAX_ENTRIES {
         return Err(UnpackError::TooManyEntries);
     }
 
-    // Pass 1: names and kinds only, nothing decompressed.
     let mut files: Vec<(usize, String)> = Vec::new();
-    let mut seen = BTreeSet::new();
+    let mut dirs = Vec::new();
     for index in 0..zip.len() {
         let entry = zip.by_index_raw(index).map_err(|_| UnpackError::NotAnArchive)?;
         let raw = entry.name().map_err(|_| UnpackError::NotAnArchive)?.into_owned();
-        let name = raw.strip_suffix('/').unwrap_or(&raw);
-        validate_path(name).map_err(UnpackError::BadName)?;
-        if !seen.insert(name.to_ascii_lowercase()) {
-            return Err(UnpackError::BadName(PathError::CaseCollision));
-        }
         if entry.encrypted() {
             return Err(UnpackError::Encrypted);
         }
         if entry.is_symlink() {
             return Err(UnpackError::Link);
         }
-        if !entry.is_dir() {
-            files.push((index, name.to_string()));
+        match raw.strip_suffix('/') {
+            Some(dir) if entry.is_dir() => dirs.push(dir.to_string()),
+            _ => files.push((index, raw)),
         }
     }
+    let names: Vec<String> = files.iter().map(|(_, n)| n.clone()).collect();
+    check_names(&names, &dirs)?;
 
-    // Pass 2: the manifest, read with a hard limit.
     let manifest_index = files.iter().find(|(_, n)| n == MANIFEST_NAME).map(|(i, _)| *i).ok_or(UnpackError::NoManifest)?;
     let mut text = Vec::new();
     {
@@ -118,19 +167,18 @@ pub fn unpack_into(bytes: &[u8], dest: &Path, caps: Caps) -> Result<Manifest, Un
     }
     let manifest = Manifest::parse(&text).map_err(UnpackError::Manifest)?;
 
-    let names: BTreeSet<&str> = files.iter().map(|(_, n)| n.as_str()).collect();
+    let present: BTreeSet<&str> = names.iter().map(String::as_str).collect();
     let required = manifest
         .contributions
         .iter()
         .flat_map(|c| c.module.iter().chain(c.files.iter()))
         .chain(manifest.native.iter().flat_map(|n| n.executables.values()));
-    if required.into_iter().any(|p| !names.contains(p.as_str())) {
+    if required.into_iter().any(|p| !present.contains(p.as_str())) {
         return Err(UnpackError::Missing);
     }
-    if names.len() != files.len() {
-        return Err(UnpackError::BadName(PathError::Duplicate));
+    if let Some(dest) = dest {
+        fs::create_dir_all(dest).map_err(|_| UnpackError::Write)?;
     }
-    fs::create_dir_all(dest).map_err(|_| UnpackError::Write)?;
     let mut budget = caps.max_archive;
     for (index, name) in files {
         let entry = zip.by_index(index).map_err(|_| UnpackError::Unsupported)?;
@@ -142,17 +190,26 @@ pub fn unpack_into(bytes: &[u8], dest: &Path, caps: Caps) -> Result<Manifest, Un
         if size > RATIO_FLOOR && size / entry.compressed_size().max(1) > caps.max_ratio {
             return Err(UnpackError::Bomb);
         }
-        let target = dest.join(&name);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|_| UnpackError::Write)?;
-        }
-        let mut out = fs::OpenOptions::new().write(true).create_new(true).open(&target).map_err(|_| UnpackError::Write)?;
-        let copied = std::io::copy(&mut entry.take(size + 1), &mut out).map_err(|_| UnpackError::Write)?;
-        #[cfg(unix)]
-        if manifest.native.as_ref().is_some_and(|n| n.executables.values().any(|p| p == &name)) {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).map_err(|_| UnpackError::Write)?;
-        }
+        let mut limited = entry.take(size + 1);
+        let copied = match dest {
+            None => std::io::copy(&mut limited, &mut std::io::sink()).map_err(|_| UnpackError::HashMismatch)?,
+            Some(dest) => {
+                let target = dest.join(&name);
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent).map_err(|_| UnpackError::Write)?;
+                }
+                let mut out = fs::OpenOptions::new().write(true).create_new(true).open(&target).map_err(|_| UnpackError::Write)?;
+                let copied = std::io::copy(&mut limited, &mut out).map_err(|_| UnpackError::HashMismatch)?;
+                out.flush().map_err(|_| UnpackError::Write)?;
+                craft_atomic::sync_file(&out).map_err(|_| UnpackError::Write)?;
+                #[cfg(unix)]
+                if manifest.native.as_ref().is_some_and(|n| n.executables.values().any(|p| p == &name)) {
+                    use std::os::unix::fs::PermissionsExt;
+                    fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).map_err(|_| UnpackError::Write)?;
+                }
+                copied
+            }
+        };
         if copied != size {
             return Err(UnpackError::SizeMismatch);
         }
