@@ -123,20 +123,20 @@ pub(crate) fn take(dst: &mut [u8]) -> i32 {
     unsafe { craft_take(ptr_of(dst), len_of(dst)) }
 }
 
-// Off wasm there is no host: the SDK compiles and its pure parts can be unit-tested.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn log(_level: i32, _text: &[u8]) {}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn call(_op: &[u8], _args: &[u8]) -> i64 {
-    -7
+pub(crate) fn log(level: i32, text: &[u8]) {
+    crate::mock::log(level, text);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn take(_dst: &mut [u8]) -> i32 {
-    -3
+pub(crate) fn call(op: &[u8], args: &[u8]) -> i64 {
+    crate::mock::call(op, args)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn take(dst: &mut [u8]) -> i32 {
+    crate::mock::take(dst)
+}
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn result(bytes: &[u8]) -> i32 {
@@ -144,8 +144,8 @@ pub(crate) fn result(bytes: &[u8]) -> i32 {
     unsafe { craft_result(ptr_of(bytes), len_of(bytes)) }
 }
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn result(_bytes: &[u8]) -> i32 {
-    -7
+pub(crate) fn result(bytes: &[u8]) -> i32 {
+    crate::mock::result(bytes)
 }
 
 #[cfg(test)]

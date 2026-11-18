@@ -27,7 +27,23 @@ pub fn filter_entry<F>(ctx: i32, ctx_len: i32, px: i32, w: i32, h: i32, run: F) 
 where
     F: FnOnce(&FilterCtx, &mut Image<'_>) -> Result<(), String>,
 {
-    match run_filter(ctx, ctx_len, px, w, h, run) {
+    tile_entry(ctx, ctx_len, px, w, h, run)
+}
+
+/// `craft_brush`: runs `run` on the host's dab context and tile pixels. Returns 0, or -1 after logging.
+pub fn brush_entry<F>(ctx: i32, ctx_len: i32, px: i32, w: i32, h: i32, run: F) -> i32
+where
+    F: FnOnce(&crate::BrushCtx, &mut Image<'_>) -> Result<(), String>,
+{
+    tile_entry(ctx, ctx_len, px, w, h, run)
+}
+
+fn tile_entry<C, F>(ctx: i32, ctx_len: i32, px: i32, w: i32, h: i32, run: F) -> i32
+where
+    C: serde::de::DeserializeOwned,
+    F: FnOnce(&C, &mut Image<'_>) -> Result<(), String>,
+{
+    match run_tile(ctx, ctx_len, px, w, h, run) {
         Ok(()) => 0,
         Err(message) => {
             log(LogLevel::Error, &message);
@@ -36,22 +52,35 @@ where
     }
 }
 
-fn run_filter<F>(ctx: i32, ctx_len: i32, px: i32, w: i32, h: i32, run: F) -> Result<(), String>
+fn run_tile<C, F>(ctx: i32, ctx_len: i32, px: i32, w: i32, h: i32, run: F) -> Result<(), String>
 where
-    F: FnOnce(&FilterCtx, &mut Image<'_>) -> Result<(), String>,
+    C: serde::de::DeserializeOwned,
+    F: FnOnce(&C, &mut Image<'_>) -> Result<(), String>,
 {
     let width = u32::try_from(w).map_err(|_| "bad image width".to_owned())?;
     let height = u32::try_from(h).map_err(|_| "bad image height".to_owned())?;
     let count = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4)).ok_or_else(|| "image too large".to_owned())?;
     let ctx_len = usize::try_from(ctx_len).map_err(|_| "bad context length".to_owned())?;
-    let parsed =
-        abi::with_bytes(addr(ctx)?, ctx_len, |bytes| serde_json::from_slice::<FilterCtx>(bytes).map_err(|e| format!("bad filter context: {e}")))
-            .ok_or_else(|| "the host's filter context is not in scratch memory".to_owned())??;
+    let parsed = abi::with_bytes(addr(ctx)?, ctx_len, |bytes| serde_json::from_slice::<C>(bytes).map_err(|e| format!("bad context: {e}")))
+        .ok_or_else(|| "the host's context is not in scratch memory".to_owned())??;
     abi::with_f32_mut(addr(px)?, count, |pixels| {
         let mut image = Image { width, height, pixels };
         run(&parsed, &mut image)
     })
     .ok_or_else(|| "the host's pixel buffer is not in scratch memory".to_owned())?
+}
+
+/// `craft_gpu`: hands the effect's embedded shader declaration to the host. Returns 0, or -1 after
+/// logging why the declaration is incomplete.
+pub fn gpu_entry(effect: &crate::GpuEffect) -> i32 {
+    let declared = effect.declaration().and_then(|v| serde_json::to_vec(&v).map_err(|e| e.to_string()));
+    match declared {
+        Ok(bytes) => abi::result(&bytes),
+        Err(message) => {
+            log(LogLevel::Error, &message);
+            -1
+        }
+    }
 }
 
 /// `craft_event`: decodes the event and runs `run` on it. Returns 0, or -1 after logging.

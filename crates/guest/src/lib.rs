@@ -6,6 +6,12 @@
 //! - **Panels and commands** (`effectcraft.session@1`): event-driven code that reads the document
 //!   and draws UI. Use [`session!`].
 //!
+//! Brushes paint dabs over tiles with [`brush!`], and GPU effects embed a WGSL shader with
+//! [`effect!`] and [`GpuEffect`]. Every command in the app is reachable through [`app::run`] and
+//! [`app::Batch`]; [`surface`] and [`widgets`] build the new surfaces and controls; [`events`] and
+//! [`hooks`] subscribe to the app; [`nn`] and [`kernel`] are worker services. Off wasm,
+//! [`MockHost`] stands in for the app in `cargo test`.
+//!
 //! Data kinds (`lut`, `preset`, `font`, `theme`, `data`) run no code. Declare them in
 //! `craft-plugin.toml` only.
 //!
@@ -80,27 +86,39 @@
 
 #[allow(unsafe_code)]
 mod abi;
+pub mod app;
 mod entry;
+pub mod events;
 mod filter;
 mod form;
+pub mod hooks;
 pub use form::*;
 pub mod data;
 mod host;
 pub mod job;
 pub mod kernel;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod mock;
+pub mod nn;
 mod session;
+pub mod surface;
+mod tile;
 pub mod ui;
+pub mod widgets;
 
 pub use filter::{FilterCtx, Image};
 pub use host::{CallError, LogLevel, call, log};
+#[cfg(not(target_arch = "wasm32"))]
+pub use mock::MockHost;
 pub use serde_json;
 pub use serde_json::{Value as JsonValue, json};
 pub use session::{Event, ToolDetails, command_params, current_event_json, tool_details};
+pub use tile::{BrushCtx, GpuEffect};
 
 /// Runtime glue for the macros. Not part of the author API.
 #[doc(hidden)]
 pub mod __private {
-    pub use crate::entry::{ABI_VERSION, alloc, describe_entry, filter_entry, job_entry, reset, session_entry, update_entry};
+    pub use crate::entry::{ABI_VERSION, alloc, brush_entry, describe_entry, filter_entry, gpu_entry, job_entry, reset, session_entry, update_entry};
 }
 
 /// Exports shared by every plugin kind: `craft_abi`, `craft_alloc` and `craft_reset`.
@@ -151,6 +169,48 @@ macro_rules! filter {
         #[unsafe(no_mangle)]
         pub extern "C" fn craft_filter(ctx: i32, ctx_len: i32, px: i32, w: i32, h: i32) -> i32 {
             $crate::__private::filter_entry(ctx, ctx_len, px, w, h, $entry)
+        }
+    };
+}
+
+/// Exports an effect over tiles, on the GPU, or both: `craft_filter` for the CPU entry and
+/// `craft_gpu` for the embedded shader, next to `craft_abi`, `craft_alloc` and `craft_reset`.
+///
+/// `cpu` is a function `fn(&FilterCtx, &mut Image) -> Result<(), String>`, called per tile like a
+/// [`filter!`]. `gpu` is a [`GpuEffect`] constant. Use this macro once, at the crate root.
+#[macro_export]
+macro_rules! effect {
+    (cpu = $cpu:path, gpu = $gpu:expr) => {
+        $crate::filter!($cpu);
+        $crate::effect!(@gpu $gpu);
+    };
+    (gpu = $gpu:expr) => {
+        $crate::__craft_exports!();
+        $crate::effect!(@gpu $gpu);
+    };
+    (cpu = $cpu:path) => {
+        $crate::filter!($cpu);
+    };
+    (@gpu $gpu:expr) => {
+        #[unsafe(no_mangle)]
+        pub extern "C" fn craft_gpu() -> i32 {
+            $crate::__private::gpu_entry(&$gpu)
+        }
+    };
+}
+
+/// Exports a brush: `craft_abi`, `craft_alloc`, `craft_reset` and `craft_brush`.
+///
+/// `$entry` is a function `fn(&BrushCtx, &mut Image) -> Result<(), String>` that paints one dab into
+/// one tile. Use this macro once, at the crate root.
+#[macro_export]
+macro_rules! brush {
+    ($entry:path) => {
+        $crate::__craft_exports!();
+
+        #[unsafe(no_mangle)]
+        pub extern "C" fn craft_brush(ctx: i32, ctx_len: i32, px: i32, w: i32, h: i32) -> i32 {
+            $crate::__private::brush_entry(ctx, ctx_len, px, w, h, $entry)
         }
     };
 }

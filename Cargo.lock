@@ -696,6 +696,7 @@ version = "0.1.0"
 dependencies = [
  "craft-ext-core",
  "craft-ext-kernels",
+ "rquickjs",
  "serde",
  "serde_json",
 ]
@@ -711,6 +712,7 @@ dependencies = [
 name = "craft-native"
 version = "0.1.0"
 dependencies = [
+ "craft-ext-ipc",
  "craft-guest",
  "serde_json",
 ]

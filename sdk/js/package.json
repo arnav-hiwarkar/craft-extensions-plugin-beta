@@ -1,0 +1,20 @@
+{
+  "name": "@craft/plugin",
+  "version": "0.1.0",
+  "description": "Author SDK for Craft JS/TS plugins: the same API as craft-guest over promises and typed arrays.",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./app": {
+      "types": "./app.d.ts"
+    }
+  },
+  "files": ["index.js", "index.d.ts", "app.d.ts"],
+  "sideEffects": false
+}
