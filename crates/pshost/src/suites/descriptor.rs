@@ -56,11 +56,17 @@ pub enum Value {
     Class(Key),
     Object { class: Key, descriptor: Descriptor },
     Count(u32),
-    Reference(Reference),
+    Reference(Vec<Reference>),
+    List(Vec<Value>),
+    GlobalObject { class: Key, descriptor: Descriptor },
+    GlobalClass(Key),
+    Data(Vec<u8>),
+    LargeInteger(i64),
+    Bookmark(Vec<u8>),
 }
 
 impl Value {
-    fn kind(&self) -> Key {
+    pub fn kind(&self) -> Key {
         match self {
             Self::Integer(_) | Self::Count(_) => *b"long",
             Self::Float(_) => *b"doub",
@@ -72,13 +78,20 @@ impl Value {
             Self::Class(_) => *b"type",
             Self::Object { .. } => *b"Objc",
             Self::Reference(_) => *b"obj ",
+            Self::List(_) => *b"VlLs",
+            Self::GlobalObject { .. } => *b"GlbO",
+            Self::GlobalClass(_) => *b"GlbC",
+            Self::Data(_) => *b"tdta",
+            Self::LargeInteger(_) => *b"comp",
+            Self::Bookmark(_) => *b"Pth ",
         }
     }
 
-    fn number(&self) -> Option<f64> {
+    pub fn number(&self) -> Option<f64> {
         match *self {
             Self::Integer(v) => Some(v.into()),
             Self::Count(v) => Some(v.into()),
+            Self::LargeInteger(v) => Some(v as f64),
             Self::Float(v) | Self::UnitFloat { value: v, .. } => Some(v),
             _ => None,
         }
@@ -89,7 +102,15 @@ impl Value {
 pub struct Descriptor(pub Vec<(Key, Value)>);
 
 impl Descriptor {
-    fn put(&mut self, key: Key, value: Value) {
+    pub fn get(&self, key: Key) -> Option<&Value> {
+        self.0.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
+    }
+
+    pub fn erase(&mut self, key: Key) {
+        self.0.retain(|(k, _)| *k != key);
+    }
+
+    pub fn put(&mut self, key: Key, value: Value) {
         match self.0.iter_mut().find(|(k, _)| *k == key) {
             Some(slot) => slot.1 = value,
             None => self.0.push((key, value)),
@@ -247,7 +268,7 @@ extern "C" fn put_simple_reference(t: Token, k: u32, r: *const SimpleReference) 
         kind: r.kind.to_be_bytes(),
         value: r.value.to_be_bytes(),
     };
-    put(t, k, Value::Reference(reference))
+    put(t, k, Value::Reference(vec![reference]))
 }
 
 extern "C" fn put_count(t: Token, k: u32, v: u32) -> i16 {
@@ -316,7 +337,7 @@ extern "C" fn get_class(t: Token, out: *mut u32) -> i16 {
 
 extern "C" fn get_simple_reference(t: Token, out: *mut SimpleReference) -> i16 {
     get(t, out, |v| match v {
-        Value::Reference(r) => Some(SimpleReference {
+        Value::Reference(chain) => chain.first().map(|r| SimpleReference {
             class: u32::from_be_bytes(r.class),
             form: u32::from_be_bytes(r.form),
             name: str255(&r.name),

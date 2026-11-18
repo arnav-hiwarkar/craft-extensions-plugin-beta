@@ -44,7 +44,9 @@ typedef struct {
   int16_t (*text)(Token, Key, Handle);
   void *alias;
   int16_t (*enumerated)(Token, Key, Key, Key);
-  void *cls, *reference, *object, *counted, *string, *scopedClass, *scopedObject;
+  void *cls, *reference;
+  int16_t (*object)(Token, Key, Key, Handle);
+  void *counted, *string, *scopedClass, *scopedObject;
 } WriteProcs;
 
 typedef struct {
@@ -119,7 +121,17 @@ typedef struct {
   void (*dispose)(Handle);
   void (*setLock)(Handle, Boolean, char **, Boolean *);
   int32_t (*size)(Handle);
-  void *resize, *recover, *disposeRegular;
+  int16_t (*setSize)(Handle, int32_t);
+  void (*recover)(int32_t);
+} PSHandleSuite1;
+typedef struct {
+  Handle (*make)(int32_t);
+  void (*dispose)(Handle);
+  void (*disposeRegular)(Handle);
+  void (*setLock)(Handle, Boolean, char **, Boolean *);
+  int32_t (*size)(Handle);
+  int16_t (*setSize)(Handle, int32_t);
+  void (*recover)(int32_t);
 } PSHandleSuite2;
 typedef struct {
   char *(*make)(uint32_t *, uint32_t);
@@ -127,6 +139,124 @@ typedef struct {
   uint32_t (*size)(char *);
   uint32_t (*space)(void);
 } PSBufferSuite1;
+
+typedef int32_t (*Operation)(void *, void *, void *, void *, VRect *, void *);
+typedef struct {
+  int32_t (*countLevels)(void *, int32_t *);
+  int32_t (*getDepth)(void *, int32_t, int32_t *);
+  int32_t (*getDataBounds)(void *, int32_t, VRect *);
+  int32_t (*getWriteLimit)(void *, int32_t, VRect *);
+  int32_t (*getTilingGrid)(void *, int32_t, VPoint *, VPoint *);
+  void *getSupportRect, *getDependentRect;
+  int32_t (*canRead)(void *, Boolean *);
+  int32_t (*canWrite)(void *, Boolean *);
+  int32_t (*readPixelsFromLevel)(void *, int32_t, VRect *, const PixelMemoryDesc *);
+  int32_t (*writePixelsToBaseLevel)(void *, VRect *, const PixelMemoryDesc *);
+  int32_t (*readScaledPixels)(void *, VRect *, const PSScaling *, const PixelMemoryDesc *);
+  int32_t (*findSourceForScaledRead)(void *, const VRect *, const PSScaling *, int32_t, int32_t *, VRect *, VRect *);
+  int32_t (*make)(void **, const VRect *, int32_t, Boolean);
+  int32_t (*dispose)(void **);
+  int32_t (*supportsOperation)(const char *, Boolean *);
+  int32_t (*applyOperation)(const char *, void *, void *, void *, void *, VRect *);
+  int32_t (*addOperation)(const char *, Operation, void *);
+  int32_t (*removeOperation)(const char *, void **);
+  int32_t (*newCopyOnWrite)(void **, void *, VRect *, Boolean);
+  int32_t (*freeze)(void *);
+  int32_t (*restore)(void *, VRect *);
+} PSChannelPortsSuite1;
+
+typedef struct { uint16_t x, y, z; } CS_XYZColor;
+typedef struct {
+  int32_t (*make)(void **);
+  int32_t (*remove)(void **);
+  int32_t (*stuffComponents)(void *, int16_t, uint8_t, uint8_t, uint8_t, uint8_t);
+  int32_t (*extractComponents)(void *, int16_t, uint8_t *, uint8_t *, uint8_t *, uint8_t *, Boolean *);
+  int32_t (*stuffXYZ)(void *, CS_XYZColor);
+  int32_t (*extractXYZ)(void *, CS_XYZColor *);
+  int32_t (*convert8)(int16_t, int16_t, uint8_t (*)[4], int16_t);
+  int32_t (*convert16)(int16_t, int16_t, uint16_t (*)[4], int16_t);
+  int32_t (*getNativeSpace)(void *, int16_t *);
+  int32_t (*isBookColor)(void *, Boolean *);
+  void *extractColorName, *pickColor;
+  int32_t (*convert8to16)(uint8_t *, uint16_t *, int16_t);
+  int32_t (*convert16to8)(uint16_t *, uint8_t *, int16_t);
+  int32_t (*toMonitorRGB)(int16_t, uint8_t (*)[4], uint8_t (*)[4], int16_t);
+  int32_t (*convert32to8)(float *, uint8_t *, int16_t);
+  int32_t (*forDisplay)(PSPixelMap *, uint8_t (*)[4], int32_t, const VRect *);
+  void *displayProfile;
+} PSColorSpaceSuite2;
+
+typedef void *Desc;
+typedef struct {
+  int16_t (*make)(Desc *);
+  int16_t (*free)(Desc);
+  int16_t (*getType)(Desc, Key, Key *);
+  int16_t (*getKey)(Desc, uint32_t, Key *);
+  int16_t (*hasKey)(Desc, Key, Boolean *);
+  int16_t (*getCount)(Desc, uint32_t *);
+  void *isEqual, *erase, *clear;
+  int16_t (*putInteger)(Desc, Key, int32_t);
+  int16_t (*putFloat)(Desc, Key, double);
+  void *putUnitFloat;
+  int16_t (*putString)(Desc, Key, const char *);
+  void *putBoolean;
+  int16_t (*putList)(Desc, Key, Desc);
+  int16_t (*putObject)(Desc, Key, Key, Desc);
+  void *putGlobalObject, *putEnumerated;
+  int16_t (*putReference)(Desc, Key, Desc);
+  void *putClass, *putGlobalClass, *putAlias;
+  int16_t (*getInteger)(Desc, Key, int32_t *);
+  void *getFloat, *getUnitFloat;
+  int16_t (*getStringLength)(Desc, Key, uint32_t *);
+  void *getString, *getBoolean;
+  int16_t (*getList)(Desc, Key, Desc *);
+  int16_t (*getObject)(Desc, Key, Key *, Desc *);
+  void *getGlobalObject, *getEnumerated;
+  int16_t (*getReference)(Desc, Key, Desc *);
+  void *getClass, *getGlobalClass, *getAlias, *hasKeys;
+  int16_t (*putIntegers)(Desc, Key, uint32_t, int32_t *);
+  int16_t (*getIntegers)(Desc, Key, uint32_t, int32_t *);
+  int16_t (*asHandle)(Desc, Handle *);
+  int16_t (*handleToDescriptor)(Handle, Desc *);
+  void *putZString, *getZString, *putData, *getDataLength, *getData;
+  int16_t (*putInteger64)(Desc, Key, int64_t);
+  void *getInteger64;
+  int16_t (*makeWithClass)(Key, Desc *);
+  int16_t (*getDescriptorClass)(Desc, Key *);
+} PSActionDescriptorProcs;
+typedef struct {
+  int16_t (*make)(Desc *);
+  int16_t (*free)(Desc);
+  void *getForm;
+  int16_t (*getDesiredClass)(Desc, Key *);
+  int16_t (*putName)(Desc, Key, const char *);
+  void *putIndex, *putIdentifier, *putOffset, *putEnumerated;
+  int16_t (*putProperty)(Desc, Key, Key);
+  void *putClass, *getNameLength;
+  int16_t (*getName)(Desc, char *, uint32_t);
+  void *getIndex, *getIdentifier, *getOffset, *getEnumerated;
+  int16_t (*getProperty)(Desc, Key *);
+  int16_t (*getContainer)(Desc, Desc *);
+} PSActionReferenceProcs;
+typedef struct {
+  int16_t (*make)(Desc *);
+  int16_t (*free)(Desc);
+  int16_t (*getType)(Desc, uint32_t, Key *);
+  int16_t (*getCount)(Desc, uint32_t *);
+  int16_t (*putInteger)(Desc, int32_t);
+  void *putFloat, *putUnitFloat;
+  int16_t (*putString)(Desc, const char *);
+  void *putBoolean, *putList, *putObject, *putGlobalObject;
+  int16_t (*putEnumerated)(Desc, Key, Key);
+  void *putReference, *putClass, *putGlobalClass, *putAlias;
+  int16_t (*getInteger)(Desc, uint32_t, int32_t *);
+  void *getFloat, *getUnitFloat, *getStringLength;
+  int16_t (*getString)(Desc, uint32_t, char *, uint32_t);
+  void *getBoolean, *getList, *getObject, *getGlobalObject, *getEnumerated, *getReference, *getClass, *getGlobalClass, *getAlias;
+  void *putIntegers, *getIntegers;
+  int16_t (*putData)(Desc, int32_t, void *);
+  int16_t (*getDataLength)(Desc, uint32_t, int32_t *);
+} PSActionListProcs;
 
 typedef struct {
   int32_t using32;
@@ -212,6 +342,218 @@ static Handle text(FilterRecord *r, const char *bytes, int32_t len) {
   return h;
 }
 
+static int32_t fill(void *s, void *d, void *m, void *p, VRect *a, void *refcon) {
+  (void)s; (void)d; (void)m; (void)p; (void)a;
+  return (int32_t)(intptr_t)refcon;
+}
+
+static void ports(FilterRecord *r, Token w, const PSChannelPortsSuite1 *cp) {
+  WriteProcs *put = r->descriptorParameters->writeProcs;
+  void *red = r->documentInfo->targetCompositeChannels->port;
+  void *green = r->documentInfo->targetCompositeChannels->next->port;
+  int32_t levels = 0, depth = 0;
+  cp->countLevels(red, &levels);
+  cp->getDepth(red, 0, &depth);
+  VRect bounds;
+  cp->getDataBounds(red, 0, &bounds);
+  unsigned char px[4] = {0};
+  PixelMemoryDesc memory = {px, 16, 8, 0, 8};
+  VRect area = {1, 2, 3, 4};
+  cp->readPixelsFromLevel(green, 0, &area, &memory);
+
+  void *scratch = NULL;
+  VRect square = {0, 0, 2, 2}, one = {0, 0, 1, 1};
+  cp->make(&scratch, &square, 8, 0);
+  unsigned char written[4] = {1, 2, 3, 4}, scaled = 0;
+  PixelMemoryDesc source = {written, 16, 8, 0, 8}, single = {&scaled, 8, 8, 0, 8};
+  cp->writePixelsToBaseLevel(scratch, &square, &source);
+  PSScaling half = {{0, 0, 2, 2}, {0, 0, 1, 1}};
+  cp->readScaledPixels(scratch, &one, &half, &single);
+  int32_t disposed = cp->dispose(&scratch);
+
+  void *copy = NULL;
+  cp->newCopyOnWrite(&copy, red, NULL, 0);
+  unsigned char mark = 77, after = 0, restored = 9;
+  PixelMemoryDesc marked = {&mark, 8, 8, 0, 8}, back = {&after, 8, 8, 0, 8}, again = {&restored, 8, 8, 0, 8};
+  VRect at = {0, 1, 1, 2};
+  cp->writePixelsToBaseLevel(copy, &at, &marked);
+  cp->readPixelsFromLevel(copy, 0, &at, &back);
+  cp->restore(copy, &at);
+  cp->readPixelsFromLevel(copy, 0, &at, &again);
+  Boolean writable = 1;
+  cp->freeze(copy);
+  cp->canWrite(copy, &writable);
+  cp->dispose(&copy);
+
+  Boolean before = 0, gone = 1;
+  void *refcon = NULL;
+  cp->addOperation("craft.fill", fill, (void *)5);
+  cp->supportsOperation("craft.fill", &before);
+  int32_t applied = cp->applyOperation("craft.fill", red, red, NULL, NULL, &one);
+  cp->removeOperation("craft.fill", &refcon);
+  cp->supportsOperation("craft.fill", &gone);
+
+  int32_t level = -1;
+  VRect from, scaling_bounds;
+  PSScaling quarter = {{0, 0, 4, 4}, {0, 0, 2, 2}};
+  cp->findSourceForScaledRead(red, &one, &quarter, 8, &level, &from, &scaling_bounds);
+
+  put->integer(w, 'cpLv', levels * 100 + depth);
+  put->integer(w, 'cpBd', bounds.right * 10 + bounds.bottom);
+  put->text(w, 'cpRd', text(r, (const char *)px, 4));
+  put->integer(w, 'cpSc', scaled * 10 + (disposed == 0 && scratch == NULL));
+  put->integer(w, 'cpCw', after * 10000 + restored * 10 + writable);
+  put->integer(w, 'cpOp', before * 100 + applied * 10 + gone + (int32_t)(intptr_t)refcon * 1000);
+  put->integer(w, 'cpFs', level * 1000 + from.bottom * 10 + from.right);
+}
+
+static void colors(FilterRecord *r, Token w, const PSColorSpaceSuite2 *cs) {
+  WriteProcs *put = r->descriptorParameters->writeProcs;
+  void *id = NULL;
+  cs->make(&id);
+  cs->stuffComponents(id, 2, 0, 255, 255, 0);
+  uint8_t c[4];
+  Boolean gamut = 0;
+  int16_t native = -1;
+  cs->extractComponents(id, 0, &c[0], &c[1], &c[2], &c[3], &gamut);
+  cs->getNativeSpace(id, &native);
+  cs->remove(&id);
+  uint8_t eight[1][4] = {{0, 0, 255, 0}};
+  cs->convert8(0, 1, eight, 1);
+  uint16_t sixteen[1][4] = {{32768, 0, 0, 0}};
+  cs->convert16(0, 4, sixteen, 1);
+  uint8_t byte = 255, narrow = 0, from_float = 0;
+  uint16_t wide = 0, half = 16384;
+  float real = 0.5f;
+  cs->convert8to16(&byte, &wide, 1);
+  cs->convert16to8(&half, &narrow, 1);
+  cs->convert32to8(&real, &from_float, 1);
+  unsigned char source[12] = {10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120};
+  PSPixelMap map = {1, {0, 0, 2, 2}, 3, 6, 3, 1, source};
+  VRect all = {0, 0, 2, 2};
+  uint8_t shown[4][4];
+  int32_t display = cs->forDisplay(&map, shown, 8, &all);
+
+  put->integer(w, 'csRb', packed(c) * 10 + gamut);
+  put->integer(w, 'csNt', native + (id == NULL) * 10);
+  put->integer(w, 'csC8', packed(eight[0]));
+  put->integer(w, 'csGr', sixteen[0][0]);
+  put->integer(w, 'csWd', wide * 1000 + narrow);
+  put->integer(w, 'csFl', from_float);
+  put->integer(w, 'csDp', display == 0 ? packed(shown[3]) : -1);
+}
+
+static void actions(FilterRecord *r, Token w, const PSActionDescriptorProcs *ad, const PSActionReferenceProcs *ar, const PSActionListProcs *al) {
+  WriteProcs *put = r->descriptorParameters->writeProcs;
+  Desc inner, list, ref, outer;
+  ad->makeWithClass('Innr', &inner);
+  ad->putInteger(inner, 'Lvl ', 3);
+  al->make(&list);
+  al->putInteger(list, 4);
+  al->putString(list, "two");
+  al->putEnumerated(list, 'Md  ', 'Slow');
+  al->putData(list, 3, "xyz");
+  ar->make(&ref);
+  ar->putProperty(ref, 'Lyr ', 'Opct');
+  ar->putName(ref, 'Dcmn', "Doc");
+  int32_t ints[2] = {5, 6};
+  ad->make(&outer);
+  ad->putList(outer, 'Itms', list);
+  ad->putObject(outer, 'Innr', 'Innr', inner);
+  ad->putReference(outer, 'Trgt', ref);
+  ad->putIntegers(outer, 'Ints', 2, ints);
+  ad->putString(outer, 'Name', "craft");
+  ad->putInteger64(outer, 'Big ', (int64_t)1 << 40);
+  ad->putFloat(outer, 'Rato', 0.75);
+  Handle handle = NULL;
+  ad->asHandle(outer, &handle);
+  ad->free(outer);
+  ad->free(inner);
+  al->free(list);
+  ar->free(ref);
+  put->object(w, 'actn', 'Actn', handle);
+
+  Desc back, items, object, target, container, made;
+  uint32_t count = 0, item_count = 0, name_length = 0;
+  Key second = 0, kind = 0, data_kind = 0, object_class = 0, property = 0, desired = 0, made_class = 0;
+  int32_t level = 0, got[2] = {0, 0}, data_length = 0, missing = 0;
+  char word[16] = {0}, doc[16] = {0};
+  ad->handleToDescriptor(handle, &back);
+  ad->getCount(back, &count);
+  ad->getKey(back, 1, &second);
+  ad->getType(back, 'Itms', &kind);
+  ad->getList(back, 'Itms', &items);
+  al->getCount(items, &item_count);
+  al->getType(items, 3, &data_kind);
+  al->getDataLength(items, 3, &data_length);
+  al->getString(items, 1, word, sizeof word);
+  ad->getObject(back, 'Innr', &object_class, &object);
+  ad->getInteger(object, 'Lvl ', &level);
+  ad->getReference(back, 'Trgt', &target);
+  ar->getProperty(target, &property);
+  ar->getContainer(target, &container);
+  ar->getName(container, doc, sizeof doc);
+  ar->getDesiredClass(container, &desired);
+  ad->getIntegers(back, 'Ints', 2, got);
+  ad->getStringLength(back, 'Name', &name_length);
+  missing = ad->getInteger(back, 'Miss', &level);
+  ad->makeWithClass('Clss', &made);
+  ad->getDescriptorClass(made, &made_class);
+
+  put->integer(w, 'acCt', (int32_t)count);
+  put->integer(w, 'acKy', (int32_t)second);
+  put->integer(w, 'acTp', (int32_t)kind);
+  put->integer(w, 'acLs', (int32_t)item_count * 100 + data_length * 10 + (data_kind == 'tdta'));
+  put->text(w, 'acSt', text(r, word, (int32_t)strlen(word)));
+  put->integer(w, 'acOc', (int32_t)object_class);
+  put->integer(w, 'acIn', level);
+  put->integer(w, 'acRf', (int32_t)property);
+  put->text(w, 'acNm', text(r, doc, (int32_t)strlen(doc)));
+  put->integer(w, 'acCl', (int32_t)desired);
+  put->integer(w, 'acIs', got[0] * 10 + got[1]);
+  put->integer(w, 'acLn', (int32_t)name_length);
+  put->integer(w, 'acMs', missing);
+  put->integer(w, 'acMk', (int32_t)made_class);
+}
+
+static void pica(FilterRecord *r, Token w) {
+  WriteProcs *put = r->descriptorParameters->writeProcs;
+  const PSHandleSuite1 *h1;
+  const PSHandleSuite2 *h2;
+  const PSChannelPortsSuite1 *cp;
+  const PSColorSpaceSuite2 *cs;
+  const PSActionDescriptorProcs *ad;
+  const PSActionReferenceProcs *ar;
+  const PSActionListProcs *al;
+  int32_t found = r->sSPBasic->acquire("Photoshop Handle Suite for Plug-ins", 1, (const void **)&h1);
+  found |= r->sSPBasic->acquire("Photoshop Handle Suite for Plug-ins", 2, (const void **)&h2);
+  found |= r->sSPBasic->acquire("Photoshop ChannelPorts Suite for Plug-ins", 3, (const void **)&cp);
+  found |= r->sSPBasic->acquire("Photoshop ColorSpace Suite for Plug-ins", 2, (const void **)&cs);
+  found |= r->sSPBasic->acquire("df135115-c769-11d0-8079-00c04fd7ec47", 2, (const void **)&ad);
+  found |= r->sSPBasic->acquire("df135117-c769-11d0-8079-00c04fd7ec47", 3, (const void **)&ar);
+  found |= r->sSPBasic->acquire("df135116-c769-11d0-8079-00c04fd7ec47", 3, (const void **)&al);
+  put->integer(w, 'pica', found);
+  if (found) return;
+
+  Handle one = h1->make(3), two = h2->make(2);
+  char *p1 = NULL;
+  Boolean old = 1;
+  h1->setLock(one, 1, &p1, &old);
+  int16_t resized = h1->setSize(one, 6);
+  int32_t one_size = h1->size(one);
+  int16_t grown = h2->setSize(two, 9);
+  int32_t two_size = h2->size(two);
+  h2->disposeRegular(two);
+  int32_t disposed_size = h2->size(two);
+  h1->dispose(one);
+  put->integer(w, 'hdV1', (p1 != NULL) * 1000 + old * 100 + resized * 10 + one_size);
+  put->integer(w, 'hdV2', grown * 100 + two_size * 10 + disposed_size);
+
+  ports(r, w, cp);
+  colors(r, w, cs);
+  actions(r, w, ad, ar, al);
+}
+
 static void probe(FilterRecord *r, Token w) {
   WriteProcs *put = r->descriptorParameters->writeProcs;
   const PSHandleSuite2 *handles;
@@ -291,6 +633,7 @@ static void probe(FilterRecord *r, Token w) {
   put->enumerated(w, 'Mode', 'Md  ', 'Fast');
   put->unitFloat(w, 'Angl', '#Ang', &angle);
   put->real(w, 'Rato', &ratio);
+  pica(r, w);
 }
 
 static void rects(FilterRecord *r, int32_t bottom, int32_t right) {
@@ -407,7 +750,13 @@ enum Value {
     Class([u8; 4]),
     Object { class: [u8; 4], descriptor: Descriptor },
     Count(u32),
-    Reference(Reference),
+    Reference(Vec<Reference>),
+    List(Vec<Value>),
+    GlobalObject { class: [u8; 4], descriptor: Descriptor },
+    GlobalClass([u8; 4]),
+    Data(Vec<u8>),
+    LargeInteger(i64),
+    Bookmark(Vec<u8>),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -583,6 +932,38 @@ fn amount(value: i32) -> Descriptor {
     Descriptor(vec![(*b"Amnt", Value::Integer(value))])
 }
 
+fn key(code: &[u8; 4]) -> Value {
+    Value::Integer(i32::from_be_bytes(*code))
+}
+
+fn built() -> Descriptor {
+    let element = |class: &[u8; 4], form: &[u8; 4], name: &[u8], value: [u8; 4]| Reference {
+        class: *class,
+        form: *form,
+        name: name.to_vec(),
+        index: 0,
+        kind: [0; 4],
+        value,
+    };
+    Descriptor(vec![
+        (
+            *b"Itms",
+            Value::List(vec![
+                Value::Integer(4),
+                Value::Text(b"two".to_vec()),
+                Value::Enumerated { kind: *b"Md  ", value: *b"Slow" },
+                Value::Data(b"xyz".to_vec()),
+            ]),
+        ),
+        (*b"Innr", Value::Object { class: *b"Innr", descriptor: Descriptor(vec![(*b"Lvl ", Value::Integer(3))]) }),
+        (*b"Trgt", Value::Reference(vec![element(b"Lyr ", b"prop", b"", *b"Opct"), element(b"Dcmn", b"name", b"Doc", [0; 4])])),
+        (*b"Ints", Value::List(vec![Value::Integer(5), Value::Integer(6)])),
+        (*b"Name", Value::Text(b"craft".to_vec())),
+        (*b"Big ", Value::LargeInteger(1 << 40)),
+        (*b"Rato", Value::Float(0.75)),
+    ])
+}
+
 fn shut(mut channel: Channel, mut child: Child) {
     channel.send(&Message::Shutdown).unwrap();
     assert!(child.wait().unwrap().success());
@@ -628,6 +1009,38 @@ fn suites_answer_a_fixture_filter_and_its_descriptor_replays_as_repeat_and_silen
         (*b"Mode", Value::Enumerated { kind: *b"Md  ", value: *b"Fast" }),
         (*b"Angl", Value::UnitFloat { unit: *b"#Ang", value: 45.5 }),
         (*b"Rato", Value::Float(0.25)),
+        (*b"pica", int(0)),
+        (*b"hdV1", int(1006)),
+        (*b"hdV2", int(90)),
+        (*b"cpLv", int(108)),
+        (*b"cpBd", int(65)),
+        (*b"cpRd", Value::Text(vec![50, 50, 100, 100])),
+        (*b"cpSc", int(11)),
+        (*b"cpCw", int(770_400)),
+        (*b"cpOp", int(5150)),
+        (*b"cpFs", int(22)),
+        (*b"csRb", int(0xff_0000 * 10 + 1)),
+        (*b"csNt", int(12)),
+        (*b"csC8", int(170 << 16 | 255 << 8 | 255)),
+        (*b"csGr", int(9798)),
+        (*b"csWd", int(32_768_128)),
+        (*b"csFl", int(128)),
+        (*b"csDp", int(100 << 16 | 110 << 8 | 120)),
+        (*b"actn", Value::Object { class: *b"Actn", descriptor: built() }),
+        (*b"acCt", int(7)),
+        (*b"acKy", key(b"Innr")),
+        (*b"acTp", key(b"VlLs")),
+        (*b"acLs", int(431)),
+        (*b"acSt", Value::Text(b"two".to_vec())),
+        (*b"acOc", key(b"Innr")),
+        (*b"acIn", int(3)),
+        (*b"acRf", key(b"Opct")),
+        (*b"acNm", Value::Text(b"Doc".to_vec())),
+        (*b"acCl", key(b"Dcmn")),
+        (*b"acIs", int(56)),
+        (*b"acLn", int(5)),
+        (*b"acMs", int(-1715)),
+        (*b"acMk", key(b"Clss")),
     ]);
     assert_eq!(done, Done { parameters: Some(b"prm".to_vec()), descriptor: Some(expected) });
     assert_eq!(target.row(4).unwrap()[20..24], [207, 207, 107, 200]);

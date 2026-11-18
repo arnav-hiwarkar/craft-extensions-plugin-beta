@@ -86,7 +86,7 @@ pub extern "C" fn display_pixels(source: *const PixelMap, area: *const VRect, ro
     }
 }
 
-fn rgbx(map: &PixelMap, area: &VRect) -> Option<(usize, usize, Vec<u8>)> {
+pub fn rgbx(map: &PixelMap, area: &VRect) -> Option<(usize, usize, Vec<u8>)> {
     let (planes, wide) = match (map.image_mode, map.plane_bytes) {
         (MODE_RGB, 1) => (3, false),
         (MODE_GRAY, 1) => (1, false),

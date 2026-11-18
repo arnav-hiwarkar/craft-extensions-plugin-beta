@@ -1,6 +1,7 @@
 use crate::record::{self, Handle};
 use crate::suites::display::{self, PixelMap};
-use crate::suites::ports::VRect;
+use crate::suites::ports::{self, VRect};
+use crate::suites::{actions, color};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::{CStr, c_char, c_void};
@@ -18,6 +19,11 @@ const TICKS_PER_SECOND: u128 = 60;
 const BUFFER_SUITE: &CStr = c"Photoshop Buffer Suite for Plug-ins";
 const HANDLE_SUITE: &CStr = c"Photoshop Handle Suite for Plug-ins";
 const UI_HOOKS_SUITE: &CStr = c"Photoshop UIHooks Suite for Plug-ins";
+const CHANNEL_PORTS_SUITE: &CStr = c"Photoshop ChannelPorts Suite for Plug-ins";
+const COLOR_SPACE_SUITE: &CStr = c"Photoshop ColorSpace Suite for Plug-ins";
+const ACTION_DESCRIPTOR_SUITE: &CStr = c"df135115-c769-11d0-8079-00c04fd7ec47";
+const ACTION_LIST_SUITE: &CStr = c"df135116-c769-11d0-8079-00c04fd7ec47";
+const ACTION_REFERENCE_SUITE: &CStr = c"df135117-c769-11d0-8079-00c04fd7ec47";
 
 #[repr(C)]
 struct Basic {
@@ -39,14 +45,24 @@ struct BufferSuite {
 }
 
 #[repr(C)]
-struct HandleSuite {
+struct HandleSuite1 {
     new: extern "C" fn(i32) -> Handle,
     dispose: extern "C" fn(Handle),
     set_lock: extern "C" fn(Handle, u8, *mut *mut c_char, *mut u8),
     size: extern "C" fn(Handle) -> i32,
     resize: extern "C" fn(Handle, i32) -> i16,
     recover_space: extern "C" fn(i32),
+}
+
+#[repr(C)]
+struct HandleSuite2 {
+    new: extern "C" fn(i32) -> Handle,
+    dispose: extern "C" fn(Handle),
     dispose_regular: extern "C" fn(Handle),
+    set_lock: extern "C" fn(Handle, u8, *mut *mut c_char, *mut u8),
+    size: extern "C" fn(Handle) -> i32,
+    resize: extern "C" fn(Handle, i32) -> i16,
+    recover_space: extern "C" fn(i32),
 }
 
 #[repr(C)]
@@ -65,14 +81,23 @@ static BASIC: Basic = Basic { acquire, release, is_equal, allocate, free, reallo
 
 static BUFFERS: BufferSuite = BufferSuite { new: new_buffer, dispose: dispose_buffer, size: buffer_size, space: buffer_space };
 
-static HANDLES: HandleSuite = HandleSuite {
+static HANDLES_1: HandleSuite1 = HandleSuite1 {
     new: record::new_handle,
     dispose: record::dispose_handle,
     set_lock,
     size: record::handle_size,
     resize: record::resize_handle,
     recover_space: record::recover_space,
+};
+
+static HANDLES_2: HandleSuite2 = HandleSuite2 {
+    new: record::new_handle,
+    dispose: record::dispose_handle,
     dispose_regular: record::dispose_handle,
+    set_lock,
+    size: record::handle_size,
+    resize: record::resize_handle,
+    recover_space: record::recover_space,
 };
 
 static UI_HOOKS: UiHooksSuite = UiHooksSuite {
@@ -99,8 +124,15 @@ pub extern "C" fn process_event(_event: *mut c_void) {}
 fn suite(name: &CStr, version: i32) -> Option<*const c_void> {
     let table: *const c_void = match (name.to_bytes(), version) {
         (n, 1) if n == BUFFER_SUITE.to_bytes() => (&raw const BUFFERS).cast(),
-        (n, 1 | 2) if n == HANDLE_SUITE.to_bytes() => (&raw const HANDLES).cast(),
+        (n, 1) if n == HANDLE_SUITE.to_bytes() => (&raw const HANDLES_1).cast(),
+        (n, 2) if n == HANDLE_SUITE.to_bytes() => (&raw const HANDLES_2).cast(),
         (n, 1) if n == UI_HOOKS_SUITE.to_bytes() => (&raw const UI_HOOKS).cast(),
+        (n, 2 | 3) if n == CHANNEL_PORTS_SUITE.to_bytes() => ports::suite(),
+        (n, 1) if n == COLOR_SPACE_SUITE.to_bytes() => color::suite_1(),
+        (n, 2) if n == COLOR_SPACE_SUITE.to_bytes() => color::suite_2(),
+        (n, 2..=5) if n == ACTION_DESCRIPTOR_SUITE.to_bytes() => actions::descriptor_suite(),
+        (n, 2 | 3) if n == ACTION_REFERENCE_SUITE.to_bytes() => actions::reference_suite(),
+        (n, 1..=3) if n == ACTION_LIST_SUITE.to_bytes() => actions::list_suite(),
         _ => return None,
     };
     Some(table)
