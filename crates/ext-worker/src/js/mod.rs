@@ -21,7 +21,7 @@ const MEMORY_BYTES: usize = 256 << 20;
 const STACK_BYTES: usize = 1 << 20;
 const EVENT_DEADLINE: Duration = Duration::from_secs(2);
 const BOOTSTRAP: &str = include_str!("craft.js");
-const PRELUDES: &[(&str, &str)] = &[];
+const PRELUDES: &[(&str, &str)] = craft_ext_compat::PRELUDES;
 
 pub fn load(manifest: &[u8], package: &[u8]) -> Result<Box<dyn Engine>, String> {
     let manifest = Manifest::parse(manifest).map_err(|e| format!("the manifest is invalid: {e}"))?;
