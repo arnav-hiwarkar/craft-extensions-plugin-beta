@@ -12,6 +12,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 pub mod catalogue;
+pub mod classes;
 pub mod contract;
 pub mod id;
 pub mod filetypes;
@@ -25,6 +26,7 @@ pub mod permission;
 pub mod persist;
 pub mod project;
 pub mod review;
+pub mod risk;
 pub mod text;
 pub mod tier;
 pub mod ui;

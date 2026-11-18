@@ -24,7 +24,6 @@ pub const SCHEMA: u32 = 2;
 pub const MAX_APPS: usize = 32;
 pub const MAX_CONTRIBUTIONS: usize = 128;
 
-
 /// What a contribution adds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -192,38 +191,55 @@ fn local_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 48 && id.starts_with(|c: char| c.is_ascii_lowercase()) && id.chars().all(|c| matches!(c, 'a'..='z' | '0'..='9' | '-' | '_'))
 }
 
-impl Manifest {
-    /// Parses and validates untrusted manifest bytes.
-    pub fn parse(bytes: &[u8]) -> Result<Self, ManifestError> {
-        if bytes.len() > MAX_MANIFEST_BYTES {
-            return err("the package description is too large");
-        }
-        let text = std::str::from_utf8(bytes).map_err(|_| ManifestError("the package description is not text".into()))?;
-        #[derive(Deserialize)]
-        struct Head {
-            schema: u32,
-        }
-        // Schema first, so a newer package is refused for being newer rather than for a field.
-        let head: Head = toml::from_str::<toml::Table>(text)
-            .ok()
-            .and_then(|t| t.get("schema").cloned())
-            .and_then(|v| v.try_into().ok())
-            .map(|schema| Head { schema })
-            .ok_or_else(|| ManifestError("the package description has no schema number".into()))?;
-        if head.schema != SCHEMA {
-            return err(format!("the package uses format {}; this app understands format {SCHEMA}", head.schema));
-        }
-        let m: Manifest = toml::from_str(text).map_err(|e| ManifestError(format!("the package description is not valid: {}", e.message())))?;
-        m.validate()?;
-        Ok(m)
-    }
+fn invalid(e: toml::de::Error) -> ManifestError {
+    ManifestError(format!("the package description is not valid: {}", e.message()))
+}
 
-    pub fn validate(&self) -> Result<(), ManifestError> {
-        let t = |what: &str, s: &str, n: usize, l: Lines| validate_text(s, n, l).map_err(|e| ManifestError(format!("{what}: {e}")));
-        t("name", &self.name, 64, Lines::One)?;
-        t("summary", &self.summary, 140, Lines::One)?;
+fn manifest_text(bytes: &[u8]) -> Result<&str, ManifestError> {
+    if bytes.len() > MAX_MANIFEST_BYTES {
+        return err("the package description is too large");
+    }
+    std::str::from_utf8(bytes).map_err(|_| ManifestError("the package description is not text".into()))
+}
+
+fn schema_of(text: &str) -> Result<u32, ManifestError> {
+    toml::from_str::<toml::Table>(text)
+        .ok()
+        .and_then(|t| t.get("schema").cloned())
+        .and_then(|v| v.try_into().ok())
+        .ok_or_else(|| ManifestError("the package description has no schema number".into()))
+}
+
+fn check_text(what: &str, s: &str, n: usize, l: Lines) -> Result<(), ManifestError> {
+    validate_text(s, n, l).map_err(|e| ManifestError(format!("{what}: {e}")))
+}
+
+fn check_paths<'a>(id: &str, paths: impl Iterator<Item = &'a String>) -> Result<(), ManifestError> {
+    for p in paths {
+        validate_path(p).map_err(|e| ManifestError(format!("{id}: {e}")))?;
+    }
+    Ok(())
+}
+
+struct Header<'a> {
+    name: &'a str,
+    summary: &'a str,
+    description: &'a str,
+    license: &'a str,
+    source: &'a str,
+    apps: &'a [AppId],
+    tags: usize,
+    authors: usize,
+    contributions: usize,
+    native: Option<&'a Native>,
+}
+
+impl Header<'_> {
+    fn validate(&self) -> Result<(), ManifestError> {
+        check_text("name", self.name, 64, Lines::One)?;
+        check_text("summary", self.summary, 140, Lines::One)?;
         if !self.description.is_empty() {
-            t("description", &self.description, 4000, Lines::Many)?;
+            check_text("description", self.description, 4000, Lines::Many)?;
         }
         if self.license.trim().is_empty() || self.license.len() > 128 {
             return err("the licence is missing");
@@ -234,29 +250,86 @@ impl Manifest {
         if self.apps.is_empty() {
             return err("the package does not say which apps it is for");
         }
-        if self.apps.len() > MAX_APPS || self.contributions.len() > MAX_CONTRIBUTIONS || self.tags.len() > 8 || self.authors.len() > 16 {
+        if self.apps.len() > MAX_APPS || self.contributions > MAX_CONTRIBUTIONS || self.tags > 8 || self.authors > 16 {
             return err("the package lists too many items");
         }
-        if self.contributions.is_empty() {
+        if self.contributions == 0 {
             return err("the package contributes nothing");
         }
-        if self.native.as_ref().is_some_and(|n| n.executables.is_empty()) {
+        if self.native.is_some_and(|n| n.executables.is_empty()) {
             return err("a native package must name its helper executable");
         }
         for path in self.native.iter().flat_map(|n| n.executables.values()) {
             validate_path(path).map_err(|e| ManifestError(e.to_string()))?;
         }
+        let mut apps = BTreeSet::new();
+        if !self.apps.iter().all(|a| apps.insert(a)) {
+            return err("an app is listed twice");
+        }
+        Ok(())
+    }
+}
+
+fn check_contribution<'a>(
+    id: &'a str,
+    label: &str,
+    apps: &[AppId],
+    package_apps: &[AppId],
+    seen: &mut BTreeSet<&'a str>,
+    form: Option<&crate::form::Form>,
+) -> Result<(), ManifestError> {
+    if !local_id(id) || !seen.insert(id) {
+        return err(format!("contribution id \"{id}\" is invalid or repeated"));
+    }
+    check_text("contribution label", label, 64, Lines::One)?;
+    if let Some(app) = apps.iter().find(|a| !package_apps.contains(a)) {
+        return err(format!("contribution {id} names app {app}, which is not under [apps]"));
+    }
+    if let Some(form) = form {
+        form.validate().map_err(ManifestError)?;
+    }
+    Ok(())
+}
+
+fn check_why<'a>(why: &BTreeMap<String, String>, requested: impl Iterator<Item = &'a Permission> + Clone) -> Result<(), ManifestError> {
+    for key in why.keys() {
+        if !requested.clone().any(|p| p.to_string() == *key) {
+            return err(format!("a reason is given for \"{key}\", which is not requested"));
+        }
+    }
+    Ok(())
+}
+
+impl Manifest {
+    /// Parses and validates untrusted manifest bytes.
+    pub fn parse(bytes: &[u8]) -> Result<Self, ManifestError> {
+        let text = manifest_text(bytes)?;
+        let schema = schema_of(text)?;
+        if schema != SCHEMA {
+            return err(format!("the package uses format {schema}; this app understands format {SCHEMA}"));
+        }
+        let m: Manifest = toml::from_str(text).map_err(invalid)?;
+        m.validate()?;
+        Ok(m)
+    }
+
+    pub fn validate(&self) -> Result<(), ManifestError> {
+        Header {
+            name: &self.name,
+            summary: &self.summary,
+            description: &self.description,
+            license: &self.license,
+            source: &self.source,
+            apps: &self.apps,
+            tags: self.tags.len(),
+            authors: self.authors.len(),
+            contributions: self.contributions.len(),
+            native: self.native.as_ref(),
+        }
+        .validate()?;
         let mut seen = BTreeSet::new();
         for c in &self.contributions {
-            if !local_id(&c.id) || !seen.insert(c.id.as_str()) {
-                return err(format!("contribution id \"{}\" is invalid or repeated", c.id));
-            }
-            t("contribution label", &c.label, 64, Lines::One)?;
-            for app in &c.apps {
-                if !self.apps.contains(app) {
-                    return err(format!("contribution {} names app {app}, which is not under [apps]", c.id));
-                }
-            }
+            check_contribution(&c.id, &c.label, &c.apps, &self.apps, &mut seen, c.form.as_ref())?;
             let needs_code = !c.kind.is_data();
             match (needs_code, &c.module, self.native.is_some()) {
                 (true, None, false) => return err(format!("contribution {} needs a module", c.id)),
@@ -269,21 +342,9 @@ impl Manifest {
             if c.kind.is_data() && c.files.is_empty() {
                 return err(format!("data contribution {} lists no files", c.id));
             }
-            for p in c.module.iter().chain(c.files.iter()) {
-                validate_path(p).map_err(|e| ManifestError(format!("{}: {e}", c.id)))?;
-            }
-            if let Some(form) = &c.form { form.validate().map_err(ManifestError)?; }
+            check_paths(&c.id, c.module.iter().chain(c.files.iter()))?;
         }
-        let mut apps = BTreeSet::new();
-        if !self.apps.iter().all(|a| apps.insert(a)) {
-            return err("an app is listed twice");
-        }
-        for key in self.why.keys() {
-            if !self.contributions.iter().flat_map(|c| c.permissions.iter().chain(c.optional_permissions.iter())).any(|p| p.to_string() == *key) {
-                return err(format!("a reason is given for \"{key}\", which is not requested"));
-            }
-        }
-        Ok(())
+        check_why(&self.why, self.contributions.iter().flat_map(|c| c.permissions.iter().chain(c.optional_permissions.iter())))
     }
 
     pub fn is_native(&self) -> bool {
@@ -387,6 +448,8 @@ impl Manifest {
         }
     }
 }
+
+pub mod v2;
 
 #[cfg(test)]
 pub(crate) mod tests;

@@ -8,8 +8,8 @@
 //! - Network scopes are exact https host names; never IP literals, `localhost`, or wildcards beyond one
 //!   leading `*.`. Private-address refusal after DNS is the host's job (craft-ext-host).
 //! - Things that are always free (compute, logging, private storage, panels, menus) are not permissions.
-//! - Things that are never grantable to sandboxed code (processes, native code, raw sockets, other
-//!   plugins' data, management) have no spelling here at all.
+//! - Things that are never grantable (raw sockets, other plugins' data, management) have no spelling
+//!   here at all; native code is spelled `native.full` and shown at the Full risk level.
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -30,6 +30,8 @@ pub enum Permission {
     /// that item; this permission allows asking).
     FilesRead,
     FilesWrite,
+    FilesReadFolder,
+    FilesWriteFolder,
     /// https requests to one host (or `*.example.com`).
     Network(String),
     ClipboardRead,
@@ -38,6 +40,8 @@ pub enum Permission {
     UiWindow,
     /// Receive app events (selection changed, document opened, time changed, render finished…).
     AppEvents,
+    AppHooks,
+    NativeFull,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,11 +88,15 @@ impl Permission {
             ("document.edit", s) => Permission::DocumentEdit(doc(s)?),
             ("files.read", "picked") => Permission::FilesRead,
             ("files.write", "picked") => Permission::FilesWrite,
+            ("files.read", "folder") => Permission::FilesReadFolder,
+            ("files.write", "folder") => Permission::FilesWriteFolder,
             ("network", host) if valid_host(host) => Permission::Network(host.to_string()),
             ("clipboard.read", "") => Permission::ClipboardRead,
             ("clipboard.write", "") => Permission::ClipboardWrite,
             ("ui.window", "") => Permission::UiWindow,
             ("app.events", "") => Permission::AppEvents,
+            ("app.hooks", "") => Permission::AppHooks,
+            ("native.full", "") => Permission::NativeFull,
             _ => return Err(err()),
         })
     }
@@ -104,6 +112,7 @@ impl Permission {
                 Some(suffix) => want == suffix || want.ends_with(&format!(".{suffix}")),
                 None => have == want,
             },
+            (FilesReadFolder, FilesRead) | (FilesWriteFolder, FilesWrite) => true,
             (a, b) => a == b,
         }
     }
@@ -120,11 +129,15 @@ impl Permission {
             Permission::DocumentEdit(s) => format!("Change {}", doc(s)),
             Permission::FilesRead => "Open files and folders you pick".into(),
             Permission::FilesWrite => "Save to files and folders you pick".into(),
+            Permission::FilesReadFolder => "Read anything inside folders you grant".into(),
+            Permission::FilesWriteFolder => "Change or delete anything inside folders you grant".into(),
             Permission::Network(h) => format!("Connect to {h} over the internet"),
             Permission::ClipboardRead => "Read the clipboard when you use it".into(),
             Permission::ClipboardWrite => "Copy to the clipboard".into(),
             Permission::UiWindow => "Open its own windows".into(),
             Permission::AppEvents => "Be told when things happen in the app (for example the selection changes)".into(),
+            Permission::AppHooks => "Step in before app commands run, and cancel or change them".into(),
+            Permission::NativeFull => "Run its own program with full access to your computer".into(),
         }
     }
 
@@ -134,7 +147,7 @@ impl Permission {
     }
 
     pub fn reads_document(&self) -> bool {
-        matches!(self, Permission::DocumentRead(_) | Permission::DocumentEdit(_) | Permission::ClipboardRead | Permission::FilesRead)
+        matches!(self, Permission::DocumentRead(_) | Permission::DocumentEdit(_) | Permission::ClipboardRead | Permission::FilesRead | Permission::FilesReadFolder)
     }
 }
 
@@ -162,11 +175,15 @@ impl fmt::Display for Permission {
             Permission::DocumentEdit(s) => write!(f, "document.edit:{}", doc(s)),
             Permission::FilesRead => f.write_str("files.read:picked"),
             Permission::FilesWrite => f.write_str("files.write:picked"),
+            Permission::FilesReadFolder => f.write_str("files.read:folder"),
+            Permission::FilesWriteFolder => f.write_str("files.write:folder"),
             Permission::Network(h) => write!(f, "network:{h}"),
             Permission::ClipboardRead => f.write_str("clipboard.read"),
             Permission::ClipboardWrite => f.write_str("clipboard.write"),
             Permission::UiWindow => f.write_str("ui.window"),
             Permission::AppEvents => f.write_str("app.events"),
+            Permission::AppHooks => f.write_str("app.hooks"),
+            Permission::NativeFull => f.write_str("native.full"),
         }
     }
 }
@@ -193,7 +210,7 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        for t in ["document.read:selection", "document.edit:all", "files.read:picked", "network:api.example.com", "network:*.example.org", "ui.window", "app.events"] {
+        for t in ["document.read:selection", "document.edit:all", "files.read:picked", "network:api.example.com", "network:*.example.org", "ui.window", "app.events", "files.read:folder", "files.write:folder", "app.hooks", "native.full"] {
             assert_eq!(p(t).to_string(), t);
         }
     }
@@ -213,6 +230,9 @@ mod tests {
         assert!(p("network:*.example.com").covers(&p("network:api.example.com")));
         assert!(!p("network:*.example.com").covers(&p("network:evilexample.com")));
         assert!(!p("network:api.example.com").covers(&p("network:example.com")));
+        assert!(p("files.read:folder").covers(&p("files.read:picked")));
+        assert!(!p("files.read:picked").covers(&p("files.read:folder")));
+        assert!(!p("files.write:folder").covers(&p("files.read:picked")));
     }
 
     #[test]
