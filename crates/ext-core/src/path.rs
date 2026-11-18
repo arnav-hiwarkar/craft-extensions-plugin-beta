@@ -3,6 +3,7 @@
 //! Invariant: a validated path cannot leave its folder and is a legal file name on Windows, macOS and
 //! Linux, so unpacking never has to guess.
 
+use crate::limits::LIMITS;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -39,9 +40,9 @@ impl fmt::Display for PathError {
 
 impl std::error::Error for PathError {}
 
-pub const MAX_PATH_BYTES: usize = 200;
-pub const MAX_SEGMENT_BYTES: usize = 64;
-pub const MAX_DEPTH: usize = 8;
+pub const MAX_PATH_BYTES: usize = LIMITS.path_bytes;
+pub const MAX_SEGMENT_BYTES: usize = LIMITS.path_segment_bytes;
+pub const MAX_DEPTH: usize = LIMITS.path_depth;
 
 const RESERVED: &[&str] = &["con", "prn", "aux", "nul"];
 

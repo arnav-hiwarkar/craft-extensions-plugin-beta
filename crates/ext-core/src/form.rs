@@ -1,12 +1,13 @@
 //! Versioned, renderer-independent forms. Colors are straight RGBA in the host working space
 //! (including HDR RGB); alpha is in 0..=1. Angles are degrees. Invalid values are refused, never clamped.
+use crate::limits::LIMITS;
 use crate::text::{Lines, validate_text};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 pub const FORM_SCHEMA: u32 = 1;
-pub const MAX_PARAMS: usize = 128;
-pub const MAX_COND_DEPTH: usize = 16;
-pub const MAX_COND_NODES: usize = 256;
+pub const MAX_PARAMS: usize = LIMITS.form_params;
+pub const MAX_COND_DEPTH: usize = LIMITS.form_cond_depth;
+pub const MAX_COND_NODES: usize = LIMITS.form_cond_nodes;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "WordWire")]
 pub struct Word {

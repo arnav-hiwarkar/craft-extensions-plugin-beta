@@ -8,15 +8,15 @@
 //! Invariants: bounded size and depth; every interactive widget has a stable `id` and a visible label
 //! (unlabelled controls are refused); events carry the tree `rev` so stale events are dropped.
 
+use crate::limits::LIMITS;
 use serde::{Deserialize, Serialize};
 
 pub mod tree;
 
-pub const MAX_NODES: usize = 2_000;
-pub const MAX_DEPTH: usize = 16;
-pub const MAX_DRAW_OPS: usize = 20_000;
-/// Maximum encoded JSON bytes for a framework component’s props.
-pub const MAX_COMPONENT_PROPS_BYTES: usize = 64 * 1024;
+pub const MAX_NODES: usize = LIMITS.surface_nodes;
+pub const MAX_DEPTH: usize = LIMITS.ui_depth;
+pub const MAX_DRAW_OPS: usize = LIMITS.draw_ops;
+pub const MAX_COMPONENT_PROPS_BYTES: usize = LIMITS.component_props_bytes;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
