@@ -84,11 +84,20 @@ const NEVER_WORDS: &[&str] = &[
     "mcp",
     "automation",
     "server",
+    "script",
+    "scripts",
+    "extendscript",
+    "jsx",
+    "eval",
+    "console",
+    "shell",
+    "exec",
 ];
 const NEVER_LABELS: &[&str] = &["quit", "preferences", "settings", "check for updates", "manage plugins"];
 const WRITE_WORDS: &[&str] = &["save", "export", "package"];
 const READ_WORDS: &[&str] = &["open", "import", "browse", "load", "place"];
 const CLIPBOARD_WORDS: &[&str] = &["copy", "cut", "paste", "clipboard"];
+const CODE_PARAMS: &[&str] = &["code", "script", "source"];
 const FILE_PARAMS: &[&str] = &["file", "files", "filename", "dir", "directory"];
 const UI_ROOTS: &[&str] = &["window", "view", "help", "workspace", "panel"];
 const UI_MENUS: &[&str] = &["Window", "View", "Help"];
@@ -100,8 +109,9 @@ fn words(text: &str) -> Vec<String> {
 pub fn classify(c: &CommandInfo<'_>) -> CommandClass {
     let id = words(c.id);
     let has = |set: &[&str]| id.iter().any(|w| set.contains(&w.as_str()));
+    let params = words(c.params);
     let label = c.label.trim().to_ascii_lowercase();
-    if has(NEVER_WORDS) || NEVER_LABELS.iter().any(|l| label.starts_with(l)) {
+    if has(NEVER_WORDS) || NEVER_LABELS.iter().any(|l| label.starts_with(l)) || params.iter().any(|w| CODE_PARAMS.contains(&w.as_str())) {
         CommandClass::Never
     } else if has(WRITE_WORDS) {
         CommandClass::FileWrite
@@ -109,7 +119,7 @@ pub fn classify(c: &CommandInfo<'_>) -> CommandClass {
         CommandClass::FileRead
     } else if has(CLIPBOARD_WORDS) {
         CommandClass::Clipboard
-    } else if words(c.params).iter().any(|w| FILE_PARAMS.contains(&w.as_str())) {
+    } else if params.iter().any(|w| FILE_PARAMS.contains(&w.as_str())) {
         CommandClass::FileWrite
     } else if id.first().is_some_and(|w| UI_ROOTS.contains(&w.as_str())) || c.menu.first().is_some_and(|m| UI_MENUS.contains(m)) {
         CommandClass::Ui

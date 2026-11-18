@@ -24,9 +24,14 @@ fn app_level_commands_classify_never() {
         ("mcp.start", "Start MCP Server"),
         ("automation.server.start", "Start Automation Server"),
         ("app.about", "Quit Now"),
+        ("file.scripts.run", "Run Script File..."),
+        ("console.eval", "Evaluate"),
     ] {
         assert_eq!(class_of(id, label, true), CommandClass::Never, "{id}");
     }
+    assert_eq!(classify(&info("script.run", "Run Script", &[], true, "{code}")), CommandClass::Never);
+    assert_eq!(classify(&info("script.run", "Run Script", &[], false, "{code}")), CommandClass::Never);
+    assert_eq!(classify(&info("layer.apply", "Apply", &[], true, "{layer, code}")), CommandClass::Never);
 }
 
 #[test]
