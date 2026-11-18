@@ -278,6 +278,10 @@ impl<A: AppHost> Runtime<A> {
         Some((self.inbox.submit(&loaded.plugin.key, method, loaded.wire.encode(args)), loaded.wire))
     }
 
+    pub(crate) fn package(&self, plugin: &ExtensionId) -> Option<&std::path::Path> {
+        self.plugins.get(plugin).map(|loaded| loaded.plugin.package.as_path())
+    }
+
     fn refresh(&mut self) {
         if matches!(self.view.refresh_if_changed(), Ok(true)) && !self.safe_mode {
             (self.plugins, self.problems) = load::load(&self.store, &self.view, &self.app);

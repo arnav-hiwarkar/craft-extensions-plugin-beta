@@ -4,8 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
 [dependencies]
 craft-ext-core.workspace = true
 craft-ext-host = { path = "../ext-host" }
@@ -18,6 +22,13 @@ serde_json.workspace = true
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 wry.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSView", "NSWindow", "NSGraphics"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSGeometry", "NSString"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKContentRuleList", "WKContentRuleListStore", "WKUserContentController"] }
+
 [features]
 # Compatibility marker for framework integration. Hosts install an Engine through
 # PluginUi::set_framework_engine; without one, Framework falls back to egui.
@@ -26,3 +37,11 @@ framework = []
 [dev-dependencies]
 # Headless renderer tests lay out text, which needs egui's bundled fonts.
 egui = { version = "0.37", default-features = false, features = ["default_fonts"] }
+zip = { version = "9.0.4", default-features = false, features = ["deflate"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDate", "NSRunLoop"] }
+
+[[test]]
+name = "web"
+harness = false
