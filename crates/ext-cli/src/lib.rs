@@ -61,7 +61,7 @@ impl Args {
         if self.pos.len() == n { Ok(()) } else { Err(Usage("wrong number of arguments; use --help".into()).into()) }
     }
 }
-const HELP: &str = "plugin search <q> [--kind k]\nplugin info|versions|permissions|report <id>\nplugin list|updates|refresh\nplugin install <id> [--version req] [--with-deps|--no-deps]\nplugin install <owner/repo[@tag]> [--approve sha256] (shows the setup sheet; installs only the approved bytes)\nplugin install-file <path>\nplugin setup <id> [--enable c1,c2|--all] [--grant permission] [--full-access]\nplugin setup <id> --approve <sha256> [--enable c1,c2] (approves the whole setup sheet of that package once)\nplugin enable|disable <id> <contribution>\nplugin grant|revoke <id> <permission>\nplugin update <id>|--all\nplugin rollback <id> <version>\nplugin pin <id> <req>\nplugin unpin <id>\nplugin remove <id> [--force]\nplugin resume <id> (turns a plugin stopped after repeated crashes back on)\nplugin project <references.json> (apps: plugin project <project-file> extracts references)\nAll commands accept --json and --help. Install never enables; setup grants only named permissions.";
+const HELP: &str = "plugin search <q> [--kind k]\nplugin info|versions|permissions|report <id>\nplugin list|updates|refresh\nplugin install <id> [--version req] [--with-deps|--no-deps]\nplugin install <owner/repo[@tag]> [--approve sha256] (shows the setup sheet; installs only the approved bytes)\nplugin install-file <path>\nplugin setup <id> [--enable c1,c2|--all] [--grant permission] [--full-access]\nplugin setup <id> --approve <sha256> [--enable c1,c2] [--without p1,p2] (approves the whole setup sheet of that package once, withholding the listed optional permissions)\nplugin enable|disable <id> <contribution>\nplugin grant|revoke <id> <permission>\nplugin update <id>|--all\nplugin rollback <id> <version>\nplugin pin <id> <req>\nplugin unpin <id>\nplugin remove <id> [--force]\nplugin resume <id> (turns a plugin stopped after repeated crashes back on)\nplugin project <references.json> (apps: plugin project <project-file> extracts references)\nAll commands accept --json and --help. Install never enables; setup grants only named permissions.";
 pub fn emit(out: &mut dyn Write, v: &Value, json: bool) -> std::io::Result<()> {
     if json {
         writeln!(out, "{}", serde_json::to_string(v)?)
@@ -145,7 +145,7 @@ fn enable(m: &Manager, id: &ExtensionId, c: &str) -> Result<()> {
     m.enable(id, c)?;
     Ok(())
 }
-fn approve(m: &Manager, id: &ExtensionId, sha256: &str, enable: Option<&str>) -> Result<Value> {
+fn approve(m: &Manager, id: &ExtensionId, sha256: &str, enable: Option<&str>, without: Option<&str>) -> Result<Value> {
     let app = m.app.as_ref().ok_or("choose an app")?;
     let sheet = m.setup_sheet(id)?;
     if sheet.sha256 != sha256 {
@@ -156,7 +156,18 @@ fn approve(m: &Manager, id: &ExtensionId, sha256: &str, enable: Option<&str>) ->
         Some(list) => list.split(',').map(String::from).collect(),
         None => manifest.contributions_for(app).filter(|c| c.contract.check(&m.provided).is_none()).map(|c| c.id.clone()).collect(),
     };
-    let (required, optional) = manifest.permissions_for(app, |c| contributions.contains(c));
+    let (required, mut optional) = manifest.permissions_for(app, |c| contributions.contains(c));
+    for name in without.into_iter().flat_map(|list| list.split(',')) {
+        let p = Permission::parse(name).map_err(|e| Usage(e.to_string()))?;
+        if required.contains(&p) {
+            return Err(Usage(format!("{p} is required by the setup sheet; only optional permissions can be withheld")).into());
+        }
+        let before = optional.len();
+        optional.retain(|o| o != &p);
+        if optional.len() == before {
+            return Err(Usage(format!("{p} is not an optional permission on the setup sheet")).into());
+        }
+    }
     let approval = craft_ext_store::manager::Approval {
         version: sheet.version,
         contributions,
@@ -173,7 +184,8 @@ fn sheet(manifest: &Manifest) -> Value {
     json!({"required":required.iter().map(|p|json!({"permission":p,"sentence":p.sentence(),"why":manifest.why.get(&p.to_string())})).collect::<Vec<_>>(),"optional":optional.iter().map(|p|json!({"permission":p,"sentence":p.sentence(),"why":manifest.why.get(&p.to_string())})).collect::<Vec<_>>(),"warnings":craft_ext_core::permission::warnings(&manifest.contributions.iter().flat_map(|c|c.permissions.iter().chain(&c.optional_permissions)).cloned().collect::<Vec<_>>()),"native":manifest.native_mode().map(|m|m.sentence())})
 }
 fn plugin(m: &Manager, client: &mut dyn craft_ext_store::fetch::Fetch, args: &[String]) -> Result<Value> {
-    let a = Args::parse(args, &["kind", "version", "enable", "grant", "approve"], &["all", "full-access", "with-deps", "no-deps", "force"])?;
+    let a =
+        Args::parse(args, &["kind", "version", "enable", "grant", "approve", "without"], &["all", "full-access", "with-deps", "no-deps", "force"])?;
     if a.pos.is_empty() || a.has("help") || a.pos[0] == "help" {
         return Ok(json!(HELP));
     }
@@ -185,7 +197,7 @@ fn plugin(m: &Manager, client: &mut dyn craft_ext_store::fetch::Fetch, args: &[S
         "search" => &["kind"],
         "install" => &["version", "with-deps", "no-deps", "approve"],
         "remove" => &["force"],
-        "setup" => &["enable", "all", "grant", "full-access", "approve"],
+        "setup" => &["enable", "all", "grant", "full-access", "approve", "without"],
         "update" => &["all"],
         _ => &[],
     };
@@ -316,8 +328,9 @@ fn plugin(m: &Manager, client: &mut dyn craft_ext_store::fetch::Fetch, args: &[S
             if a.has("grant") || a.has("full-access") || a.has("all") {
                 return Err(Usage("--approve grants the whole sheet; leave out --grant, --full-access and --all".into()).into());
             }
-            approve(m, &id, a.opt("approve").unwrap_or_default(), a.opt("enable"))
+            approve(m, &id, a.opt("approve").unwrap_or_default(), a.opt("enable"), a.opt("without"))
         }
+        "setup" if a.has("without") => Err(Usage("--without is for plugin setup <id> --approve <sha256>".into()).into()),
         "setup" => {
             a.arity(2)?;
             if a.has("all") && a.has("enable") {
@@ -586,6 +599,64 @@ optional_permissions=["clipboard.write"]
         let id = ExtensionId::new("io.github.alice.approve").unwrap();
         assert!(view.allowed(&id, &Permission::ClipboardRead) && view.allowed(&id, &Permission::ClipboardWrite));
         assert!(!view.stopped(&id, Version::new(1, 0, 0)));
+    }
+    #[test]
+    fn setup_approve_without_withholds_the_listed_optional_permissions() {
+        let d = tempfile::tempdir().unwrap();
+        let source = d.path().join("source");
+        std::fs::create_dir(&source).unwrap();
+        std::fs::write(
+            source.join("craft-plugin.toml"),
+            r#"schema=2
+id="io.github.alice.withhold"
+name="Withhold"
+version="1.0.0"
+license="MIT"
+source="https://github.com/alice/withhold"
+summary="Withhold"
+apps=["effectcraft"]
+[[contribution]]
+id="data"
+kind="preset"
+contract="resource.preset@1.0"
+label="Data"
+files=["data.json"]
+permissions=["clipboard.read"]
+optional_permissions=["clipboard.write"]
+"#,
+        )
+        .unwrap();
+        std::fs::write(source.join("data.json"), "{}").unwrap();
+        let (_, archive, _) = author::pack(&source, None).unwrap();
+        let app = craft_ext_core::id::AppId::new("effectcraft").unwrap();
+        let root = d.path().join("store");
+        let m =
+            Manager::new(craft_ext_store::Store::at(&root), Some(app.clone()), known_apps::provided("effectcraft").unwrap(), "linux-x86_64".into());
+        m.install_file(&archive).unwrap();
+        let args = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+        let mut out = vec![];
+        assert_eq!(run_plugin(&m, &args("permissions io.github.alice.withhold --json"), &mut out, &mut vec![]), 0);
+        let sha = serde_json::from_slice::<Value>(&out).unwrap()["sha256"].as_str().unwrap().to_string();
+        let mut err = vec![];
+        assert_eq!(
+            run_plugin(&m, &args(&format!("setup io.github.alice.withhold --approve {sha} --without clipboard.read")), &mut vec![], &mut err),
+            2
+        );
+        assert!(String::from_utf8(err).unwrap().contains("clipboard.read is required by the setup sheet"));
+        let mut err = vec![];
+        assert_eq!(
+            run_plugin(&m, &args(&format!("setup io.github.alice.withhold --approve {sha} --without document.edit:all")), &mut vec![], &mut err),
+            2
+        );
+        assert!(String::from_utf8(err).unwrap().contains("document.edit:all is not an optional permission on the setup sheet"));
+        assert_eq!(run_plugin(&m, &args("setup io.github.alice.withhold --without clipboard.write"), &mut vec![], &mut vec![]), 2);
+        assert_eq!(
+            run_plugin(&m, &args(&format!("setup io.github.alice.withhold --approve {sha} --without clipboard.write")), &mut vec![], &mut vec![]),
+            0
+        );
+        let view = craft_ext_store::view::GrantView::open(&root, app).unwrap();
+        let id = ExtensionId::new("io.github.alice.withhold").unwrap();
+        assert_eq!((view.allowed(&id, &Permission::ClipboardRead), view.allowed(&id, &Permission::ClipboardWrite)), (true, false));
     }
     #[test]
     fn setup_all_enables_only_contracts_this_app_provides() {
