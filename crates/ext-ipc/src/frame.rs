@@ -64,12 +64,12 @@ pub struct Channel {
     writer: Writer,
 }
 
-pub(crate) struct Reader {
+pub struct Reader {
     stream: BufReader<UnixStream>,
     body: Vec<u8>,
 }
 
-pub(crate) struct Writer {
+pub struct Writer {
     stream: UnixStream,
     out: Vec<u8>,
 }
@@ -98,7 +98,7 @@ impl Channel {
         Ok(Channel { reader: Reader { stream: BufReader::with_capacity(READ_BUFFER, stream), body: Vec::new() }, writer })
     }
 
-    pub(crate) fn split(self) -> (Reader, Writer) {
+    pub fn split(self) -> (Reader, Writer) {
         (self.reader, self.writer)
     }
 
@@ -121,14 +121,14 @@ impl Channel {
 }
 
 impl Reader {
-    pub(crate) fn recv(&mut self) -> Result<Message, Error> {
+    pub fn recv(&mut self) -> Result<Message, Error> {
         read_frame(&mut self.stream, &mut self.body)?;
         decode(&self.body)
     }
 }
 
 impl Writer {
-    pub(crate) fn send(&mut self, message: &Message) -> Result<(), Error> {
+    pub fn send(&mut self, message: &Message) -> Result<(), Error> {
         self.out.clear();
         encode(message, &mut self.out)?;
         self.stream.write_all(&self.out).map_err(|e| match e.kind() {

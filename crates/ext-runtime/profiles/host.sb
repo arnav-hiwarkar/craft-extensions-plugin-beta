@@ -1,0 +1,4 @@
+(allow mach-lookup (global-name "com.apple.windowserver.active") (global-name "com.apple.CARenderServer") (global-name "com.apple.coreservices.launchservicesd") (global-name "com.apple.CoreServices.coreservicesd") (global-name "com.apple.FontObjectsServer") (global-name "com.apple.fonts") (global-name "com.apple.dock.server") (global-name "com.apple.pasteboard.1") (global-name "com.apple.tsm.uiserver") (global-name "com.apple.cfprefsd.agent") (global-name "com.apple.cfprefsd.daemon"))
+(allow file-read* (subpath "/Library/Fonts") (subpath "/Library/Preferences"))
+(allow iokit-open (iokit-user-client-class "IOSurfaceRootUserClient") (iokit-user-client-class "AGXDeviceUserClient") (iokit-user-client-class "IOAccelerator"))
+(allow ipc-posix-shm-read-data (ipc-posix-name-prefix "apple.shm."))
