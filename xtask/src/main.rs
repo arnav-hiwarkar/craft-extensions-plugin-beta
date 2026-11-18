@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod unsafe_policy;
+
 const BASELINE: &str = "xtask/comment-baseline.json";
 const RUSTDOC_CRATES: &[&str] = &["crates/guest/", "crates/native-sdk/"];
 
@@ -12,7 +14,8 @@ fn main() -> ExitCode {
     let outcome = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["comments"] => comments(&root, false),
         ["comments", "--lower-baseline"] => comments(&root, true),
-        _ => Err("usage: cargo xtask comments [--lower-baseline]".to_owned()),
+        ["unsafe-policy"] => unsafe_policy::check(&root),
+        _ => Err("usage: cargo xtask comments [--lower-baseline] | cargo xtask unsafe-policy".to_owned()),
     };
     match outcome {
         Ok(report) => {

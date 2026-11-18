@@ -1,0 +1,132 @@
+[[crate]]
+name = "craft-ext-shm"
+repo = "craft-extensions"
+modules = ["src/segment", "src/arena", "src/guest_mem"]
+level = "deny"
+target = "Unbuilt"
+
+[[crate]]
+name = "craft-command"
+repo = "../craft-libs"
+modules = ["src/sink/fs"]
+level = "deny"
+target = "Unbuilt"
+
+[[crate]]
+name = "craft-gpu"
+repo = "../craft-libs"
+modules = ["src/native", "src/interop"]
+level = "deny"
+target = "Unbuilt"
+
+[[crate]]
+name = "craft-ext-surface"
+repo = "craft-extensions"
+modules = ["src/platform"]
+level = "deny"
+target = "Unbuilt"
+
+[[crate]]
+name = "craft-ext-web"
+repo = "craft-extensions"
+modules = ["src/engine"]
+level = "deny"
+target = "Unbuilt"
+
+[[crate]]
+name = "craft-plugin-web"
+repo = "craft-extensions"
+modules = ["src/cef"]
+level = "deny"
+target = "Unbuilt"
+
+[[crate]]
+name = "craft-sandbox-launch"
+repo = "craft-extensions"
+modules = ["src/os"]
+level = "deny"
+target = "Unbuilt"
+
+[[crate]]
+name = "craft-ext-pshost"
+repo = "craft-extensions"
+modules = ["src/ffi"]
+level = "deny"
+target = "Unbuilt"
+
+[[crate]]
+name = "craft-ext-aehost"
+repo = "craft-extensions"
+modules = ["src/ffi"]
+level = "deny"
+target = "Unbuilt"
+
+[[crate]]
+name = "craft-ofx-bridge"
+repo = "craft-extensions"
+modules = ["src/ffi"]
+level = "deny"
+target = "Unbuilt"
+
+[[crate]]
+name = "craft-ext-uxpaddon"
+repo = "craft-extensions"
+modules = ["src/ffi"]
+level = "deny"
+target = "Unbuilt"
+
+[[crate]]
+name = "craft-native"
+repo = "craft-extensions"
+modules = ["src/gl"]
+level = "deny"
+target = "Unbuilt"
+
+[[crate]]
+name = "craft-plugin-bridge"
+repo = "craft-extensions"
+modules = ["src/ffi"]
+level = "deny"
+target = "Unbuilt"
+
+[[crate]]
+name = "craft-ext-wfp"
+repo = "craft-extensions"
+modules = ["src/ffi"]
+level = "deny"
+target = "Unbuilt"
+
+[[crate]]
+name = "craft-helper-svc"
+repo = "craft-extensions"
+modules = ["src/ffi"]
+level = "deny"
+target = "Unbuilt"
+
+[[crate]]
+name = "craft-guest"
+repo = "craft-extensions"
+modules = ["src/abi", "src/lib"]
+level = "deny"
+target = "Unbuilt"
+
+[[crate]]
+name = "craft-win32"
+repo = "../craft-libs"
+modules = ["src/lib"]
+level = "deny"
+target = "Unbuilt"
+
+[[crate]]
+name = "craft-ui-bench"
+repo = "../craft-libs"
+modules = ["src/alloc"]
+level = "deny"
+target = "Unbuilt"
+
+[[crate]]
+name = "craft-platform"
+repo = "../craft-libs"
+modules = ["src/clipboard/backend"]
+level = "deny"
+target = "Unbuilt"
