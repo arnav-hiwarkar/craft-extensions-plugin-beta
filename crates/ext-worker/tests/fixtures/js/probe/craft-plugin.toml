@@ -1,0 +1,19 @@
+schema = 3
+id = "io.github.craft.js-probe"
+name = "JS probe"
+version = "1.0.0"
+license = "MIT"
+source = "https://github.com/craft/js-probe"
+summary = "Exercises the QuickJS worker"
+apps = ["photocraft"]
+
+[runtime]
+kind = "js"
+entry = "main.js"
+
+[[contribution]]
+id = "rename"
+kind = "command"
+contract = "photocraft.session@1.0"
+label = "Rename"
+permissions = ["document.read:document"]

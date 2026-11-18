@@ -52,13 +52,39 @@ impl Cancel {
 pub struct Session<'a> {
     writer: &'a Mutex<Writer>,
     leases: &'a mut BTreeMap<u64, Buffer>,
+    replies: &'a Receiver<Wake>,
     call: Option<u64>,
     cancel: Cancel,
+}
+
+pub(crate) enum Wake {
+    Reply(u64, Result<Vec<u8>, Fault>),
+    Cancelled,
 }
 
 impl Session<'_> {
     pub fn buffer(&mut self, lease: u64) -> Option<&mut Buffer> {
         self.leases.get_mut(&lease)
+    }
+
+    pub fn leases(&mut self) -> impl Iterator<Item = (u64, &mut Buffer)> {
+        self.leases.iter_mut().map(|(id, buffer)| (*id, buffer))
+    }
+
+    pub fn request(&mut self, id: u64, method: &str, args: Vec<u8>) -> Result<(), Error> {
+        lock(self.writer).send(&Message::Call { id, method: method.to_owned(), args })
+    }
+
+    pub fn reply(&mut self) -> Result<(u64, Result<Vec<u8>, Fault>), Error> {
+        loop {
+            if self.cancelled() {
+                return Err(Error::Cancelled);
+            }
+            match self.replies.recv().map_err(|_| Error::Closed)? {
+                Wake::Reply(id, result) => return Ok((id, result)),
+                Wake::Cancelled => {}
+            }
+        }
     }
 
     pub fn progress(&mut self, done: u64, total: u64) -> Result<(), Error> {
@@ -93,19 +119,20 @@ pub fn serve(engine: &mut dyn Engine, channel: Channel) -> Result<(), Error> {
     let writer = Arc::new(Mutex::new(writer));
     let calls = Arc::new(Calls::default());
     let (inbound, received) = mpsc::channel();
+    let (wake, replies) = mpsc::channel();
     let listener = thread::Builder::new().name("craft-ext-ipc-listen".into()).spawn({
         let writer = Arc::clone(&writer);
         let calls = Arc::clone(&calls);
-        move || listen(reader, &writer, &calls, &inbound)
+        move || listen(reader, &writer, &calls, &inbound, &wake)
     })?;
-    let result = dispatch(engine, &received, &writer, &calls);
+    let result = dispatch(engine, &received, &replies, &writer, &calls);
     lock(&writer).close();
     let joined = listener.join();
     result?;
     joined.map_err(|_| Error::Closed)
 }
 
-fn listen(mut reader: Reader, writer: &Mutex<Writer>, calls: &Calls, inbound: &Sender<Result<Inbound, Error>>) {
+fn listen(mut reader: Reader, writer: &Mutex<Writer>, calls: &Calls, inbound: &Sender<Result<Inbound, Error>>, wake: &Sender<Wake>) {
     loop {
         let next = match reader.recv() {
             Ok(Message::Heartbeat { seq }) => match lock(writer).send(&Message::Heartbeat { seq }) {
@@ -116,7 +143,12 @@ fn listen(mut reader: Reader, writer: &Mutex<Writer>, calls: &Calls, inbound: &S
                 let cancel = lock(calls).get(&id).cloned();
                 if let Some(cancel) = cancel {
                     cancel.cancel();
+                    let _ = wake.send(Wake::Cancelled);
                 }
+                continue;
+            }
+            Ok(Message::Reply { id, result }) => {
+                let _ = wake.send(Wake::Reply(id, result));
                 continue;
             }
             Ok(Message::Call { id, method, args }) => {
@@ -134,12 +166,18 @@ fn listen(mut reader: Reader, writer: &Mutex<Writer>, calls: &Calls, inbound: &S
     }
 }
 
-fn dispatch(engine: &mut dyn Engine, received: &Receiver<Result<Inbound, Error>>, writer: &Mutex<Writer>, calls: &Calls) -> Result<(), Error> {
+fn dispatch(
+    engine: &mut dyn Engine,
+    received: &Receiver<Result<Inbound, Error>>,
+    replies: &Receiver<Wake>,
+    writer: &Mutex<Writer>,
+    calls: &Calls,
+) -> Result<(), Error> {
     let mut leases = BTreeMap::new();
     loop {
         match received.recv().map_err(|_| Error::Closed)?? {
             Inbound::Call { id, method, args, cancel } => {
-                let mut session = Session { writer, leases: &mut leases, call: Some(id), cancel: cancel.clone() };
+                let mut session = Session { writer, leases: &mut leases, replies, call: Some(id), cancel: cancel.clone() };
                 let result = engine.call(&method, &args, &mut session);
                 let mut running = lock(calls);
                 if running.get(&id).is_some_and(|current| Arc::ptr_eq(&current.0, &cancel.0)) {
@@ -149,7 +187,7 @@ fn dispatch(engine: &mut dyn Engine, received: &Receiver<Result<Inbound, Error>>
                 lock(writer).send(&Message::Reply { id, result })?;
             }
             Inbound::Message(Message::Event { name, payload }) => {
-                let mut session = Session { writer, leases: &mut leases, call: None, cancel: Cancel::default() };
+                let mut session = Session { writer, leases: &mut leases, replies, call: None, cancel: Cancel::default() };
                 if let Err(fault) = engine.event(&name, &payload, &mut session) {
                     let text = format!("event {name} failed ({}): {}", fault.code, fault.message);
                     lock(writer).send(&Message::Log { level: Level::Error, text })?;

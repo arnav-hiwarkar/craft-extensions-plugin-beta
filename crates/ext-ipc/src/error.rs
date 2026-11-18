@@ -16,6 +16,7 @@ pub enum Error {
     Stale { expected: u64, found: u64 },
     ReadOnly,
     NotOwner,
+    Cancelled,
 }
 
 impl fmt::Display for Error {
@@ -33,6 +34,7 @@ impl fmt::Display for Error {
             Self::Stale { expected, found } => write!(f, "lease generation {expected} is stale (buffer is at {found})"),
             Self::ReadOnly => f.write_str("the lease is read-only"),
             Self::NotOwner => f.write_str("only the buffer's owner can renew it"),
+            Self::Cancelled => f.write_str("the call was cancelled"),
         }
     }
 }

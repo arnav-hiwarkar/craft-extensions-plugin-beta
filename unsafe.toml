@@ -148,6 +148,6 @@ target = "Unbuilt"
 [[crate]]
 name = "craft-ext-worker"
 repo = "craft-extensions"
-modules = ["src/wasm/cache"]
+modules = ["src/wasm/cache", "src/js/memory"]
 level = "deny"
 target = "Unbuilt"
