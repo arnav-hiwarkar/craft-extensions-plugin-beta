@@ -170,6 +170,15 @@ The owner judged the v3 task graph (388 tasks) overcomplicated and too slow. The
 platform with one mechanism per need, and cuts infrastructure that does not change what a plugin can
 do. architecture-v3 and `build/tasks-v3.jsonl` remain reference only.
 
+- **Time limit:** the owner wants the build done in under 10 hours, mostly coding with one solid
+  review per medium or large task, fast and never stuck.
+- **Ideas from PR #2269:** take the ideas and test cases, not the files, from the closed upstream
+  PR storytold/craft-libs#2269. That means URL and redirect checks, token scoping,
+  `owner/repo@tag` installs, consent bound to exact bytes, archive hygiene, a crash-safe store
+  layout with a lock, per-app runnability listings, bounded local catalogues, sandbox limit tests and
+  the FigCraft ABI-6 alias. These are tasks `L-store-01..03` plus notes on `L-core-04`, `L-core-12`
+  and `L-fc-01`.
+
 ## Network plugins are out of scope for now (2026-11-18)
 
 The owner chose to skip plugin network access entirely in this build. That covers:

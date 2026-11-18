@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import fcntl, os, subprocess, sys, time
 ALLOWED = {"check", "clippy", "test", "nextest", "bench", "fmt", "xtask", "metadata", "tree", "run"}
-SLOTS = int(os.environ.get("LCARGO_SLOTS", "1"))
+SLOTS = int(os.environ.get("LCARGO_SLOTS", "2"))
 LOCKDIR = os.path.expanduser("~/.cache/plugin-beta")
 args = sys.argv[1:]
 if not args or args[0] not in ALLOWED:
@@ -27,6 +27,6 @@ while fd is None:
 waited = time.time() - t
 if waited > 1:
     print(f"lcargo: waited {waited:.0f}s for the build lock", file=sys.stderr)
-env = dict(os.environ, CARGO_BUILD_JOBS=os.environ.get("CARGO_BUILD_JOBS", "8"), CARGO_INCREMENTAL="1")
+env = dict(os.environ, CARGO_BUILD_JOBS=os.environ.get("CARGO_BUILD_JOBS", "5"), CARGO_INCREMENTAL="1")
 r = subprocess.run(["nice", "-n", "10", "cargo", *args], env=env)
 sys.exit(r.returncode)

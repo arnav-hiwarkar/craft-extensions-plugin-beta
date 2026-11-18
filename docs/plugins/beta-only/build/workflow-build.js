@@ -50,7 +50,7 @@ function overlap(a, b) {
 
 async function runTask(t) {
   const L = t.id
-  const plan = t.size !== 'L' ? { plan_path: '(none: plan it yourself briefly from the spec brief and goal)', ready: true } : await agent(`${brief(t)}
+  const plan = true ? { plan_path: '(none: plan it yourself briefly from the spec brief and goal)', ready: true } : await agent(`${brief(t)}
 
 You are the senior engineer planning this task. Read the spec brief and the existing code it touches (targeted reads). Write a concrete implementation plan to ${B}/plans/${t.id}.md, at most 150 lines: the design and why it is the simplest correct one, exact files and public types/functions with signatures, how it plugs into existing code and what old code it replaces or deletes, the tests to write (names and literal assertions), and the exact scoped check commands. Resolve open design questions yourself with senior judgment; do not defer capability. If a dependency the task needs truly does not exist yet, set ready=false and name it in blocker. List any paths beyond the task's paths you must touch in extra_paths.
 
