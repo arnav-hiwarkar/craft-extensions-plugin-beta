@@ -1,4 +1,4 @@
-use super::{Call, run_one};
+use super::{Call, Caller, Grants, authorize, run_one};
 use crate::host::{AppHost, OpError};
 use serde_json::{Map, Value};
 
@@ -64,13 +64,19 @@ fn fill(args: Value, results: &[Value], index: usize) -> Result<Value, OpError> 
     }
 }
 
-pub(super) fn run<H: AppHost>(host: &mut H, label: &str, steps: Vec<Call>) -> Result<Value, OpError> {
-    host.begin(label)?;
+fn adapter_step<H: AppHost>(host: &H, caller: &Caller, grants: &dyn Grants, id: String, args: Value) -> Result<Call, OpError> {
+    let spec = host.adapter_ops().iter().find(|spec| spec.id == id).ok_or_else(|| OpError::not_found(&format!("operation {id}")))?;
+    authorize(caller, grants, &(spec.requires)(&args))?;
+    Ok(Call::Adapter { id, args })
+}
+
+pub(super) fn run<H: AppHost>(host: &mut H, caller: &Caller, grants: &dyn Grants, steps: Vec<Call>) -> Result<Value, OpError> {
+    host.begin(&caller.label)?;
     let mut results = Vec::with_capacity(steps.len());
     for (index, step) in steps.into_iter().enumerate() {
         let step = match step {
             Call::Run { id, args } => fill(args, &results, index).map(|args| Call::Run { id, args }),
-            Call::Adapter { id, args } => fill(args, &results, index).map(|args| Call::Adapter { id, args }),
+            Call::Adapter { id, args } => fill(args, &results, index).and_then(|args| adapter_step(host, caller, grants, id, args)),
             other => Ok(other),
         };
         match step.and_then(|step| run_one(host, step)) {

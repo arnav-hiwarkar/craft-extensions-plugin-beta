@@ -3,7 +3,7 @@ mod batch;
 
 pub use activity::{Activity, Entry};
 
-use crate::host::{AppHost, Code, OpError};
+use crate::host::{AppHost, Code, OpError, none};
 use craft_ext_core::classes::{Access, CommandClass};
 use craft_ext_core::id::ExtensionId;
 use craft_ext_core::limits::LIMITS;
@@ -54,35 +54,60 @@ pub enum Call {
 #[derive(Debug)]
 pub struct Admitted {
     call: Call,
-    label: String,
+    caller: Caller,
 }
 
-enum Need {
-    Free,
-    Has(Permission),
+type Rule = fn(&Value) -> Vec<Permission>;
+
+fn ui_window(_: &Value) -> Vec<Permission> {
+    vec![Permission::UiWindow]
 }
 
-static SERVICE_OPS: &[(&str, Service, Need)] = &[
-    ("ui.show", Service::Ui, Need::Free),
-    ("ui.update", Service::Ui, Need::Free),
-    ("ui.close", Service::Ui, Need::Free),
-    ("ui.menu", Service::Ui, Need::Free),
-    ("ui.tool", Service::Ui, Need::Free),
-    ("ui.overlay", Service::Ui, Need::Free),
-    ("ui.window", Service::Ui, Need::Has(Permission::UiWindow)),
-    ("fs.pick", Service::Fs, Need::Has(Permission::FilesRead)),
-    ("fs.read", Service::Fs, Need::Has(Permission::FilesRead)),
-    ("fs.list", Service::Fs, Need::Has(Permission::FilesRead)),
-    ("fs.stat", Service::Fs, Need::Has(Permission::FilesRead)),
-    ("fs.write", Service::Fs, Need::Has(Permission::FilesWrite)),
-    ("fs.mkdir", Service::Fs, Need::Has(Permission::FilesWrite)),
-    ("fs.remove", Service::Fs, Need::Has(Permission::FilesWrite)),
-    ("fs.rename", Service::Fs, Need::Has(Permission::FilesWrite)),
-    ("gpu.compile", Service::Gpu, Need::Free),
-    ("gpu.dispatch", Service::Gpu, Need::Free),
-    ("gpu.release", Service::Gpu, Need::Free),
-    ("pixels.read", Service::Pixels, Need::Has(Permission::DocumentRead(DocScope::Document))),
-    ("pixels.write", Service::Pixels, Need::Has(Permission::DocumentEdit(DocScope::Document))),
+fn files_read(_: &Value) -> Vec<Permission> {
+    vec![Permission::FilesRead]
+}
+
+fn files_write(_: &Value) -> Vec<Permission> {
+    vec![Permission::FilesWrite]
+}
+
+fn pick(args: &Value) -> Vec<Permission> {
+    match args.get("mode").and_then(Value::as_str) {
+        Some("open") => vec![Permission::FilesRead],
+        Some("folder" | "save") => vec![Permission::FilesWrite],
+        _ => vec![Permission::FilesRead, Permission::FilesWrite],
+    }
+}
+
+fn document_read(_: &Value) -> Vec<Permission> {
+    vec![Permission::DocumentRead(DocScope::Document)]
+}
+
+fn document_edit(_: &Value) -> Vec<Permission> {
+    vec![Permission::DocumentEdit(DocScope::Document)]
+}
+
+static SERVICE_OPS: &[(&str, Service, Rule)] = &[
+    ("ui.show", Service::Ui, none),
+    ("ui.update", Service::Ui, none),
+    ("ui.close", Service::Ui, none),
+    ("ui.menu", Service::Ui, none),
+    ("ui.tool", Service::Ui, none),
+    ("ui.overlay", Service::Ui, none),
+    ("ui.window", Service::Ui, ui_window),
+    ("fs.pick", Service::Fs, pick),
+    ("fs.read", Service::Fs, files_read),
+    ("fs.list", Service::Fs, files_read),
+    ("fs.stat", Service::Fs, files_read),
+    ("fs.write", Service::Fs, files_write),
+    ("fs.mkdir", Service::Fs, files_write),
+    ("fs.remove", Service::Fs, files_write),
+    ("fs.rename", Service::Fs, files_write),
+    ("gpu.compile", Service::Gpu, none),
+    ("gpu.dispatch", Service::Gpu, none),
+    ("gpu.release", Service::Gpu, none),
+    ("pixels.read", Service::Pixels, document_read),
+    ("pixels.write", Service::Pixels, document_edit),
 ];
 
 pub fn admit<H: AppHost>(host: &H, cx: &mut Cx<'_>, op: &str, args: &[u8]) -> Result<Admitted, OpError> {
@@ -101,16 +126,21 @@ pub fn admit<H: AppHost>(host: &H, cx: &mut Cx<'_>, op: &str, args: &[u8]) -> Re
     };
     let mut needs = Vec::new();
     let call = resolve(host, op, args, &mut needs, false)?;
-    for permission in &needs {
+    authorize(caller, cx.grants, &needs)?;
+    cx.activity.record(&caller.plugin, call.activity_name(op));
+    Ok(Admitted { call, caller: caller.clone() })
+}
+
+fn authorize(caller: &Caller, grants: &dyn Grants, needs: &[Permission]) -> Result<(), OpError> {
+    for permission in needs {
         if !caller.declared.iter().any(|declared| declared.covers(permission)) {
             return Err(OpError::denied(format!("{} does not declare {permission}", caller.plugin.as_str())));
         }
-        if !cx.grants.allowed(&caller.plugin, permission) {
+        if !grants.allowed(&caller.plugin, permission) {
             return Err(OpError::denied(format!("permission needed: {permission}")));
         }
     }
-    cx.activity.record(&caller.plugin, call.activity_name(op));
-    Ok(Admitted { call, label: caller.label.clone() })
+    Ok(())
 }
 
 fn resolve<H: AppHost>(host: &H, op: &str, args: Value, needs: &mut Vec<Permission>, in_batch: bool) -> Result<Call, OpError> {
@@ -146,15 +176,13 @@ fn resolve<H: AppHost>(host: &H, op: &str, args: Value, needs: &mut Vec<Permissi
                 needs.extend((spec.requires)(&args));
                 return Ok(Call::Adapter { id: spec.id.to_string(), args });
             }
-            let Some((name, service, need)) = SERVICE_OPS.iter().find(|(name, ..)| *name == op) else {
+            let Some((name, service, rule)) = SERVICE_OPS.iter().find(|(name, ..)| *name == op) else {
                 return Err(OpError::not_found(&format!("operation {op}")));
             };
             if in_batch {
                 return Err(OpError::invalid(format!("app.batch: a step cannot be {op}")));
             }
-            if let Need::Has(permission) = need {
-                needs.push(permission.clone());
-            }
+            needs.extend(rule(&args));
             Ok(Call::Service { service: *service, op: name, args })
         }
     }
@@ -191,12 +219,12 @@ impl Admitted {
     }
 
     pub fn label(&self) -> &str {
-        &self.label
+        &self.caller.label
     }
 
-    pub fn execute<H: AppHost>(self, host: &mut H) -> Result<Value, OpError> {
+    pub fn execute<H: AppHost>(self, host: &mut H, grants: &dyn Grants) -> Result<Value, OpError> {
         match self.call {
-            Call::Batch(steps) => batch::run(host, &self.label, steps),
+            Call::Batch(steps) => batch::run(host, &self.caller, grants, steps),
             call => run_one(host, call),
         }
     }

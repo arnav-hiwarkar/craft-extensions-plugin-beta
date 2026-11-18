@@ -11,9 +11,17 @@ fn edit_needed(_: &Value) -> Vec<Permission> {
     vec![perm("document.edit:document")]
 }
 
+fn rename_needed(args: &Value) -> Vec<Permission> {
+    match args.get("layer") {
+        Some(Value::String(_)) => vec![perm("document.edit:document")],
+        _ => Vec::new(),
+    }
+}
+
 static OPS: &[OpSpec] = &[
     OpSpec { id: "node.get", kind: OpKind::Query, summary: "", args: "", result: "", requires: none, permission_rule: "free" },
     OpSpec { id: "node.set", kind: OpKind::Edit, summary: "", args: "", result: "", requires: edit_needed, permission_rule: "document.edit" },
+    OpSpec { id: "node.rename", kind: OpKind::Edit, summary: "", args: "", result: "", requires: rename_needed, permission_rule: "document.edit" },
 ];
 
 struct FakeApp {
@@ -164,7 +172,7 @@ fn grants(granted: &[&str]) -> FakeGrants {
 
 fn call(app: &mut FakeApp, caller: &Caller, grants: &FakeGrants, activity: &mut Activity, op: &str, args: Value) -> Result<Value, OpError> {
     let mut cx = Cx { caller, grants, activity };
-    gate::admit(app, &mut cx, op, args.to_string().as_bytes())?.execute(app)
+    gate::admit(app, &mut cx, op, args.to_string().as_bytes())?.execute(app, grants)
 }
 
 fn reply(result: Result<Value, OpError>) -> Vec<u8> {
@@ -300,5 +308,39 @@ fn service_ops_derive_their_permission_and_unknown_ops_are_not_found() {
     );
     let missing = gate::admit(&app, &mut cx, "app.erase", b"{}").unwrap_err();
     assert_eq!((missing.code as i32, missing.message.as_str()), (-3, "this app has no operation app.erase"));
-    assert_eq!(gate::admit(&app, &mut cx, "node.get", b"{}").unwrap().execute(&mut app), Ok(json!(["Background"])));
+    assert_eq!(gate::admit(&app, &mut cx, "node.get", b"{}").unwrap().execute(&mut app, &nothing), Ok(json!(["Background"])));
+}
+
+#[test]
+fn batch_adapter_step_is_rechecked_after_its_references_are_filled() {
+    let mut app = FakeApp::standard();
+    let mut activity = Activity::default();
+    let steps = json!({ "steps": [
+        { "op": "node.get" },
+        { "op": "node.rename", "args": { "layer": { "$step": 0, "path": "/0" } } },
+    ] });
+    let error = call(&mut app, &caller(&[]), &grants(&[]), &mut activity, "app.batch", steps.clone()).unwrap_err();
+    assert_eq!((error.code as i32, error.message.as_str()), (-2, "app.batch step 1: dev.craft.probe does not declare document.edit:document"));
+    assert_eq!(app.ran, vec!["node.get"]);
+    assert_eq!(app.aborts, 1);
+    let error = call(&mut app, &caller(&["document.edit:document"]), &grants(&[]), &mut activity, "app.batch", steps.clone()).unwrap_err();
+    assert_eq!((error.code as i32, error.message.as_str()), (-2, "app.batch step 1: permission needed: document.edit:document"));
+    let edit = caller(&["document.edit:document"]);
+    let result = call(&mut app, &edit, &grants(&["document.edit:document"]), &mut activity, "app.batch", steps);
+    assert_eq!(result, Ok(json!([["Background"], ["Background"]])));
+    assert_eq!(app.ran, vec!["node.get", "node.get", "node.get", "node.rename"]);
+}
+
+#[test]
+fn fs_pick_derives_its_permission_from_the_mode() {
+    let app = FakeApp::standard();
+    let mut activity = Activity::default();
+    let reader = caller(&["files.read:picked", "files.write:picked"]);
+    let read_only = grants(&["files.read:picked"]);
+    let mut cx = Cx { caller: &reader, grants: &read_only, activity: &mut activity };
+    assert!(gate::admit(&app, &mut cx, "fs.pick", br#"{"mode":"open"}"#).is_ok());
+    for args in [&br#"{"mode":"save"}"#[..], br#"{"mode":"folder"}"#, br#"{"mode":"other"}"#, b"{}"] {
+        let error = gate::admit(&app, &mut cx, "fs.pick", args).unwrap_err();
+        assert_eq!((error.code as i32, error.message.as_str()), (-2, "permission needed: files.write:picked"));
+    }
 }
