@@ -7,8 +7,12 @@ license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
 
 [[bin]]
 name = "craft-plugin-worker"
@@ -28,6 +32,7 @@ wasmtime.workspace = true
 rquickjs.workspace = true
 
 [dev-dependencies]
+craft-ext-host = { path = "../ext-host" }
 craft-ext-kernels.workspace = true
 tempfile.workspace = true
 wat = "1"

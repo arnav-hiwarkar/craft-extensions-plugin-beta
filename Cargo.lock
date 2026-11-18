@@ -665,6 +665,7 @@ version = "0.1.0"
 dependencies = [
  "craft-ext-compat",
  "craft-ext-core",
+ "craft-ext-host",
  "craft-ext-ipc",
  "craft-ext-kernels",
  "craft-nn",

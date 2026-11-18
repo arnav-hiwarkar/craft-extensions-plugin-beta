@@ -144,3 +144,10 @@ repo = "craft-extensions"
 modules = ["src/web/handle"]
 level = "deny"
 target = "Unbuilt"
+
+[[crate]]
+name = "craft-ext-worker"
+repo = "craft-extensions"
+modules = ["src/wasm/cache"]
+level = "deny"
+target = "Unbuilt"
