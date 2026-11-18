@@ -22,6 +22,7 @@ const RENDER: i32 = 11;
 const FRAME_SETDOWN: i32 = 12;
 const SMART_PRE_RENDER: i32 = 23;
 const SMART_RENDER: i32 = 24;
+const EVENT: i32 = 15;
 
 const ERR_NONE: i32 = 0;
 const ERR_INVALID_INDEX: i32 = 513;
@@ -259,6 +260,7 @@ struct State {
     input: *mut LayerDef,
     output: *mut LayerDef,
     cancel: Cancel,
+    custom_events: i32,
 }
 
 pub struct Instance {
@@ -279,6 +281,7 @@ impl Instance {
             input: null_mut(),
             output: null_mut(),
             cancel: Cancel::default(),
+            custom_events: 0,
         });
         state.in_data.effect_ref = (&raw mut *state).cast();
         let mut instance = Instance { state, library, schema: Vec::new(), global: false, sequence: false };
@@ -310,6 +313,18 @@ impl Instance {
 
     pub fn flags(&self) -> (u32, u32, u32) {
         (self.state.out_data.my_version, self.state.out_data.out_flags, self.state.out_data.out_flags2)
+    }
+
+    pub fn custom_events(&self) -> i32 {
+        self.state.custom_events
+    }
+
+    pub fn params_mut(&mut self) -> &mut [ParamDef] {
+        &mut self.state.params
+    }
+
+    pub fn event(&mut self, extra: *mut c_void) -> Result<(), Fault> {
+        self.send(EVENT, true, null_mut(), extra)
     }
 
     pub fn render(&mut self, frame: Frame, values: &[(u16, Value)], input: &mut World, output: &mut World, cancel: Cancel) -> Result<(), Fault> {
@@ -451,6 +466,7 @@ fn name(cmd: i32) -> &'static str {
         FRAME_SETDOWN => "PF_Cmd_FRAME_SETDOWN",
         SMART_PRE_RENDER => "PF_Cmd_SMART_PRE_RENDER",
         SMART_RENDER => "PF_Cmd_SMART_RENDER",
+        EVENT => "PF_Cmd_EVENT",
         _ => "PF_Cmd",
     }
 }
@@ -533,7 +549,7 @@ fn in_data() -> InData {
             reserved_str: [null_mut(); 3],
             reserved: [null_mut(); 10],
         },
-        utils: null_mut(),
+        utils: crate::suites::utils(),
         effect_ref: null_mut(),
         quality: QUALITY_HI,
         version: SpecVersion { major: SPEC_MAJOR, minor: SPEC_MINOR },
@@ -637,7 +653,11 @@ unsafe extern "C" fn progress(effect_ref: Ref, _current: i32, _total: i32) -> i3
     unsafe { abort(effect_ref) }
 }
 
-unsafe extern "C" fn register_ui(_effect_ref: Ref, _info: *mut c_void) -> i32 {
+unsafe extern "C" fn register_ui(effect_ref: Ref, info: *mut c_void) -> i32 {
+    let (Some(state), Some(info)) = (unsafe { state(effect_ref) }, unsafe { info.cast::<crate::ui::CustomUiInfo>().as_ref() }) else {
+        return ERR_BAD_CALLBACK_PARAM;
+    };
+    state.custom_events |= info.events;
     ERR_NONE
 }
 
@@ -709,11 +729,12 @@ unsafe extern "C" fn checkout_output(effect_ref: Ref, output: *mut *mut LayerDef
     }
 }
 
-unsafe extern "C" fn acquire_suite(_name: *const c_char, _version: i32, suite: *mut *const c_void) -> i32 {
+unsafe extern "C" fn acquire_suite(name: *const c_char, version: i32, suite: *mut *const c_void) -> i32 {
+    let found = (!name.is_null()).then(|| unsafe { CStr::from_ptr(name) }).and_then(|name| crate::suites::acquire(name, version));
     if let Some(out) = unsafe { suite.as_mut() } {
-        *out = std::ptr::null();
+        *out = found.unwrap_or(std::ptr::null());
     }
-    SP_SUITE_NOT_FOUND
+    if found.is_some() { ERR_NONE } else { SP_SUITE_NOT_FOUND }
 }
 
 unsafe extern "C" fn release_suite(_name: *const c_char, _version: i32) -> i32 {

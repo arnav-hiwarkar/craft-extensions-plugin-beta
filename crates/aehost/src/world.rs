@@ -62,7 +62,7 @@ impl Depth {
         }
     }
 
-    fn channel(self) -> usize {
+    pub fn channel(self) -> usize {
         match self {
             Self::Eight => 1,
             Self::Sixteen => 2,
@@ -107,7 +107,7 @@ impl World {
             height,
             extent_hint: LRect { left: 0, top: 0, right: width, bottom: height },
             platform_ref: std::ptr::null_mut(),
-            reserved_long1: 0,
+            reserved_long1: crate::suites::pixel::format(depth),
             reserved_long4: std::ptr::null_mut(),
             pix_aspect_ratio: UNIT,
             reserved_long2: std::ptr::null_mut(),

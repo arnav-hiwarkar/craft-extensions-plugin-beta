@@ -4,6 +4,8 @@ mod cmd;
 mod load;
 mod params;
 mod pipl;
+mod suites;
+mod ui;
 mod world;
 
 use cmd::{Frame, Instance};
@@ -45,12 +47,14 @@ struct Render {
 #[derive(Default)]
 struct Host {
     effect: Option<Instance>,
+    controls: ui::Controls,
 }
 
 impl Host {
     fn load(&mut self, args: &[u8]) -> Result<Vec<u8>, Fault> {
         let Load { bundle } = decode(args)?;
         self.effect = None;
+        self.controls = ui::Controls::default();
         let effect = Instance::open(Library::open(&bundle)?)?;
         let pipl = effect.library().pipl();
         let (version, out_flags, out_flags2) = effect.flags();
@@ -65,6 +69,20 @@ impl Host {
         };
         self.effect = Some(effect);
         encode(&info)
+    }
+
+    fn effect(&mut self) -> Result<&mut Instance, Fault> {
+        self.effect.as_mut().ok_or_else(|| fault(NOT_LOADED, "no effect is loaded"))
+    }
+
+    fn controls(&mut self) -> Result<Vec<u8>, Fault> {
+        encode(&ui::layout(self.effect()?))
+    }
+
+    fn control_event(&mut self, args: &[u8], session: &mut Session<'_>) -> Result<Vec<u8>, Fault> {
+        let request: ui::Request = decode(args)?;
+        let effect = self.effect.as_mut().ok_or_else(|| fault(NOT_LOADED, "no effect is loaded"))?;
+        encode(&self.controls.dispatch(effect, request, session)?)
     }
 
     fn render(&mut self, args: &[u8], session: &mut Session<'_>) -> Result<Vec<u8>, Fault> {
@@ -83,6 +101,8 @@ impl Engine for Host {
         match method {
             "load" => self.load(args),
             "render" => self.render(args, session),
+            "ui.controls" => self.controls(),
+            "ui.event" => self.control_event(args, session),
             _ => Err(fault(UNKNOWN, &format!("unknown method {method}"))),
         }
     }
