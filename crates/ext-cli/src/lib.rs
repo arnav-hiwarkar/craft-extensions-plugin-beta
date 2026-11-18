@@ -12,6 +12,7 @@ use std::{io::Write, path::Path};
 pub mod author;
 #[cfg(feature = "tools")]
 pub mod catalogue;
+pub mod install_repo;
 pub mod known_apps;
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[derive(Debug)]
@@ -60,7 +61,7 @@ impl Args {
         if self.pos.len() == n { Ok(()) } else { Err(Usage("wrong number of arguments; use --help".into()).into()) }
     }
 }
-const HELP: &str = "plugin search <q> [--kind k]\nplugin info|versions|permissions|report <id>\nplugin list|updates|refresh\nplugin install <id> [--version req] [--with-deps|--no-deps]\nplugin install-file <path>\nplugin setup <id> [--enable c1,c2|--all] [--grant permission] [--full-access]\nplugin enable|disable <id> <contribution>\nplugin grant|revoke <id> <permission>\nplugin update <id>|--all\nplugin rollback <id> <version>\nplugin pin <id> <req>\nplugin unpin <id>\nplugin remove <id> [--force]\nplugin resume <id> (turns a plugin stopped after repeated crashes back on)\nplugin project <references.json> (apps: plugin project <project-file> extracts references)\nAll commands accept --json and --help. Install never enables; setup grants only named permissions.";
+const HELP: &str = "plugin search <q> [--kind k]\nplugin info|versions|permissions|report <id>\nplugin list|updates|refresh\nplugin install <id> [--version req] [--with-deps|--no-deps]\nplugin install <owner/repo[@tag]> [--approve sha256] (shows the setup sheet; installs only the approved bytes)\nplugin install-file <path>\nplugin setup <id> [--enable c1,c2|--all] [--grant permission] [--full-access]\nplugin enable|disable <id> <contribution>\nplugin grant|revoke <id> <permission>\nplugin update <id>|--all\nplugin rollback <id> <version>\nplugin pin <id> <req>\nplugin unpin <id>\nplugin remove <id> [--force]\nplugin resume <id> (turns a plugin stopped after repeated crashes back on)\nplugin project <references.json> (apps: plugin project <project-file> extracts references)\nAll commands accept --json and --help. Install never enables; setup grants only named permissions.";
 pub fn emit(out: &mut dyn Write, v: &Value, json: bool) -> std::io::Result<()> {
     if json {
         writeln!(out, "{}", serde_json::to_string(v)?)
@@ -79,8 +80,17 @@ pub fn print_project_status(manager: &Manager, refs: &[craft_ext_core::project::
     Ok(())
 }
 pub fn run_plugin(manager: &Manager, args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    run_plugin_with(manager, &mut craft_ext_store::fetch::Http, args, out, err)
+}
+pub fn run_plugin_with(
+    manager: &Manager,
+    client: &mut dyn craft_ext_store::fetch::Fetch,
+    args: &[String],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
     let json = args.iter().any(|s| s == "--json");
-    match plugin(manager, args) {
+    match plugin(manager, client, args) {
         Ok(v) => {
             if emit(out, &v, json).is_ok() {
                 0
@@ -142,8 +152,8 @@ fn sheet(manifest: &Manifest) -> Value {
         manifest.contributions.iter().flat_map(|c| &c.optional_permissions).filter(|p| !required.contains(p)).collect();
     json!({"required":required.iter().map(|p|json!({"permission":p,"sentence":p.sentence(),"why":manifest.why.get(&p.to_string())})).collect::<Vec<_>>(),"optional":optional.iter().map(|p|json!({"permission":p,"sentence":p.sentence(),"why":manifest.why.get(&p.to_string())})).collect::<Vec<_>>(),"warnings":craft_ext_core::permission::warnings(&manifest.contributions.iter().flat_map(|c|c.permissions.iter().chain(&c.optional_permissions)).cloned().collect::<Vec<_>>()),"native":manifest.native_mode().map(|m|m.sentence())})
 }
-fn plugin(m: &Manager, args: &[String]) -> Result<Value> {
-    let a = Args::parse(args, &["kind", "version", "enable", "grant"], &["all", "full-access", "with-deps", "no-deps", "force"])?;
+fn plugin(m: &Manager, client: &mut dyn craft_ext_store::fetch::Fetch, args: &[String]) -> Result<Value> {
+    let a = Args::parse(args, &["kind", "version", "enable", "grant", "approve"], &["all", "full-access", "with-deps", "no-deps", "force"])?;
     if a.pos.is_empty() || a.has("help") || a.pos[0] == "help" {
         return Ok(json!(HELP));
     }
@@ -153,7 +163,7 @@ fn plugin(m: &Manager, args: &[String]) -> Result<Value> {
     }
     let allowed: &[&str] = match cmd {
         "search" => &["kind"],
-        "install" => &["version", "with-deps", "no-deps"],
+        "install" => &["version", "with-deps", "no-deps", "approve"],
         "remove" => &["force"],
         "setup" => &["enable", "all", "grant", "full-access"],
         "update" => &["all"],
@@ -166,6 +176,14 @@ fn plugin(m: &Manager, args: &[String]) -> Result<Value> {
     }
 
     match cmd {
+        "install" if install_repo::is_repo_spec(a.at(1)?) => {
+            a.arity(2)?;
+            if a.has("version") || a.has("with-deps") || a.has("no-deps") {
+                return Err(Usage("--version, --with-deps and --no-deps are for catalogue installs".into()).into());
+            }
+            return install_repo::install(m, client, a.at(1)?, a.opt("approve"));
+        }
+        "install" if a.has("approve") => return Err(Usage("--approve is for installs from a GitHub repository (owner/repo@tag)".into()).into()),
         "list" => {
             a.arity(1)?;
             return Ok(serde_json::to_value(m.store.state()?)?);

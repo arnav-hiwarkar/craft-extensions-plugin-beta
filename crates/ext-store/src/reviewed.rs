@@ -37,6 +37,7 @@ impl Reviewed {
 
 pub(crate) fn admit(manifest: &Manifest, tier: Tier, origin: &Origin, sha256: &str) -> Result<()> {
     craft_ext_core::tier::check_id(tier, &manifest.id).map_err(error)?;
+    crate::source::admit(manifest, origin)?;
     if let Origin::Local { sha256: local } = origin
         && local != sha256
     {

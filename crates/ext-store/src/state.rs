@@ -20,10 +20,15 @@ pub enum Origin {
     Catalogue { vendor: String, repo: String },
     Local { sha256: String },
     Dev,
+    Source(crate::source::Source),
 }
 impl Origin {
     pub fn vendor(&self) -> Option<&str> {
-        if let Self::Catalogue { vendor, .. } = self { Some(vendor) } else { None }
+        match self {
+            Self::Catalogue { vendor, .. } => Some(vendor),
+            Self::Source(crate::source::Source::Github { owner, .. }) => Some(owner),
+            _ => None,
+        }
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]

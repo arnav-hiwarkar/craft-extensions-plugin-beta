@@ -153,6 +153,7 @@ impl Store {
                     return Err(error("this release has been withdrawn"));
                 }
                 if let Some(p) = s.packages.get(&m.id) {
+                    crate::source::check_replacement(&p.origin, &origin)?;
                     if p.origin != origin {
                         for apps in s.apps.values_mut() {
                             if let Some(a) = apps.get_mut(&m.id) {

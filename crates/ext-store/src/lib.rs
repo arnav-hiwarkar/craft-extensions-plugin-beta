@@ -3,9 +3,11 @@
 pub mod catalogue;
 mod lock;
 pub mod fetch;
+pub mod github;
 pub mod location;
 pub mod manager;
 pub mod reviewed;
+pub mod source;
 pub mod state;
 pub mod store;
 pub mod unpack;
