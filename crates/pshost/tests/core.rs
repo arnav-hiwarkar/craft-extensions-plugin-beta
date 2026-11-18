@@ -177,10 +177,17 @@ void PluginMain(int16_t selector, FilterRecord *r, intptr_t *data, int16_t *resu
 "#;
 
 #[derive(Serialize)]
+enum Play {
+    Dialog,
+}
+
+#[derive(Serialize)]
 struct Run {
     source: u64,
     target: u64,
     parameters: Option<Vec<u8>>,
+    descriptor: Option<Vec<u8>>,
+    play: Play,
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -297,7 +304,7 @@ fn image() -> (Buffer, Buffer) {
 }
 
 fn filter(channel: &mut Channel, id: u64, parameters: Option<Vec<u8>>) -> Result<Result<Vec<u8>, Fault>, Error> {
-    call(channel, id, "filter", postcard::to_stdvec(&Run { source: 10, target: 11, parameters }).unwrap())
+    call(channel, id, "filter", postcard::to_stdvec(&Run { source: 10, target: 11, parameters, descriptor: None, play: Play::Dialog }).unwrap())
 }
 
 #[test]

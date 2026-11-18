@@ -1,4 +1,7 @@
-use crate::pipl::{self, CODE, FILTER, Pipl};
+use crate::pipl::{self, FILTER, Pipl};
+use crate::refused;
+use crate::suites::rosetta;
+use craft_ext_ipc::Fault;
 use std::ffi::{CStr, CString, c_void};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -10,16 +13,16 @@ pub struct Plugin {
     pub entry: Entry,
 }
 
-pub fn open(bundle: &Path) -> Result<Plugin, String> {
+pub fn open(bundle: &Path) -> Result<Plugin, Fault> {
     let label = bundle.file_name().map_or_else(|| bundle.display().to_string(), |n| n.to_string_lossy().into_owned());
-    let executable = executable(bundle).ok_or_else(|| format!("{label} has no executable in Contents/MacOS"))?;
-    let pipl = resources(bundle, &executable).ok_or_else(|| format!("{label} has no PiPL resource"))??;
+    let executable = executable(bundle).ok_or_else(|| refused(format!("{label} has no executable in Contents/MacOS")))?;
+    let pipl = resources(bundle, &executable).ok_or_else(|| refused(format!("{label} has no PiPL resource")))?.map_err(refused)?;
     if pipl.kind != FILTER {
         let kind = String::from_utf8_lossy(&pipl.kind);
-        return Err(format!("{label} is a {kind} plug-in, not a filter (8BFM)"));
+        return Err(refused(format!("{label} is a {kind} plug-in, not a filter (8BFM)")));
     }
-    let name = pipl.entry.clone().ok_or_else(|| format!("{label} has no {} entry point for this architecture", String::from_utf8_lossy(&CODE)))?;
-    let entry = link(&executable, &name).map_err(|e| format!("{label}: {e}"))?;
+    let name = rosetta::entry(&pipl, &label)?;
+    let entry = link(&executable, &name).map_err(|e| refused(format!("{label}: {e}")))?;
     Ok(Plugin { pipl, entry })
 }
 

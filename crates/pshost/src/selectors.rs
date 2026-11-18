@@ -1,6 +1,7 @@
 use crate::load::Plugin;
 use crate::pixels::{Image, Tiles};
 use crate::record::{self, BAD_PARAMETERS, Handle, Host, NO_ERR};
+use crate::suites::{Descriptor, Play, REPORT_STRING, Script, dialog};
 use craft_ext_ipc::{Cancel, Fault};
 
 const USER_CANCELED: i16 = -128;
@@ -26,6 +27,12 @@ impl Selector {
     }
 }
 
+pub struct Outcome {
+    pub image: Image,
+    pub parameters: Option<Vec<u8>>,
+    pub descriptor: Option<Descriptor>,
+}
+
 pub struct Filter {
     plugin: Plugin,
     data: isize,
@@ -41,19 +48,24 @@ impl Filter {
         &mut self,
         image: Image,
         parameters: Option<Vec<u8>>,
+        script: &Script,
         cancel: Cancel,
         progress: &mut dyn FnMut(i32, i32),
-    ) -> Result<(Image, Option<Vec<u8>>), Fault> {
+    ) -> Result<Outcome, Fault> {
         let ask = parameters.is_none();
+        if script.play == Play::Dialog {
+            dialog::surface();
+        }
         if let Some(bytes) = parameters {
             record::dispose_handle(self.parameters);
             self.parameters = record::new_handle_with(bytes);
         }
-        let mut host = Host::new(Tiles::new(image), self.parameters, cancel, progress);
+        let mut host = Host::new(Tiles::new(image), self.parameters, script, cancel, progress);
         let outcome = self.lifecycle(&mut host, ask);
         self.parameters = host.parameters();
         outcome?;
-        Ok((host.into_tiles().into_output(), record::handle_bytes(self.parameters)))
+        let descriptor = host.suites().descriptor();
+        Ok(Outcome { image: host.into_tiles().into_output(), parameters: record::handle_bytes(self.parameters), descriptor })
     }
 
     fn lifecycle(&mut self, host: &mut Host<'_>, ask: bool) -> Result<(), Fault> {
@@ -63,14 +75,14 @@ impl Filter {
         self.select(host, Selector::Prepare)?;
         self.select(host, Selector::Start)?;
         loop {
-            if host.advance() != NO_ERR {
-                return Err(Fault { code: BAD_PARAMETERS.into(), message: format!("{} asked for tiles outside the image", self.plugin.pipl.name) });
+            if host.advance().is_err() {
+                return Err(self.fault(host, Selector::Continue, BAD_PARAMETERS));
             }
             if host.is_done() {
                 break;
             }
             if host.cancelled() {
-                return Err(self.fault(Selector::Continue, USER_CANCELED));
+                return Err(self.fault(host, Selector::Continue, USER_CANCELED));
             }
             self.select(host, Selector::Continue)?;
         }
@@ -82,14 +94,16 @@ impl Filter {
         let data: *mut isize = &mut self.data;
         let mut result = NO_ERR;
         host.enter(|filter_record| unsafe { entry(selector as i16, filter_record.cast(), data, &mut result) });
-        self.check(selector, result)
+        if result == NO_ERR { Ok(()) } else { Err(self.fault(host, selector, result)) }
     }
 
-    fn check(&self, selector: Selector, result: i16) -> Result<(), Fault> {
-        if result == NO_ERR { Ok(()) } else { Err(self.fault(selector, result)) }
-    }
-
-    fn fault(&self, selector: Selector, result: i16) -> Fault {
-        Fault { code: result.into(), message: format!("{} returned {result} from {}", self.plugin.pipl.name, selector.name()) }
+    fn fault(&self, host: &Host<'_>, selector: Selector, result: i16) -> Fault {
+        let name = &self.plugin.pipl.name;
+        let message = match (host.refusal(), host.suites().error_text()) {
+            (Some(reason), _) => format!("{name}: {reason}"),
+            (None, Some(text)) if result == REPORT_STRING => format!("{name} reported from {}: {text}", selector.name()),
+            _ => format!("{name} returned {result} from {}", selector.name()),
+        };
+        Fault { code: result.into(), message }
     }
 }

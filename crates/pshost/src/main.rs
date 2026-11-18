@@ -6,6 +6,8 @@ mod pixels;
 mod record;
 #[allow(unsafe_code)]
 mod selectors;
+#[allow(unsafe_code)]
+mod suites;
 
 use craft_ext_ipc::{Channel, Engine, Fault, Session, serve};
 use pixels::Image;
@@ -13,6 +15,7 @@ use selectors::Filter;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::path::Path;
 use std::process::ExitCode;
+use suites::{Descriptor, Play, Script};
 
 const REFUSED: i32 = -1;
 
@@ -21,6 +24,8 @@ struct Run {
     source: u64,
     target: u64,
     parameters: Option<Vec<u8>>,
+    descriptor: Option<Descriptor>,
+    play: Play,
 }
 
 #[derive(Serialize)]
@@ -33,6 +38,7 @@ struct Loaded<'a> {
 #[derive(Serialize)]
 struct Done {
     parameters: Option<Vec<u8>>,
+    descriptor: Option<Descriptor>,
 }
 
 #[derive(Default)]
@@ -45,7 +51,7 @@ impl Engine for Helper {
         match method {
             "load" => {
                 let path: String = decode(args)?;
-                let plugin = load::open(Path::new(&path)).map_err(refused)?;
+                let plugin = load::open(Path::new(&path))?;
                 let pipl = &plugin.pipl;
                 let reply = encode(&Loaded { name: &pipl.name, category: &pipl.category, entry: pipl.entry.as_deref().unwrap_or_default() });
                 self.filter = Some(Filter::new(plugin));
@@ -60,9 +66,10 @@ impl Engine for Helper {
                 let mut progress = |done: i32, total: i32| {
                     let _ = session.progress(done.max(0) as u64, total.max(0) as u64);
                 };
-                let (output, parameters) = filter.run(image, run.parameters, cancel, &mut progress)?;
-                output.write(session.buffer(run.target).ok_or_else(|| refused("the target lease is not held"))?).map_err(refused)?;
-                encode(&Done { parameters })
+                let script = Script { play: run.play, descriptor: run.descriptor };
+                let outcome = filter.run(image, run.parameters, &script, cancel, &mut progress)?;
+                outcome.image.write(session.buffer(run.target).ok_or_else(|| refused("the target lease is not held"))?).map_err(refused)?;
+                encode(&Done { parameters: outcome.parameters, descriptor: outcome.descriptor })
             }
             _ => Err(refused(format!("unknown method {method}"))),
         }
@@ -73,7 +80,7 @@ impl Engine for Helper {
     }
 }
 
-fn refused(message: impl Into<String>) -> Fault {
+pub(crate) fn refused(message: impl Into<String>) -> Fault {
     Fault { code: REFUSED, message: message.into() }
 }
 

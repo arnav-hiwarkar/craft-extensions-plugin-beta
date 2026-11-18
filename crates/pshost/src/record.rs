@@ -1,4 +1,6 @@
-use crate::pixels::{PLANES, Tiles, Window};
+use crate::pixels::{Image, PLANES, Tiles, Window};
+use crate::suites::properties::Properties;
+use crate::suites::{Script, Suites};
 use craft_ext_ipc::Cancel;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -13,9 +15,9 @@ const MEM_FULL: i16 = -108;
 const NIL_HANDLE: i16 = -109;
 const BUFFER_SPACE: i32 = 1 << 30;
 const HOST: u32 = u32::from_be_bytes(*b"8BIM");
-const RGB_MODE: i16 = 3;
 const EDITABLE_TRANSPARENCY: i16 = 4;
 const ONE: i32 = 1 << 16;
+const TILE: i16 = 1024;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -183,7 +185,9 @@ pub struct FilterRecord {
     icc_profile_data: Handle,
     icc_profile_size: i32,
     can_use_icc_profiles: i32,
-    reserved: [u8; 1024],
+    has_image_scrap: i32,
+    big_document_data: *mut c_void,
+    reserved: [u8; 1008],
 }
 
 pub struct Host<'a> {
@@ -192,12 +196,14 @@ pub struct Host<'a> {
     _handle_procs: Box<HandleProcs>,
     buffers: BTreeMap<usize, Vec<u8>>,
     tiles: Tiles,
+    suites: Box<Suites>,
+    refusal: Option<String>,
     cancel: Cancel,
     progress: &'a mut dyn FnMut(i32, i32),
 }
 
 impl<'a> Host<'a> {
-    pub fn new(tiles: Tiles, parameters: Handle, cancel: Cancel, progress: &'a mut dyn FnMut(i32, i32)) -> Host<'a> {
+    pub fn new(tiles: Tiles, parameters: Handle, script: &Script, cancel: Cancel, progress: &'a mut dyn FnMut(i32, i32)) -> Host<'a> {
         let mut buffer_procs = Box::new(BufferProcs {
             version: 2,
             count: 5,
@@ -219,9 +225,14 @@ impl<'a> Host<'a> {
             recover_space,
             dispose_regular: dispose_handle,
         });
-        let (width, height) = (tiles.width() as i16, tiles.height() as i16);
+        let original = tiles.original();
+        let side = |value: u32| i16::try_from(value).unwrap_or(i16::MAX);
+        let (width, height) = (side(original.width), side(original.height));
         let size = Point { v: height, h: width };
         let tile = Point::default();
+        let depth = original.depth();
+        let mut suites = Suites::new(original, script, 72 * ONE);
+        let pointers = suites.pointers();
         let mut record: Box<FilterRecord> = Box::new(unsafe { std::mem::zeroed() });
         let r = &mut *record;
         r.abort_proc = Some(test_abort);
@@ -236,7 +247,7 @@ impl<'a> Host<'a> {
         r.buffer_space = BUFFER_SPACE;
         r.back_color = [u8::MAX, u8::MAX, u8::MAX, 0];
         r.host_sig = HOST;
-        r.image_mode = RGB_MODE;
+        r.image_mode = suites.image_mode();
         r.image_h_res = 72 * ONE;
         r.image_v_res = 72 * ONE;
         r.whole_size = size;
@@ -254,19 +265,41 @@ impl<'a> Host<'a> {
         r.out_transparency_mask = 1;
         r.abs_layer_planes = PLANES - 1;
         r.abs_transparency_mask = 1;
-        r.in_plane_bytes = 1;
-        r.out_plane_bytes = 1;
-        r.in_tile_height = height;
-        r.in_tile_width = width;
+        r.in_plane_bytes = depth.plane_bytes() as i32;
+        r.out_plane_bytes = depth.plane_bytes() as i32;
+        let (tile_height, tile_width) = (height.min(TILE), width.min(TILE));
+        r.in_tile_height = tile_height;
+        r.in_tile_width = tile_width;
         r.in_tile_origin = tile;
-        r.abs_tile_height = height;
-        r.abs_tile_width = width;
+        r.abs_tile_height = tile_height;
+        r.abs_tile_width = tile_width;
         r.abs_tile_origin = tile;
-        r.out_tile_height = height;
-        r.out_tile_width = width;
+        r.out_tile_height = tile_height;
+        r.out_tile_width = tile_width;
         r.out_tile_origin = tile;
-        r.depth = 8;
-        Host { record, _buffer_procs: buffer_procs, _handle_procs: handle_procs, buffers: BTreeMap::new(), tiles, cancel, progress }
+        r.depth = depth.bits();
+        r.platform_data = pointers.platform_data;
+        r.process_event = pointers.process_event;
+        r.display_pixels = pointers.display_pixels;
+        r.color_services = pointers.color_services;
+        r.property_procs = pointers.property_procs;
+        r.descriptor_parameters = pointers.descriptor_parameters;
+        r.error_string = pointers.error_string;
+        r.channel_port_procs = pointers.channel_port_procs;
+        r.document_info = pointers.document_info;
+        r.sp_basic = pointers.sp_basic;
+        r.big_document_data = pointers.big_document;
+        Host {
+            record,
+            _buffer_procs: buffer_procs,
+            _handle_procs: handle_procs,
+            buffers: BTreeMap::new(),
+            tiles,
+            suites,
+            refusal: None,
+            cancel,
+            progress,
+        }
     }
 
     pub fn enter<R>(&mut self, call: impl FnOnce(*mut FilterRecord) -> R) -> R {
@@ -282,26 +315,50 @@ impl<'a> Host<'a> {
         call(unsafe { &raw mut *(*host).record })
     }
 
-    pub fn advance(&mut self) -> i16 {
+    pub fn advance(&mut self) -> Result<(), String> {
         let r = &mut *self.record;
-        let input = r.in_rect.window(r.in_lo_plane, r.in_hi_plane);
-        let output = r.out_rect.window(r.out_lo_plane, r.out_hi_plane);
-        match self.tiles.advance(input, output) {
-            Ok((inp, out)) => {
-                r.in_data = inp.data.cast();
-                r.in_row_bytes = inp.row_bytes;
-                r.in_column_bytes = inp.column_bytes;
-                r.out_data = out.data.cast();
-                r.out_row_bytes = out.row_bytes;
-                r.out_column_bytes = out.column_bytes;
-                NO_ERR
-            }
-            Err(_) => BAD_PARAMETERS,
-        }
+        let small = (r.in_rect.window(r.in_lo_plane, r.in_hi_plane), r.out_rect.window(r.out_lo_plane, r.out_hi_plane));
+        let advanced = self.suites.windows(small).and_then(|(input, output)| self.tiles.advance(input, output));
+        let (inp, out) = advanced.inspect_err(|reason| self.refusal = Some(reason.clone()))?;
+        r.in_data = inp.data.cast();
+        r.in_row_bytes = inp.row_bytes;
+        r.in_column_bytes = inp.column_bytes;
+        r.out_data = out.data.cast();
+        r.out_row_bytes = out.row_bytes;
+        r.out_column_bytes = out.column_bytes;
+        Ok(())
     }
 
     pub fn is_done(&self) -> bool {
-        self.record.in_rect.window(0, 0).is_empty() && self.record.out_rect.window(0, 0).is_empty()
+        self.suites.finished(self.record.in_rect.window(0, 0).is_empty() && self.record.out_rect.window(0, 0).is_empty())
+    }
+
+    pub fn refusal(&self) -> Option<&str> {
+        self.refusal.as_deref()
+    }
+
+    pub fn suites(&self) -> &Suites {
+        &self.suites
+    }
+
+    pub fn original(&self) -> &Image {
+        self.tiles.original()
+    }
+
+    pub fn output_mut(&mut self) -> &mut Image {
+        self.tiles.output_mut()
+    }
+
+    pub fn image_mode(&self) -> i16 {
+        self.suites.image_mode()
+    }
+
+    pub fn properties(&self) -> &Properties {
+        self.suites.properties()
+    }
+
+    pub fn properties_mut(&mut self) -> &mut Properties {
+        self.suites.properties_mut()
     }
 
     pub fn parameters(&self) -> Handle {
@@ -326,7 +383,7 @@ thread_local! {
     static HANDLES: RefCell<BTreeMap<usize, Box<HandleCell>>> = const { RefCell::new(BTreeMap::new()) };
 }
 
-fn with_host<R>(fallback: R, call: impl FnOnce(&mut Host<'_>) -> R) -> R {
+pub fn with_host<R>(fallback: R, call: impl FnOnce(&mut Host<'_>) -> R) -> R {
     let host = ACTIVE.get().cast::<Host<'static>>();
     if host.is_null() { fallback } else { call(unsafe { &mut *host }) }
 }
@@ -353,15 +410,15 @@ pub extern "C" fn dispose_handle(handle: Handle) {
     HANDLES.with_borrow_mut(|handles| handles.remove(&(handle as usize)));
 }
 
-extern "C" fn new_handle(size: i32) -> Handle {
+pub extern "C" fn new_handle(size: i32) -> Handle {
     usize::try_from(size).map_or(std::ptr::null_mut(), |size| new_handle_with(vec![0; size]))
 }
 
-extern "C" fn handle_size(handle: Handle) -> i32 {
+pub extern "C" fn handle_size(handle: Handle) -> i32 {
     HANDLES.with_borrow(|handles| handles.get(&(handle as usize)).map_or(0, |cell| cell.bytes.len() as i32))
 }
 
-extern "C" fn resize_handle(handle: Handle, size: i32) -> i16 {
+pub extern "C" fn resize_handle(handle: Handle, size: i32) -> i16 {
     let Ok(size) = usize::try_from(size) else { return MEM_FULL };
     HANDLES.with_borrow_mut(|handles| match handles.get_mut(&(handle as usize)) {
         Some(cell) => {
@@ -373,13 +430,13 @@ extern "C" fn resize_handle(handle: Handle, size: i32) -> i16 {
     })
 }
 
-extern "C" fn lock_handle(handle: Handle, _move_high: u8) -> *mut c_char {
+pub extern "C" fn lock_handle(handle: Handle, _move_high: u8) -> *mut c_char {
     HANDLES.with_borrow(|handles| handles.get(&(handle as usize)).map_or(std::ptr::null_mut(), |cell| cell.data))
 }
 
 extern "C" fn unlock_handle(_handle: Handle) {}
 
-extern "C" fn recover_space(_size: i32) {}
+pub extern "C" fn recover_space(_size: i32) {}
 
 extern "C" fn allocate_buffer(size: i32, id: *mut BufferId) -> i16 {
     let Ok(size) = usize::try_from(size) else { return MEM_FULL };
@@ -410,14 +467,14 @@ extern "C" fn buffer_space() -> i32 {
     BUFFER_SPACE
 }
 
-extern "C" fn test_abort() -> u8 {
+pub extern "C" fn test_abort() -> u8 {
     with_host(0, |host| u8::from(host.cancelled()))
 }
 
-extern "C" fn update_progress(done: i32, total: i32) {
+pub extern "C" fn update_progress(done: i32, total: i32) {
     with_host((), |host| (host.progress)(done, total));
 }
 
 extern "C" fn advance_state() -> i16 {
-    with_host(BAD_PARAMETERS, |host| host.advance())
+    with_host(BAD_PARAMETERS, |host| if host.advance().is_ok() { NO_ERR } else { BAD_PARAMETERS })
 }

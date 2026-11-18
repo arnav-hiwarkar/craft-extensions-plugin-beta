@@ -10,8 +10,12 @@ const MAX_PROPERTIES: usize = 4096;
 
 #[cfg(target_arch = "aarch64")]
 pub const CODE: [u8; 4] = *b"ma64";
+#[cfg(target_arch = "aarch64")]
+pub const FOREIGN: [u8; 4] = *b"mi64";
 #[cfg(target_arch = "x86_64")]
 pub const CODE: [u8; 4] = *b"mi64";
+#[cfg(target_arch = "x86_64")]
+pub const FOREIGN: [u8; 4] = *b"ma64";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pipl {
@@ -19,6 +23,7 @@ pub struct Pipl {
     pub name: String,
     pub category: String,
     pub entry: Option<String>,
+    pub foreign: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -105,7 +110,7 @@ pub fn parse(bytes: &[u8]) -> Result<Pipl, String> {
     if count > MAX_PROPERTIES {
         return Err(format!("the PiPL lists {count} properties, more than {MAX_PROPERTIES}"));
     }
-    let mut pipl = Pipl { kind: [0; 4], name: String::new(), category: String::new(), entry: None };
+    let mut pipl = Pipl { kind: [0; 4], name: String::new(), category: String::new(), entry: None, foreign: None };
     for _ in 0..count {
         let vendor = reader.word::<4>()?;
         let key = reader.word::<4>()?;
@@ -121,6 +126,7 @@ pub fn parse(bytes: &[u8]) -> Result<Pipl, String> {
             NAME => pipl.name = pascal(data)?,
             CATEGORY => pipl.category = pascal(data)?,
             CODE => pipl.entry = Some(c_string(data)?),
+            FOREIGN => pipl.foreign = Some(c_string(data)?),
             _ => {}
         }
     }
