@@ -1,0 +1,1812 @@
+{
+ "area": "sdktrust",
+ "tasks": [
+  {
+   "id": "T-sdktrust-01-rename-guest-native",
+   "title": "Rename guest to craft-guest and native-sdk to craft-native; glob workspace members",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/guest/**",
+    "crates/native-sdk/**",
+    "crates/craft-guest/**",
+    "crates/craft-native/**",
+    "Cargo.toml",
+    "examples/*/Cargo.toml",
+    "templates/effect/Cargo.toml",
+    "templates/panel/Cargo.toml",
+    "scripts/build-native-helpers.py",
+    "scripts/check-beta-examples.py",
+    "xtask/src/main.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-COM-rename-guest-native"
+   ],
+   "deps": [
+    "T-cmd-F2-patch-craft-extensions",
+    "T-cmd-F7-unsafe-exemptions"
+   ],
+   "size": "S",
+   "goal": "Move crates/guest to crates/craft-guest and crates/native-sdk to crates/craft-native (package names already craft-guest and craft-native) and update every dependant path in examples, templates, scripts and the xtask comment ratchet. Switch the root workspace to members = [\"crates/*\", \"crates/ext-js/*\", \"xtask\"] with exclude = [\"crates/ext-js\"] so every later new crate lands without touching the root Cargo.toml. No behaviour changes.",
+   "accept": [
+    "test -d crates/craft-guest && test -d crates/craft-native && ! test -e crates/guest && ! test -e crates/native-sdk",
+    "rg -n 'crates/guest|native-sdk' --glob '!docs/**' --glob '!target/**' . is empty",
+    "lcargo check -p craft-guest; lcargo check -p craft-native; lcargo check -p craft-ext-cli",
+    "python3 scripts/check-beta-examples.py passes"
+   ]
+  },
+  {
+   "id": "T-sdktrust-02-permission-v2-risk",
+   "title": "Permission vocabulary v2 closed enum and risk()",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-core/src/permission.rs",
+    "crates/ext-core/src/permission/**",
+    "crates/ext-core/src/risk.rs",
+    "crates/ext-core/src/legacy/**",
+    "crates/ext-core/src/lib.rs",
+    "crates/ext-core/src/manifest.rs",
+    "crates/ext-core/src/review.rs",
+    "crates/ext-core/locales/en-US/permission.ftl",
+    "crates/ext-store/src/**",
+    "crates/ext-cli/src/**",
+    "crates/ext-manager/src/**",
+    "crates/ext-host/src/**",
+    "crates/ext-ui/src/**",
+    "crates/ext-ui-fw/src/**"
+   ],
+   "cmp": [
+    "CMP-SEC-ext-core-permission"
+   ],
+   "tst": [
+    "TST-SEC-v1",
+    "TST-SEC-v2"
+   ],
+   "refs": [
+    "CON-COM-permission-vocabulary",
+    "CON-COM-risk-api",
+    "CON-COM-removed-permission-spellings",
+    "CON-COM-permission-risk-notice",
+    "DEC-COM-permission-vocabulary-v2",
+    "DEC-COM-d-r",
+    "DEC-COM-d-e",
+    "DEC-COM-d-o",
+    "DEC-COM-error-codes-notfound",
+    "CON-SEC-shared-memory-threads@1",
+    "PERM-COM-app.automation",
+    "PERM-COM-app.events",
+    "PERM-COM-app.intercept",
+    "PERM-COM-app.lifecycle",
+    "PERM-COM-app.preferences",
+    "PERM-COM-app.scripts",
+    "PERM-COM-app.session",
+    "PERM-COM-app.shortcuts",
+    "PERM-COM-app.ui.automate",
+    "PERM-COM-app.view",
+    "PERM-COM-app.windows",
+    "PERM-COM-bus",
+    "PERM-COM-clipboard.monitor",
+    "PERM-COM-clipboard.read",
+    "PERM-COM-clipboard.write",
+    "PERM-COM-collab.presence",
+    "PERM-COM-collab.read",
+    "PERM-COM-collab.write",
+    "PERM-COM-comments.write",
+    "PERM-COM-devices.companion",
+    "PERM-COM-devices.gamepad",
+    "PERM-COM-devices.hid",
+    "PERM-COM-devices.midi",
+    "PERM-COM-devices.serial",
+    "PERM-COM-devices.usb",
+    "PERM-COM-document.create",
+    "PERM-COM-document.edit",
+    "PERM-COM-document.lifecycle",
+    "PERM-COM-document.links",
+    "PERM-COM-document.read",
+    "PERM-COM-document.scripts",
+    "PERM-COM-files.document-folder",
+    "PERM-COM-files.folder:picked",
+    "PERM-COM-files.known",
+    "PERM-COM-files.paths",
+    "PERM-COM-files.picked",
+    "PERM-COM-files.read-home-any",
+    "PERM-COM-files.watch",
+    "PERM-COM-files.write-home-any",
+    "PERM-COM-fonts.activate",
+    "PERM-COM-fonts.read",
+    "PERM-COM-fonts.system",
+    "PERM-COM-free",
+    "PERM-COM-gpu.compile",
+    "PERM-COM-gpu.direct",
+    "PERM-COM-gpu.timing",
+    "PERM-COM-history.control:navigate",
+    "PERM-COM-history.control:snapshot",
+    "PERM-COM-history.read",
+    "PERM-COM-input.app",
+    "PERM-COM-input.hotkey",
+    "PERM-COM-input.monitor",
+    "PERM-COM-media.capture-av",
+    "PERM-COM-media.capture:screen",
+    "PERM-COM-models.install",
+    "PERM-COM-native.full",
+    "PERM-COM-native.restricted",
+    "PERM-COM-os.handoff",
+    "PERM-COM-os.open",
+    "PERM-COM-os.reveal",
+    "PERM-COM-plugins.control",
+    "PERM-COM-plugins.data",
+    "PERM-COM-plugins.install",
+    "PERM-COM-plugins.list",
+    "PERM-COM-print",
+    "PERM-COM-process.run",
+    "PERM-COM-selection.write",
+    "PERM-COM-service",
+    "PERM-COM-ui.open_url",
+    "PERM-COM-ui.web",
+    "PERM-COM-ui.window-elevated",
+    "PERM-COM-ui.window:floating"
+   ],
+   "deps": [
+    "T-rt-02-ext-core-filetypes-persist"
+   ],
+   "size": "L",
+   "goal": "Replace the v1 family:scope Permission (DocumentRead/Edit, FilesRead/Write, Network(String), UiWindow, AppEvents) with the v2 closed enum covering every PERM-COM name and its parameters (<point>, <group>, <topic>, <id>, <vid>:<pid>, <chord>, <plugin>/<name>, picked scopes); each variant has exhaustive, wildcard-free arms for level, host sentence (Fluent id in locales/en-US/permission.ftl), context mask, gesture and asked rule, plus a pending status (D-R mechanism with one fixture entry). risk.rs is the only level source: risk(), plugin_risk() as the maximum, and suite risk. The v1 type moves verbatim to ext_core::legacy::permission as a bridge for ext-host, ext-ui and the old app plugin crates, removed by task 45; in-repo consumers only repoint imports.",
+   "accept": [
+    "permission::tests::every_variant_has_level_sentence_mask_and_rule (iterates Permission::all())",
+    "permission::tests::network_spellings_fail_parse covers net.fetch, network:<host>, net.local and every removed spelling, each error naming the replacement or the out-of-scope reason",
+    "permission::tests::no_manifest_text_in_sentences",
+    "permission::tests::pending_entry_fails_with_awaiting_owner_decision",
+    "risk::tests::plugin_risk_is_max and risk::tests::suite_risk",
+    "rg -n '_ =>' crates/ext-core/src/permission.rs crates/ext-core/src/permission crates/ext-core/src/risk.rs is empty",
+    "lcargo test -p craft-ext-core; lcargo check -p craft-ext-store; lcargo check -p craft-ext-cli; lcargo check -p craft-ext-manager; lcargo check -p craft-ext-ui-fw"
+   ]
+  },
+  {
+   "id": "T-sdktrust-03-notice-policy-switches",
+   "title": "Notices, Fluent notice strings and policy Switches with BUILD_DEFAULTS",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-core/src/notice.rs",
+    "crates/ext-core/src/policy.rs",
+    "crates/ext-core/locales/en-US/notice.ftl",
+    "crates/ext-core/src/lib.rs",
+    "crates/ext-core/tests/notice_snapshots/**",
+    "crates/ext-core/tests/notice_snapshots.rs"
+   ],
+   "cmp": [
+    "CMP-SEC-ext-core-notice",
+    "CMP-SEC-policy-build-defaults",
+    "CMP-COM-ext-core-trust"
+   ],
+   "tst": [
+    "TST-SEC-nt1"
+   ],
+   "refs": [
+    "CON-SEC-notice@1",
+    "CON-SEC-switch-availability@1",
+    "CON-COM-permission-risk-notice",
+    "DEC-COM-bd-defaults",
+    "DEC-COM-d-r",
+    "DEC-COM-d-e",
+    "DEC-COM-d-o",
+    "QAS-SEC-switch-flip-applies"
+   ],
+   "deps": [
+    "T-sdktrust-02-permission-v2-risk"
+   ],
+   "size": "M",
+   "goal": "Add notice.rs (Notice, FullCauses, NoticeContext, notices()) with every section 7.3 Fluent id in locales/en-US/notice.ftl, so no notice text exists outside that file and plugins cannot style host notices. Add policy.rs as the single pure authority for Switches, BUILD_DEFAULTS (all on except web CefWindow and windows_wfp WhenInstalled) and availability() returning Unavailable{BuildSwitch, switch}; ext-runtime's policy.rs (rt area) parses organisation policy into these types and never redefines them. permission.rs, risk.rs, notice.rs and policy.rs together form the M1-frozen permission-risk-notice interface; filetypes.rs and persist.rs in the same crate are built by the rt area.",
+   "accept": [
+    "tests/notice_snapshots.rs snapshots every NoticeContext (insta-style golden files under tests/notice_snapshots/)",
+    "notice::tests::full_access_never_alone and notice::tests::standard_for_every_non_official",
+    "policy::tests::build_defaults_snapshot and policy::tests::each_switch_off_and_on_columns (table-driven over every field)",
+    "policy::tests::switch_off_never_fails_parse",
+    "notice::tests::no_notice_text_outside_ftl scans ../../../{effectcraft,photocraft,figcraft}/crates and crates/ for notice strings and finds 0",
+    "lcargo test -p craft-ext-core"
+   ],
+   "notes": "Dedupe: single owner of Switches and BUILD_DEFAULTS; ext-runtime (T-rt-05) consumes them. filetypes.rs and persist.rs are T-rt-02's."
+  },
+  {
+   "id": "T-sdktrust-04-manifest3-core",
+   "title": "Manifest schema 3: identity, engine, apps, permissions, contributions and generated closed lists",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-core/src/manifest.rs",
+    "crates/ext-core/src/manifest/**",
+    "crates/ext-core/src/legacy/**",
+    "crates/ext-core/src/contract.rs",
+    "crates/ext-core/src/lock.rs",
+    "crates/ext-core/src/lib.rs",
+    "crates/ext-store/src/**",
+    "crates/ext-cli/src/**",
+    "crates/ext-manager/src/**",
+    "crates/ext-host/src/**",
+    "crates/ext-ui/src/**",
+    "crates/ext-ui-fw/src/**"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-manifest@3",
+    "CON-COM-manifest.schema",
+    "CON-COM-manifest.identity-keys",
+    "CON-COM-manifest.engine",
+    "CON-COM-manifest.apps",
+    "CON-COM-manifest.permissions",
+    "CON-COM-manifest.permissions.why",
+    "CON-COM-manifest.contribution",
+    "CON-COM-manifest.contribution.app-kinds",
+    "CON-COM-manifest.contribution.bus",
+    "CON-COM-manifest.contribution.command",
+    "CON-COM-manifest.contribution.drag",
+    "CON-COM-manifest.contribution.gpu",
+    "CON-COM-manifest.contribution.hook",
+    "CON-COM-manifest.contribution.row-decoration",
+    "CON-COM-manifest.contribution.service",
+    "CON-COM-manifest.contribution.surface",
+    "CON-COM-manifest.determinism",
+    "CON-COM-manifest-per-app-module",
+    "CON-COM-generated-closed-lists",
+    "CON-COM-contribution-kinds-code",
+    "CON-COM-contribution-kinds-data",
+    "CON-COM-contribution-kinds-app",
+    "CON-COM-anim.ease@1.0",
+    "CON-COM-app.session@2.0",
+    "CON-COM-command@1.0",
+    "CON-COM-craft.canonical@1.0",
+    "CON-COM-craft.runtime@2.0",
+    "CON-COM-craft.ui@1.5",
+    "CON-COM-format.import@1.0",
+    "CON-COM-gpu.kernel@1.0",
+    "CON-COM-graph.node@1.0",
+    "CON-COM-hook@1.0",
+    "CON-COM-item.renderer@1.0",
+    "CON-COM-native.helper@2.0",
+    "CON-COM-nn@1.0",
+    "CON-COM-render.output@1.0",
+    "CON-COM-resource.preset@1.0",
+    "CON-COM-row.decoration@1.0",
+    "CON-COM-service@1.0",
+    "CON-COM-timeline.lane@1.0",
+    "CON-COM-tool@1.0",
+    "CON-COM-vector.effect@1.0",
+    "CON-COM-video.transition@1.0",
+    "CON-COM-web.window@1.0",
+    "CON-COM-audio.effect@1.0"
+   ],
+   "deps": [
+    "T-sdktrust-03-notice-policy-switches"
+   ],
+   "size": "L",
+   "goal": "Replace the schema-2 manifest.rs (moved verbatim to ext_core::legacy::manifest for the bridge) with a manifest/ module that parses schema 3 only and refuses unknown fields: identity keys, [engine] with per-app module override, [apps], [permissions] required/optional parsed by Permission::parse with [permissions.why] (<= 200 chars, sanitised, required for L2+), [[contribution]] with exec fallback lists and every kind subtable. Add lock.rs with a LockView (kinds, points, families, contract schemas from platform.lock.json) so parse refuses a kind, hook point or family absent for any app in [apps] and validates app-kind subtables against the lock schema, without ext-core depending on ext-runtime. Schema 1/2 keys ([plugin], [package], [[contributes.*]], runtime=, [why], per-contribution permissions) fail with a fix-it naming the schema 3 key.",
+   "accept": [
+    "manifest::tests::unknown_field_refused",
+    "manifest::tests::schema2_keys_fail_with_fixit (one case per removed key)",
+    "manifest::tests::tier_and_risk_never_package_stated",
+    "manifest::tests::kind_absent_from_lock_refused and hook_point_absent_refused",
+    "manifest::tests::why_required_for_l2_and_capped_at_200",
+    "manifest::tests::per_app_module_override_and_apps_narrowing",
+    "lcargo test -p craft-ext-core; lcargo check -p craft-ext-store; lcargo check -p craft-ext-cli"
+   ]
+  },
+  {
+   "id": "T-sdktrust-05-manifest3-tables-package",
+   "title": "Manifest schema 3 process, native, model, companion, agents, share, licensing, settings and package layout",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-core/src/manifest/**",
+    "crates/ext-core/src/package.rs",
+    "crates/ext-core/src/form.rs",
+    "crates/ext-core/src/lib.rs",
+    "crates/ext-core/tests/docs_fixtures.rs"
+   ],
+   "cmp": [
+    "CMP-SEC-ext-core-manifest",
+    "CMP-COM-ext-core"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-manifest.process",
+    "CON-COM-manifest.native",
+    "CON-COM-manifest.model",
+    "CON-COM-manifest.companion",
+    "CON-COM-manifest.agents",
+    "CON-COM-manifest.share",
+    "CON-COM-manifest.licensing",
+    "CON-COM-manifest.settings",
+    "CON-COM-package-layout",
+    "CON-COM-native.helper@2.0",
+    "CON-COM-nn@1.0",
+    "PERM-COM-process.run",
+    "PERM-COM-native.full",
+    "PERM-COM-native.restricted",
+    "PERM-COM-devices.companion",
+    "PERM-COM-plugins.data",
+    "DEC-COM-d-e"
+   ],
+   "deps": [
+    "T-sdktrust-04-manifest3-core"
+   ],
+   "size": "L",
+   "goal": "Complete schema 3 with [[process]] (exe as Package(path), Pick{kind,hint,bundle_ids} or System(Shell) only with confinement = full; pick = true refused with a fix-it), [[native]] v2, [[model]] pinned by sha256 with backend preference, [[companion]], [agents] expose candidates, [share] storage, [licensing] install_id with InstallIdScope, and [settings] generating a form schema with sensitive fields marked for the keychain. Add package.rs validating the package directory layout (craft-plugin.toml, modules, js, shaders, models, ui, locales, forms, assets, bin/<target>) independent of the zip reader. Every TOML block under docs/plugins becomes a parse fixture (C20).",
+   "accept": [
+    "manifest::tests::system_shell_requires_full_confinement",
+    "manifest::tests::pick_true_refused_with_fixit",
+    "manifest::tests::network_permission_in_any_table_refused",
+    "manifest::tests::model_requires_sha256",
+    "manifest::tests::install_id_scope_plugin_and_vendor",
+    "manifest::tests::settings_sensitive_to_keychain",
+    "package::tests::layout_accepts_reference_tree_and_refuses_unknown_top_level",
+    "tests/docs_fixtures.rs parses every ```toml block under docs/plugins with schema = 3 and fails on any other schema",
+    "lcargo test -p craft-ext-core"
+   ]
+  },
+  {
+   "id": "T-sdktrust-06-review-submission",
+   "title": "Widening review and submission checks with lock-aware permission diffs",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-core/src/review.rs",
+    "crates/ext-core/src/review/**"
+   ],
+   "cmp": [
+    "CMP-SEC-ext-core-review"
+   ],
+   "tst": [
+    "TST-SEC-w1"
+   ],
+   "refs": [
+    "CON-COM-manifest@3",
+    "CON-COM-risk-api",
+    "CON-COM-generated-closed-lists",
+    "DEC-COM-permission-vocabulary-v2"
+   ],
+   "deps": [
+    "T-sdktrust-05-manifest3-tables-package"
+   ],
+   "size": "M",
+   "goal": "Rewrite review.rs on schema 3: widenings() classifies every manifest delta (permissions, processes, natives, models, companions, agents, share, licensing, hook points, contributions per app) as widening or not, and submission() returns the section 12.6 rows (lookalike names, widened permissions, immutable releases) plus an api.lock-aware diff listing the app commands a new permission unlocks. The submission logic currently in ext-cli/src/catalogue/submission.rs becomes a thin caller in task 12.",
+   "accept": [
+    "review::tests::every_manifest_delta_is_classified (property test: random field mutation yields a Widening unless it narrows)",
+    "review::tests::lock_aware_diff_lists_unlocked_commands from a fixture api.lock.json",
+    "review::tests::lookalike_and_immutable_release_rows",
+    "lcargo test -p craft-ext-core"
+   ]
+  },
+  {
+   "id": "T-sdktrust-07-store-state-machine",
+   "title": "ext-store lifecycle state machine with crash-safe transitions",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-store/src/state.rs",
+    "crates/ext-store/src/state/**",
+    "crates/ext-store/src/lib.rs",
+    "crates/ext-store/Cargo.toml",
+    "crates/ext-store/tests/kills.rs",
+    "crates/ext-store/tests/kill_child/**"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-lifecycle-states",
+    "CON-COM-store-state-machine",
+    "CON-SEC-switch-availability@1",
+    "DEC-COM-bd-defaults"
+   ],
+   "deps": [
+    "T-sdktrust-03-notice-policy-switches",
+    "T-sdktrust-05-manifest3-tables-package"
+   ],
+   "size": "L",
+   "goal": "Replace store-v2.json state.rs with one state machine in ext_store::state shared by every app, the launcher and every CLI: Available, Downloaded, Installed(disabled), Prepared, Enabled, Loaded, Held (widening update or required switch off), Quarantined (strikes or crash journal, user re-enable only), Revoked (terminal per version) and Removed, with transitions as a total function over (state, event). State lives in a journaled store-v3 file written atomically (craft-atomic through a path dependency on ../craft-libs instead of the current storytold git pin), with a one-way import of store-v2.json. index.bin is the frozen state index for readers.",
+   "accept": [
+    "state::tests::transition_table_is_total (every state x event has an explicit outcome)",
+    "state::tests::enabled_only_via_setup_approval, revoked_cannot_be_reenabled, required_switch_off_holds_and_restores_previous",
+    "tests/kills.rs: 200 random SIGKILLs of a child process mid-transition each leave the prior or the next committed state, never a mix",
+    "state::tests::imports_store_v2_once",
+    "lcargo test -p craft-ext-store"
+   ]
+  },
+  {
+   "id": "T-sdktrust-08-store-grants",
+   "title": "HMAC grants, widening holds, provider review and request rate",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-store/src/grants.rs",
+    "crates/ext-store/src/grants/**",
+    "crates/ext-store/src/lib.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-SEC-w3"
+   ],
+   "refs": [
+    "CON-COM-lifecycle-states",
+    "CON-COM-risk-api",
+    "PERM-COM-service",
+    "PERM-COM-plugins.data",
+    "DEC-COM-error-codes-notfound"
+   ],
+   "deps": [
+    "T-sdktrust-06-review-submission",
+    "T-sdktrust-07-store-state-machine"
+   ],
+   "size": "M",
+   "goal": "Add grants.rs: approved permissions per (plugin, version, app) bound by an HMAC over the grant record with a per-install key kept in the OS keychain, so a tampered grant file reads as no grant. Updates whose review::widenings() is non-empty enter Held; a service provider widening marks consumers NeedsReview (the gate maps it to -2). A request limiter allows one permission sheet per minute per plugin and suppresses after 3 refusals.",
+   "accept": [
+    "grants::tests::tampered_record_is_no_grant",
+    "grants::tests::widening_update_enters_held",
+    "grants::tests::provider_widening_marks_consumer_needs_review",
+    "grants::tests::rate_100_requests_one_sheet_per_minute_suppressed_after_3",
+    "lcargo test -p craft-ext-store"
+   ]
+  },
+  {
+   "id": "T-sdktrust-09-store-install-facade",
+   "title": "Package install, verify, quarantine and the new Store facade",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-store/src/unpack.rs",
+    "crates/ext-store/src/package/**",
+    "crates/ext-store/src/index.rs",
+    "crates/ext-store/src/store.rs",
+    "crates/ext-store/src/manager.rs",
+    "crates/ext-store/src/lib.rs",
+    "crates/ext-store/Cargo.toml",
+    "crates/ext-store/src/tests.rs",
+    "crates/ext-store/src/testutil.rs",
+    "crates/ext-store/src/view.rs",
+    "crates/ext-store/src/location.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-store"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-package-zip",
+    "CON-COM-package-layout",
+    "CON-COM-lifecycle-states",
+    "CON-COM-store-state-machine",
+    "PERM-COM-models.install"
+   ],
+   "deps": [
+    "T-sdktrust-08-store-grants"
+   ],
+   "size": "L",
+   "goal": "Rewrite unpack.rs to the .craftplugin rules (no symlinks, absolute paths or .., <= 4,096 entries, <= 4 GiB, model data packages up to 64 GiB in parts of <= 2 GiB) with sha256 as identity checked against the pin, and rebuild store.rs as the one Store facade (download, verify, install, prepare, enable, update, rollback, remove keeping or deleting data, quarantine including model packages) driving state and grants. The old ext_store::Manager becomes a thin adapter over the facade for current callers and is deleted in task 45.",
+   "accept": [
+    "unpack::tests::refuses_symlink, absolute, dotdot, 4097_entries, oversize, wrong_sha256",
+    "unpack::tests::model_package_parts_reassemble_and_verify",
+    "store::tests::install_never_enables, rollback_restores_previous_release, remove_keeps_or_deletes_data, model_quarantine",
+    "lcargo test -p craft-ext-store"
+   ]
+  },
+  {
+   "id": "T-sdktrust-10-tuf-catalogue",
+   "title": "TUF client and publisher, revocation, cool-offs and updates",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-store/src/trust.rs",
+    "crates/ext-store/src/trust/**",
+    "crates/ext-store/src/revocation.rs",
+    "crates/ext-store/src/updates.rs",
+    "crates/ext-store/src/catalogue.rs",
+    "crates/ext-store/src/lib.rs",
+    "crates/ext-store/Cargo.toml",
+    "crates/ext-store/tests/fixtures/tuf/**",
+    "crates/ext-store/tests/supply_chain.rs",
+    "crates/ext-core/src/catalogue.rs"
+   ],
+   "cmp": [
+    "CMP-COM-tuf-provenance"
+   ],
+   "tst": [
+    "TST-SEC-supply-chain"
+   ],
+   "refs": [
+    "CON-COM-store-state-machine",
+    "CON-COM-lifecycle-states",
+    "CON-COM-package-zip"
+   ],
+   "deps": [
+    "T-sdktrust-09-store-install-facade"
+   ],
+   "size": "L",
+   "goal": "Replace the single-key ed25519 index.json.sig check (verify_index, TRUSTED_KEYS, index.signed snapshot) with a TUF client built on the tough crate: an offline threshold root compiled in, timestamp, snapshot and targets roles with rollback and freeze protection, and catalogue records carried as targets custom metadata typed in ext-core catalogue.rs. revocation.rs reads a signed revocation target refreshed hourly and moves matching versions to Revoked; updates.rs applies cool-offs (72 h Community, 24 h Verified, none Official) and holds widening updates. A publisher module (tough editor) produces the same metadata for craft-ext catalogue and test fixtures; it never reads real keys.",
+   "accept": [
+    "tests/supply_chain.rs: every tampered fixture (bad signature, expired timestamp, rolled-back snapshot, mix-and-match targets, wrong hash, wrong length, below-threshold root rotation) is refused: 100%",
+    "trust::tests::offline_sideload_installs_from_bundle_without_network",
+    "revocation::tests::revoked_version_enters_revoked_not_quarantined",
+    "updates::tests::cool_off_per_tier and widening_update_is_held",
+    "rg -n 'verify_index|TRUSTED_KEYS|index.json.sig' crates/ is empty",
+    "lcargo test -p craft-ext-store; lcargo test -p craft-ext-core"
+   ]
+  },
+  {
+   "id": "T-sdktrust-11-ext-manager-model",
+   "title": "Manager and store view model: installed, discover, updates, activity, problems",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-manager/src/model/**",
+    "crates/ext-manager/src/lib.rs",
+    "crates/ext-manager/Cargo.toml"
+   ],
+   "cmp": [
+    "CMP-COM-ext-manager"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-lifecycle-states",
+    "CON-SEC-notice@1",
+    "CON-COM-risk-api",
+    "CON-COM-permission-risk-notice",
+    "CON-SEC-switch-availability@1"
+   ],
+   "deps": [
+    "T-sdktrust-03-notice-policy-switches",
+    "T-sdktrust-10-tuf-catalogue"
+   ],
+   "size": "L",
+   "goal": "Add ext_manager::model, the one view model every app shell, the launcher store page and CLIs render: installed, discover (catalogue search and listing detail), updates (cool-off, held widenings with a diff), activity, and problems (held, quarantined, revoked, unavailable by switch) with fixes. Setup and widening sheets are data: permissions grouped by risk() with sentences and notices() from ext-core, so no renderer composes trust text. The current egui-era modules stay until task 45 removes them after ext-ui-fw adopts the model.",
+   "accept": [
+    "model::tests::setup_sheet_groups_by_risk_and_carries_notices",
+    "model::tests::held_update_shows_widening_diff",
+    "model::tests::problems_cover_every_non_running_state",
+    "model::tests::headless_flows_never_prompt (a Prompt-free policy returns Refused with a reason)",
+    "lcargo test -p craft-ext-manager"
+   ]
+  },
+  {
+   "id": "T-sdktrust-12-ext-dev-core",
+   "title": "craft-ext authoring CLI crate: new, build, migrate, lint, pack, submit, doctor, catalogue",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-dev/**",
+    "crates/ext-cli/src/author.rs",
+    "crates/ext-cli/src/catalogue.rs",
+    "crates/ext-cli/src/catalogue/**",
+    "crates/ext-cli/src/main.rs",
+    "crates/ext-cli/src/lib.rs",
+    "crates/ext-cli/Cargo.toml",
+    "templates/**",
+    "scripts/build-test-catalogue.py",
+    "scripts/catalogue-smoke.py",
+    "scripts/e2e.sh"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-manifest@3",
+    "CON-COM-package-zip",
+    "CON-COM-package-layout",
+    "CON-COM-contribution-kinds-code",
+    "CON-COM-contribution-kinds-data",
+    "DEC-COM-languages-all-day-one"
+   ],
+   "deps": [
+    "T-sdktrust-01-rename-guest-native",
+    "T-sdktrust-06-review-submission",
+    "T-sdktrust-10-tuf-catalogue"
+   ],
+   "size": "L",
+   "goal": "Create crates/ext-dev (binary craft-ext) and move the author and catalogue tools out of ext-cli (author.rs, catalogue.rs, catalogue/submission.rs and the tools feature with its ext-host and wasmi dependencies), so ext-cli stays the embeddable management library. Implement new <kind> (one template per code and data contribution kind, each with a passing test), build for Rust, C, Zig, AssemblyScript and JS/TS packages, migrate (schema 1/2 to 3), lint, pack (.craftplugin per the package rules), submit, doctor, and catalogue build/check/check-submission over review.rs and the TUF publisher.",
+   "accept": [
+    "craft-ext new <kind> for every code and data kind produces a package whose own test passes (ext-dev tests: new_each_kind_builds_and_tests)",
+    "migrate::tests::schema2_examples_migrate_to_valid_schema3",
+    "pack::tests::output_satisfies_unpack_rules",
+    "catalogue::tests::check_submission_uses_review_rows",
+    "rg -n 'craft-ext-host|wasmi' crates/ext-cli/Cargo.toml is empty",
+    "lcargo test -p craft-ext-dev; lcargo check -p craft-ext-cli"
+   ]
+  },
+  {
+   "id": "T-sdktrust-13-provenance-sign",
+   "title": "craft-ext sign and offline Sigstore provenance verification",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-store/src/provenance.rs",
+    "crates/ext-store/src/lib.rs",
+    "crates/ext-store/Cargo.toml",
+    "crates/ext-store/tests/fixtures/provenance/**",
+    "crates/ext-dev/src/sign/**"
+   ],
+   "cmp": [
+    "CMP-SEC-ext-store"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-package-zip",
+    "CON-COM-store-state-machine"
+   ],
+   "deps": [
+    "T-sdktrust-10-tuf-catalogue",
+    "T-sdktrust-12-ext-dev-core"
+   ],
+   "size": "M",
+   "goal": "Add provenance.rs verifying Sigstore bundles and GitHub attestations offline against an embedded trust root for native, Verified and Official packages (and recording the Reproduced badge from catalogue CI), and craft-ext sign producing the bundle for a packed .craftplugin from a key path or CI identity without ever printing key material. With state, grants, trust, revocation and provenance in place ext-store is complete.",
+   "accept": [
+    "provenance::tests::valid_bundle_accepts, wrong_digest_refused, wrong_identity_refused, expired_cert_without_tlog_refused",
+    "sign::tests::sign_then_verify_round_trip with a generated test key",
+    "lcargo test -p craft-ext-store; lcargo test -p craft-ext-dev"
+   ]
+  },
+  {
+   "id": "T-sdktrust-14-ext-cli-management",
+   "title": "Embeddable management commands on the new store and manager",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-cli/src/lib.rs",
+    "crates/ext-cli/src/manage/**",
+    "crates/ext-cli/src/known_apps.rs",
+    "crates/ext-cli/Cargo.toml"
+   ],
+   "cmp": [
+    "CMP-COM-ext-cli",
+    "CMP-SEC-ext-cli"
+   ],
+   "tst": [
+    "TST-SEC-supply-chain"
+   ],
+   "refs": [
+    "CON-COM-lifecycle-states",
+    "CON-SEC-switch-availability@1",
+    "CON-COM-store-state-machine"
+   ],
+   "deps": [
+    "T-sdktrust-11-ext-manager-model",
+    "T-sdktrust-12-ext-dev-core",
+    "T-sdktrust-13-provenance-sign"
+   ],
+   "size": "M",
+   "goal": "Rebuild run_plugin on the Store facade and ext_manager::model: list, search, install, install-file, setup, update, rollback, pin, remove, project status, plus activity, revocations import, export --bundle (offline sideload bundle verified by TUF and provenance) and --safe-mode, identical through every app CLI. Headless runs never prompt: anything needing approval returns a stated refusal.",
+   "accept": [
+    "manage::tests::headless_never_prompts across every command",
+    "manage::tests::export_bundle_then_offline_install_succeeds_and_tampered_bundle_refused",
+    "manage::tests::revocations_import_moves_versions_to_revoked",
+    "manage::tests::safe_mode_loads_no_plugins",
+    "lcargo test -p craft-ext-cli"
+   ]
+  },
+  {
+   "id": "T-sdktrust-15-bindgen-rust-c-zig",
+   "title": "ext-bindgen: lock model, Rust, C and Zig generators and per-app permission tables",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-bindgen/**",
+    "crates/craft-guest/src/gen/**",
+    "docs/plugins/api/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-bindgen"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-craft.canonical@1.0",
+    "CON-COM-craft.runtime@2.0",
+    "CON-COM-app.session@2.0",
+    "CON-COM-generated-closed-lists",
+    "DEC-COM-languages-all-day-one",
+    "DEC-COM-error-codes-notfound",
+    "CON-COM-sdk-surface"
+   ],
+   "deps": [
+    "T-sdktrust-01-rename-guest-native",
+    "T-sdktrust-02-permission-v2-risk",
+    "CMP-COM-craft-command"
+   ],
+   "size": "L",
+   "goal": "Create crates/ext-bindgen reading api.lock.json (craft-command generator) and platform.lock.json into one model, and generating the Rust modules into crates/craft-guest/src/gen/ (apps::<app> typed function per exposed command with Default params and typed results, canonical and platform ops, typed errors carrying the needed permission and reason), C headers, Zig bindings, and docs/plugins/api/<app>.md permission tables with permission, context, gesture and level per row. Output is deterministic so C9 can fail on drift; generation runs against fixture locks here and against the real locks in task 46.",
+   "accept": [
+    "golden tests for each generator over tests/fixtures/{api,platform}.lock.json",
+    "bindgen::tests::output_is_byte_stable across two runs",
+    "clang -fsyntax-only on the generated header and zig ast-check on the generated .zig (skipped with a printed reason only when the tool is absent)",
+    "lcargo test -p craft-ext-bindgen; lcargo check -p craft-guest --target wasm32-unknown-unknown"
+   ]
+  },
+  {
+   "id": "T-sdktrust-16-craft-guest-abi2",
+   "title": "craft-guest 2.0 ABI 2 runtime half and SDK surface",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-guest/**",
+    "examples/*/src/**"
+   ],
+   "cmp": [
+    "CMP-COM-craft-guest"
+   ],
+   "tst": [
+    "TST-COM-ws4-sdk"
+   ],
+   "refs": [
+    "CON-COM-sdk-surface",
+    "CON-COM-craft.runtime@2.0",
+    "CON-COM-craft.canonical@1.0",
+    "CON-COM-app.session@2.0",
+    "DEC-COM-rename-guest-native",
+    "DEC-COM-error-codes-notfound",
+    "CON-COM-command@1.0",
+    "CON-COM-hook@1.0"
+   ],
+   "deps": [
+    "T-sdktrust-15-bindgen-rust-c-zig",
+    "CMP-COM-ext-ipc"
+   ],
+   "size": "L",
+   "goal": "Implement craft-guest 2.0 on ABI 2: the seven host imports, the ext-ipc descriptor codec, typed errors, cx.edit, cx.group, txn::modal, gpu::Persistent, native::*, host.capabilities and host.api_level(app), step references and one-retry semantics, and entry macros per code contribution kind, all over the generated modules in src/gen. The ABI 1 surface moves under craft_guest::v1 (examples repoint their imports) until task 42 deletes it. The SDK surface is frozen at M3 per CON-COM-sdk-surface.",
+   "accept": [
+    "sdk unit tests: one_retry_on_conflict, step_reference_resolves_after_batch, typed_error_names_permission, modal_scope_closes_on_drop",
+    "lcargo test -p craft-guest; lcargo check -p craft-guest --target wasm32-unknown-unknown",
+    "lcargo check --manifest-path examples/halftone/Cargo.toml"
+   ]
+  },
+  {
+   "id": "T-sdktrust-17-guest-contributions",
+   "title": "craft-guest contribution modules for every code contract",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-guest/src/contrib/**",
+    "crates/craft-guest/src/lib.rs",
+    "crates/craft-guest/Cargo.toml"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-anim.ease@1.0",
+    "CON-COM-app.session@2.0",
+    "CON-COM-command@1.0",
+    "CON-COM-craft.canonical@1.0",
+    "CON-COM-craft.runtime@2.0",
+    "CON-COM-craft.ui@1.5",
+    "CON-COM-format.import@1.0",
+    "CON-COM-gpu.kernel@1.0",
+    "CON-COM-graph.node@1.0",
+    "CON-COM-hook@1.0",
+    "CON-COM-item.renderer@1.0",
+    "CON-COM-native.helper@2.0",
+    "CON-COM-nn@1.0",
+    "CON-COM-render.output@1.0",
+    "CON-COM-resource.preset@1.0",
+    "CON-COM-row.decoration@1.0",
+    "CON-COM-service@1.0",
+    "CON-COM-timeline.lane@1.0",
+    "CON-COM-tool@1.0",
+    "CON-COM-vector.effect@1.0",
+    "CON-COM-video.transition@1.0",
+    "CON-COM-web.window@1.0",
+    "CON-COM-audio.effect@1.0",
+    "CON-COM-sdk-surface",
+    "CON-SEC-shared-memory-threads@1"
+   ],
+   "deps": [
+    "T-sdktrust-16-craft-guest-abi2",
+    "T-sdktrust-31-audio-dsp",
+    "CMP-COM-ext-ui-model"
+   ],
+   "size": "L",
+   "goal": "Add typed guest modules for each code contract: audio.effect/instrument/note-fx with CLAP semantics and craft-audio-dsp re-exported, gpu.kernel/pass/api, nn, T1 UI trees from ext-ui-model types, graph.node, vector.effect, video.transition, anim.ease, format.import/export, item.renderer, timeline.lane, tool and input.filter, row.decoration, service and hook. Each module is a thin typed layer over the ABI 2 core with a host-free unit test.",
+   "accept": [
+    "one unit test per contract module under crates/craft-guest/src/contrib/*/tests.rs",
+    "audio::tests::process_allocates_nothing (counting allocator)",
+    "lcargo test -p craft-guest; lcargo check -p craft-guest --target wasm32-unknown-unknown"
+   ]
+  },
+  {
+   "id": "T-sdktrust-18-craft-native-2",
+   "title": "craft-native 2.0 helper SDK over ext-ipc",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-native/**"
+   ],
+   "cmp": [
+    "CMP-COM-craft-native"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-native-helper-rpc@1",
+    "CON-COM-native.helper@2.0",
+    "CON-EC-native.helper@2",
+    "CON-COM-manifest.native",
+    "PERM-COM-native.full",
+    "PERM-COM-native.restricted"
+   ],
+   "deps": [
+    "T-sdktrust-16-craft-guest-abi2",
+    "CMP-COM-ext-ipc",
+    "CMP-COM-ext-shm",
+    "CMP-COM-craft-gpu",
+    "CMP-COM-ext-broker"
+   ],
+   "size": "L",
+   "goal": "Rebuild craft-native on native protocol 2 over ext-ipc rings: the same ops as Wasm through the generated bindings, craft_native::serve(method, fn) for RPC from Wasm or JS, shared arenas, shared textures from craft-gpu::interop (Metal, D3D12, Vulkan handles), remote surfaces and broker file requests. The stdin/stdout JSON protocol 1 moves under craft_native::v1 until task 42 deletes it.",
+   "accept": [
+    "rpc::tests::serve_round_trip_under_50us_p99 on the Mac (measured, printed)",
+    "texture::tests::metal_shared_texture_zero_copy on the Mac (0 pixel copies counted)",
+    "rpc::tests::helper_exit_is_one_strike",
+    "lcargo test -p craft-native"
+   ]
+  },
+  {
+   "id": "T-sdktrust-19-js-ts-sdk",
+   "title": "JS/TS SDK: TypeScript and AssemblyScript bindings, craft.js glue and TS stripping",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-bindgen/src/ts/**",
+    "crates/ext-bindgen/src/assemblyscript/**",
+    "crates/ext-js/sdk/**",
+    "crates/ext-dev/src/build/js.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-js"
+   ],
+   "tst": [],
+   "refs": [
+    "DEC-COM-languages-all-day-one",
+    "CON-COM-craft.runtime@2.0",
+    "CON-COM-sdk-surface",
+    "CON-COM-package-layout"
+   ],
+   "deps": [
+    "T-sdktrust-15-bindgen-rust-c-zig",
+    "T-sdktrust-12-ext-dev-core",
+    "CMP-COM-ext-engine"
+   ],
+   "size": "L",
+   "goal": "Add the TypeScript (.d.ts plus ES module per app) and AssemblyScript generators to ext-bindgen and create crates/ext-js/sdk (craft-ext-js): the craft.js glue exposing the seven imports to JS with Promise bridging and typed errors, the module loader for js/*.js with source maps, and the TS type stripper (oxc) that craft-ext build calls. The same surface runs on V8 on desktop and QuickJS on web and iOS.",
+   "accept": [
+    "golden tests for the TS and AssemblyScript generators",
+    "sdk::tests::craft_js_round_trip on the ext-engine V8 host and on QuickJS",
+    "build::tests::ts_strip_preserves_source_map_positions",
+    "lcargo test -p craft-ext-js; lcargo test -p craft-ext-bindgen"
+   ]
+  },
+  {
+   "id": "T-sdktrust-20-node-compat",
+   "title": "ext-js node-compat: Node modules over platform ops with the page half",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-js/node-compat/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-js-node-compat",
+    "CMP-COM-node-compat"
+   ],
+   "tst": [
+    "TST-COM-s-node"
+   ],
+   "refs": [
+    "DEC-EC-ec-cep-node-compat",
+    "DEC-EC-ec-taint-pointer",
+    "PERM-COM-files.picked",
+    "PERM-COM-files.read-home-any",
+    "PERM-COM-files.write-home-any",
+    "PERM-COM-files.watch",
+    "PERM-COM-process.run",
+    "CON-COM-node-error-mapping@1",
+    "DEC-PC-compat-file-execute-mapping"
+   ],
+   "deps": [
+    "T-sdktrust-19-js-ts-sdk",
+    "CMP-COM-ext-worker",
+    "CMP-COM-ext-web",
+    "CMP-COM-ext-runtime"
+   ],
+   "size": "L",
+   "goal": "Create crates/ext-js/node-compat, the single home of Node semantics: fs, path, os, child_process (process.run), crypto, process and the network modules (which return -9), with src/ops.rs mapping each call to one platform op and a stat cache invalidated by files.changed. The page half @craft/node-compat/page serves CEF pages over the shared __sync transport. photoshop-compat, cep-compat, EffectCraft CEP and plain JS plugins all import it.",
+   "accept": [
+    "S-NODE bench on the Mac: fs.statSync from a CEF page p99 <= 50 us; folder.list {stat:true} over 10k files <= 20 ms; 0 deadlocks with a busy worker (numbers printed)",
+    "node_compat::tests::net_modules_return_minus_9",
+    "node_compat::tests::stat_cache_invalidated_by_files_changed",
+    "lcargo test -p craft-ext-js-node-compat",
+    "test error_codes_map_to_errno exercises every node-error-mapping@1 entry in sync and async forms (absorbed from T-pc-40)"
+   ],
+   "notes": "Dedupe: sole owner of crates/ext-js/node-compat (T-pc-40 removed)."
+  },
+  {
+   "id": "T-sdktrust-21-js-mirror",
+   "title": "ext-js columnar worker mirror for node-proxy getters",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-js/mirror/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-js-figma-mirror"
+   ],
+   "tst": [
+    "TST-FC-figma-compat-getter-ipc"
+   ],
+   "refs": [
+    "CON-COM-script-gatebackend@1"
+   ],
+   "deps": [
+    "T-sdktrust-19-js-ts-sdk",
+    "CMP-COM-events"
+   ],
+   "size": "M",
+   "goal": "Create crates/ext-js/mirror: a columnar node mirror in the worker fed by the app change stream, serving node-proxy getters with 0 IPC and invalidating exactly the touched columns. figma-compat (fc area) and photoshop-uxp proxies (pc area) read through it, and gatebackend uses it for clean getters.",
+   "accept": [
+    "mirror::tests::replay_20_figma_getter_traces_zero_ipc_equal_values",
+    "mirror::tests::change_invalidates_only_touched_columns",
+    "bench: clean getter <= 1 us p99 on the Mac",
+    "lcargo test -p craft-ext-js-mirror"
+   ]
+  },
+  {
+   "id": "T-sdktrust-22-gatebackend",
+   "title": "ext-js gatebackend: the one script GateBackend",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-js/gatebackend/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-js-gatebackend"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-script-gatebackend@1",
+    "CON-EC-gatebackend-only",
+    "CON-PC-gatebackend@1",
+    "CON-COM-extendscript@1",
+    "CON-PC-photoshop.jsx@1"
+   ],
+   "deps": [
+    "T-sdktrust-21-js-mirror",
+    "CMP-COM-ext-engine",
+    "CMP-COM-gate",
+    "CMP-COM-txn"
+   ],
+   "size": "L",
+   "goal": "Create crates/ext-js/gatebackend owning batching and the getter cache for extendscript@1 and photoshop.jsx@1: each mutation is one app.run step under the run's Origin, mutations without an intermediate read buffer into one app.batch with step references, nested undo groups become labels, and one event is one transaction. Apps implement only AppDomBackend declaring each getter's dependency closure; a getter in the closure of a buffered mutation flushes and refetches in 1 IPC, every other getter reads the mirror with 0 IPC, and a user event still running at 2 s is promoted to Modal.",
+   "accept": [
+    "gatebackend::tests::reorder_then_index_and_parent_then_child_toWorld match recorded AE and PS values",
+    "gatebackend::tests::no_closure_flushes_any_nonempty_batch",
+    "gatebackend::tests::one_event_one_transaction",
+    "bench on the Mac: clean getter 0 IPC <= 1 us p99; IPC-crossing call <= 5 us p99",
+    "lcargo test -p craft-ext-js-gatebackend"
+   ]
+  },
+  {
+   "id": "T-sdktrust-23-jsx-syntax-e4x",
+   "title": "ExtendScript front end to ESTree with E4X lowering and XML runtime",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-js/jsx-syntax/**",
+    "crates/ext-js/e4x/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-js-e4x"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-extendscript@1",
+    "CON-PC-photoshop.jsx@1",
+    "DEC-COM-jsxbin-clean-room"
+   ],
+   "deps": [
+    "T-sdktrust-19-js-ts-sdk"
+   ],
+   "size": "L",
+   "goal": "Create crates/ext-js/jsx-syntax, the shared ExtendScript front end parsing the .jsx dialect into ESTree, and crates/ext-js/e4x lowering E4X in that front end into calls on a Rust XML DOM runtime (roxmltree plus a writer) exposed as JS objects and as DOMParser/XMLSerializer. EffectCraft's extendscript and PhotoCraft's craft-jsx-ps consume both.",
+   "accept": [
+    "e4x::tests::fixtures (literal, filter, descendant, attribute, namespace, mutation) produce the same output as recorded ExtendScript",
+    "jsx_syntax::tests::estree_snapshot_for_corpus_sources",
+    "lcargo test -p craft-ext-js-e4x; lcargo test -p craft-ext-js-jsx-syntax"
+   ]
+  },
+  {
+   "id": "T-sdktrust-24-jsxbin",
+   "title": "Clean-room jsxbin decoder to ESTree with fuzzing and AST cache",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-js/jsxbin/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-js-jsxbin"
+   ],
+   "tst": [],
+   "refs": [
+    "DEC-COM-jsxbin-clean-room",
+    "CON-COM-extendscript@1"
+   ],
+   "deps": [
+    "T-sdktrust-23-jsx-syntax-e4x"
+   ],
+   "size": "L",
+   "goal": "Create crates/ext-js/jsxbin decoding .jsxbin from the documented format straight to the jsx-syntax ESTree (never to re-parsed source), with decoded ASTs cached by sha256 and a cargo-fuzz target for C14.",
+   "accept": [
+    "jsxbin::tests::corpus_20_ast_equals_parsed_jsx (20 fixtures including 2 with E4X)",
+    "jsxbin::tests::truncated_and_corrupt_inputs_error_without_panic",
+    "fuzz/fuzz_targets/decode.rs builds (cargo fuzz build runs in CI)",
+    "lcargo test -p craft-ext-js-jsxbin"
+   ]
+  },
+  {
+   "id": "T-sdktrust-25-scriptui-cep-shims",
+   "title": "ScriptUI converter, cep-compat and the shim registry",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-js/scriptui/**",
+    "crates/ext-js/cep-compat/**",
+    "crates/ext-js/shims/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-js-shims"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-extendscript@1",
+    "CON-PC-photoshop.jsx@1",
+    "CON-COM-craft.ui@1.5",
+    "DEC-EC-ec-cep-node-compat",
+    "PERM-COM-app.scripts"
+   ],
+   "deps": [
+    "T-sdktrust-20-node-compat",
+    "T-sdktrust-23-jsx-syntax-e4x",
+    "CMP-COM-ext-ui-model"
+   ],
+   "size": "L",
+   "goal": "Create crates/ext-js/scriptui converting ScriptUI windows, groups, controls and events into UI 1.3 trees on ext-ui-model; crates/ext-js/cep-compat providing CSInterface, evalScript routed to the script worker, CSXS events mapped to events.subscribe and a host table trait each app fills; and crates/ext-js/shims, the registry mapping a package contract (figma-compat, photoshop-uxp, extendscript@1, photoshop.jsx@1, cep-compat) to its shim set so every incumbent API enters through one place.",
+   "accept": [
+    "scriptui::tests::corpus_panels_convert (dialog, palette, tabbed panel, listbox, progress)",
+    "cep_compat::tests::evalscript_routes_to_script_worker and csxs_event_maps_to_subscription",
+    "shims::tests::each_contract_resolves_exactly_one_shim_set",
+    "lcargo test -p craft-ext-js-scriptui; lcargo test -p craft-ext-js-cep-compat; lcargo test -p craft-ext-js-shims"
+   ]
+  },
+  {
+   "id": "T-sdktrust-26-mockhost-core",
+   "title": "MockHost: CraftApp over in-memory documents with the real lock and gate",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-dev/src/mock/**"
+   ],
+   "cmp": [
+    "CMP-COM-mockhost"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-craft.canonical@1.0",
+    "CON-COM-app.session@2.0",
+    "CON-COM-craft.runtime@2.0",
+    "CON-COM-generated-closed-lists",
+    "DEC-COM-error-codes-notfound"
+   ],
+   "deps": [
+    "T-sdktrust-12-ext-dev-core",
+    "T-sdktrust-15-bindgen-rust-c-zig",
+    "CMP-COM-ext-runtime",
+    "CMP-COM-craft-app-trait",
+    "CMP-COM-gate"
+   ],
+   "size": "L",
+   "goal": "Add ext_dev::mock: MockHost implements CraftApp over a scriptable in-memory document per app family (raster layers, timeline/video, vector canvas, audio, 3D/node graph), loaded from the real api.lock.json and platform.lock.json, with the real ext-runtime gate, contexts and transactions and full call recording. Plugin tests and craft-ext test run against it headless.",
+   "accept": [
+    "mock::tests::denied_call_returns_minus_2 and out_of_scope_returns_minus_3 via the real gate",
+    "mock::tests::each_family_round_trips_its_canonical_ops",
+    "mock::tests::recording_lists_calls_in_order",
+    "lcargo test -p craft-ext-dev"
+   ]
+  },
+  {
+   "id": "T-sdktrust-27-mock-sim-test-run",
+   "title": "MockHost faults, craft-ext test, run and replay",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-dev/src/mock/**",
+    "crates/ext-dev/src/test/**",
+    "crates/ext-dev/src/run/**",
+    "crates/ext-dev/src/cli.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-dev-mock"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-craft.runtime@2.0",
+    "CON-COM-lifecycle-states"
+   ],
+   "deps": [
+    "T-sdktrust-26-mockhost-core",
+    "T-sdktrust-16-craft-guest-abi2",
+    "T-sdktrust-19-js-ts-sdk",
+    "CMP-COM-ext-worker"
+   ],
+   "size": "L",
+   "goal": "Add simulate.* faults to MockHost (worker crash, slow call, denial, GPU loss, cancel, disk full, document closed mid-edit) and the commands built on it: craft-ext test (session scripts in JSONL, golden images, Wasm and JS packages in the real worker), craft-ext run --app --doc --script as the one headless runner, and replay of a recorded session.",
+   "accept": [
+    "test::tests::jsonl_session_with_golden_image_passes_and_fails_on_drift",
+    "mock::tests::each_simulate_fault_surfaces_its_error_code",
+    "run::tests::headless_run_executes_script_and_writes_document",
+    "lcargo test -p craft-ext-dev"
+   ]
+  },
+  {
+   "id": "T-sdktrust-28-dev-watch-bench-docs",
+   "title": "craft-ext dev --watch, bench, docs and lint-docs",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-dev/src/dev/**",
+    "crates/ext-dev/src/bench/**",
+    "crates/ext-dev/src/docs/**",
+    "crates/ext-dev/src/cli.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-dev",
+    "CMP-COM-craft-ext",
+    "CMP-SEC-ext-dev"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-manifest.model",
+    "CON-COM-craft.ui@1.5",
+    "DEC-COM-languages-all-day-one"
+   ],
+   "deps": [
+    "T-sdktrust-27-mock-sim-test-run",
+    "CMP-SEC-craft-ext-docs",
+    "CMP-COM-ext-ui-model"
+   ],
+   "size": "L",
+   "goal": "Add craft-ext dev --watch (rebuild and hot reload keeping panel state), bench (per-call CPU, GPU, bytes, IPC and fuel; model peak dirty and GPU-resident memory recorded for [[model]]), and docs never|contexts plus lint-docs, which render the generated section 5 and 5.2 tables and fail on any other context table by byte comparison (K1, Q1b).",
+   "accept": [
+    "dev::tests::hot_reload_keeps_panel_state",
+    "bench::tests::report_has_cpu_gpu_bytes_ipc_fuel",
+    "docs::tests::never_and_contexts_match_generated_tables_bytewise; lint_docs fails on a hand-written context table fixture",
+    "lcargo test -p craft-ext-dev"
+   ]
+  },
+  {
+   "id": "T-sdktrust-29-dap-inspector",
+   "title": "DAP server over the console channel, UI-tree inspector and LLDB worker builds",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-dev/src/dap/**",
+    "crates/ext-dev/src/inspect/**",
+    "crates/ext-dev/src/build/worker_debug.rs",
+    "crates/ext-dev/src/cli.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-dev-dap"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-craft.ui@1.5"
+   ],
+   "deps": [
+    "T-sdktrust-28-dev-watch-bench-docs",
+    "CMP-COM-ext-engine",
+    "CMP-COM-ext-worker",
+    "CMP-COM-ext-ui-model"
+   ],
+   "size": "L",
+   "goal": "Add ext_dev::dap, a Debug Adapter Protocol server that talks to the worker's JS engine (V8 inspector or QuickJS debug hooks) over the worker console channel and never opens TCP from the worker; a UI-tree inspector over live ext-ui-model trees; and craft-ext build --debug-worker producing LLDB-friendly worker and module builds with symbols.",
+   "accept": [
+    "dap::tests::set_breakpoint_hit_step_and_inspect_variables on a JS fixture plugin",
+    "dap::tests::worker_opens_no_socket (sandbox profile check)",
+    "inspect::tests::tree_dump_matches_rendered_panel",
+    "lcargo test -p craft-ext-dev"
+   ]
+  },
+  {
+   "id": "T-sdktrust-30-import-migrate-t1",
+   "title": "craft-ext import for ExtendScript, UXP, CEP and Figma; migrate --to-t1",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-cli/src/import/**",
+    "crates/ext-cli/src/lib.rs",
+    "crates/ext-dev/src/import.rs",
+    "crates/ext-dev/src/migrate/**",
+    "crates/ext-dev/src/cli.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-cli-import"
+   ],
+   "tst": [],
+   "refs": [
+    "OP-COM-craft-ext-migrate-to-t1",
+    "CON-COM-manifest@3",
+    "CON-COM-craft.ui@1.5",
+    "DEC-EC-ec-cep-node-compat",
+    "CON-COM-extendscript@1",
+    "CON-PC-photoshop.jsx@1"
+   ],
+   "deps": [
+    "T-sdktrust-14-ext-cli-management",
+    "T-sdktrust-25-scriptui-cep-shims",
+    "T-sdktrust-29-dap-inspector",
+    "CMP-COM-ext-ui-model"
+   ],
+   "size": "L",
+   "goal": "Add ext-cli/src/import deriving schema-3 manifests from UXP requiredPermissions, CEP manifest.xml and .zxp, ExtendScript sources and Figma manifest.json, plus static scans per the 6.5 table, and wire craft-ext import. craft-ext migrate --to-t1 converts UXP or CEP panel markup into a T1 @craft/ui tree, reusing the ScriptUI converter for ExtendScript dialogs.",
+   "accept": [
+    "import::tests::uxp_cep_zxp_figma_fixtures_produce_valid_schema3 with the expected permissions",
+    "import::tests::static_scan_flags_6_5_table_rows",
+    "migrate::tests::to_t1_converts_uxp_and_cep_panels",
+    "lcargo test -p craft-ext-cli; lcargo test -p craft-ext-dev"
+   ]
+  },
+  {
+   "id": "T-sdktrust-31-audio-dsp",
+   "title": "craft-audio-dsp shared real-time DSP building blocks",
+   "area": "sdktrust",
+   "repo": "craft-libs",
+   "paths": [
+    "crates/audio-dsp/**"
+   ],
+   "cmp": [
+    "CMP-COM-craft-audio-dsp"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-audio.effect@1.0"
+   ],
+   "deps": [
+    "T-cmd-F1-craft-libs-pin-merge"
+   ],
+   "size": "L",
+   "goal": "Create crates/audio-dsp (craft-audio-dsp), no_std and allocation-free on the process path, with the building blocks built-ins and the SDK share: biquad and SVF filters, parameter smoothing, delay lines, oversampling, envelopes, meters and LUFS, oscillators, pan laws and FFT spectrum, ported from soundcraft-dsp's biquad, meter, osc, pan and spectrum modules. It builds for wasm32 so craft-guest can re-export it; SoundCraft switches to it in its own area.",
+   "accept": [
+    "unit tests per block against reference responses (biquad magnitude, LUFS EBU test signals)",
+    "tests::process_allocates_nothing (counting allocator)",
+    "lcargo test -p craft-audio-dsp; lcargo check -p craft-audio-dsp --target wasm32-unknown-unknown"
+   ]
+  },
+  {
+   "id": "T-sdktrust-32-craft-graph",
+   "title": "craft-graph graph model and cook scheduler",
+   "area": "sdktrust",
+   "repo": "craft-libs",
+   "paths": [
+    "crates/graph/**"
+   ],
+   "cmp": [
+    "CMP-COM-craft-graph"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-graph.node@1.0"
+   ],
+   "deps": [
+    "T-cmd-F1-craft-libs-pin-merge"
+   ],
+   "size": "L",
+   "goal": "Create crates/graph (craft-graph): the graph model (typed ports, edges, subgraphs, graph kinds) and cook scheduler (topological order, dirty propagation, content-addressed output cache, cancellation, parallel cook) used by the node-graph editor and graph.node@1, generalised from materialcraft-eval's cooking so apps stop carrying their own.",
+   "accept": [
+    "graph::tests::cycle_refused, dirty_propagates_only_downstream, cache_hit_skips_cook, cancel_stops_cook, subgraph_expands",
+    "lcargo test -p craft-graph"
+   ]
+  },
+  {
+   "id": "T-sdktrust-33-mesh-buffers-plugin-windows",
+   "title": "craft-mesh GPU mesh buffers and craft-window plugin OS windows",
+   "area": "sdktrust",
+   "repo": "craft-libs",
+   "paths": [
+    "crates/mesh/src/buffer/**",
+    "crates/mesh/src/lib.rs",
+    "crates/mesh/Cargo.toml",
+    "crates/window/**"
+   ],
+   "cmp": [
+    "CMP-COM-craft-mesh",
+    "CMP-COM-window"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-manifest.contribution.surface",
+    "CON-COM-web.window@1.0",
+    "PERM-COM-ui.window:floating",
+    "PERM-COM-ui.window-elevated"
+   ],
+   "deps": [
+    "T-cmd-F1-craft-libs-pin-merge"
+   ],
+   "size": "L",
+   "goal": "Add craft-mesh buffer: interleaved vertex and index buffers with attribute layouts and bounds built from the neutral model, exposed as zero-copy byte views for viewport passes and 3D apps. Extend craft-window so plugin OS windows (floating, palette, modal, full-screen, topmost) use the same frame decision, title bar, placement and Window-menu entries labelled with the owning plugin.",
+   "accept": [
+    "buffer::tests::layout_and_bounds_from_gltf_and_obj_fixtures, byte_view_is_zero_copy",
+    "window::tests::plugin_window_in_menu_with_owner_label, plugin_window_uses_app_frame_policy, modal_and_palette_placement",
+    "lcargo test -p craft-mesh; lcargo test -p craft-window"
+   ]
+  },
+  {
+   "id": "T-sdktrust-34-media-codecs",
+   "title": "craft-media codec service: stills, animation, audio, PDF and encoders",
+   "area": "sdktrust",
+   "repo": "craft-libs",
+   "paths": [
+    "crates/media/src/codec/**",
+    "crates/media/src/lib.rs",
+    "crates/media/Cargo.toml"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-SEC-media-references@1"
+   ],
+   "deps": [
+    "T-iso-42-craft-media-bytestream"
+   ],
+   "size": "L",
+   "goal": "Add craft-media::codec behind a codec feature: one decode and encode facade for T1 media nodes and codec services over the existing craft-libs crates (image-codecs, heif, exr, psd, webp, gif, tiff, raw via FormatHost, audio, pdf), covering still images, animated WebP/GIF/APNG, Opus/AAC/WAV/MP3/FLAC and PDF pages, with encoders for PNG, JPEG, TIFF, EXR, WebP, GIF, AAC and WAV. One DecoderPool per app caps concurrent decodes at 8, and no decoder follows a remote reference.",
+   "accept": [
+    "codec::tests::decode_each_format_fixture and encode_round_trip",
+    "codec::tests::pool_caps_at_8",
+    "codec::tests::remote_references_refused",
+    "lcargo test -p craft-media --features codec"
+   ]
+  },
+  {
+   "id": "T-sdktrust-35-media-video-platform",
+   "title": "craft-media hardware video decode and encode over byte streams",
+   "area": "sdktrust",
+   "repo": "craft-libs",
+   "paths": [
+    "crates/media/src/codec/video/**"
+   ],
+   "cmp": [
+    "CMP-COM-craft-media"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-SEC-media-references@1"
+   ],
+   "deps": [
+    "T-sdktrust-34-media-codecs",
+    "CMP-SEC-craft-media"
+   ],
+   "size": "L",
+   "goal": "Add H.264, HEVC, ProRes and AV1 decode and H.264, HEVC and ProRes encode through VideoToolbox on macOS, Media Foundation on Windows and GStreamer on Linux, opened only through the byte-stream security modules (open.rs, avf.rs, mf.rs, gst.rs) built by the iso area. The pure-Rust craft-video codecs remain the fallback when no platform decoder exists.",
+   "accept": [
+    "video::tests::videotoolbox_decodes_h264_hevc_prores_fixtures on the Mac (frame hashes match craft-video)",
+    "video::tests::encode_h264_round_trip on the Mac",
+    "Windows and Linux backends compile under cfg and run in the final CI phase",
+    "lcargo test -p craft-media --features codec"
+   ]
+  },
+  {
+   "id": "T-sdktrust-36-craft-audio-rt",
+   "title": "craft-audio-rt real-time audio transport",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-audio-rt/**"
+   ],
+   "cmp": [
+    "CMP-COM-craft-audio-rt"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-audio.effect@1.0",
+    "CON-EC-audio.effect@1",
+    "CON-SEC-shared-memory-threads@1"
+   ],
+   "deps": [
+    "CMP-COM-ext-shm",
+    "CMP-COM-ext-engine"
+   ],
+   "size": "L",
+   "goal": "Create crates/craft-audio-rt: a real-time worker thread joined to the device os_workgroup (macOS, iOS), MMCSS Pro Audio (Windows) or rtkit (Linux), with wasmi in-process and memory pre-grown at arm on iOS. The app callback hands each block over an ext-shm ring and waits only until its deadline less 15%; a miss outputs the dry block (effect) or silence (instrument) and counts an overrun, 3 consecutive or 8 in 10 s bypass the slot with a notice, and chained slots share 50% of the block with per-slot caps. p99 is measured at activation and anticipative mode may be chosen only before playback.",
+   "accept": [
+    "rt::tests::miss_outputs_dry_and_counts, three_consecutive_misses_bypass, chain_budget_caps_each_slot",
+    "rt::tests::callback_allocates_and_locks_nothing (counting allocator, lock tracer)",
+    "Mac measurement: hop <= 50 us p99.9 at 128 frames/48 kHz over 60 s, printed",
+    "lcargo test -p craft-audio-rt"
+   ]
+  },
+  {
+   "id": "T-sdktrust-37-ext-text",
+   "title": "ext-text font.shape and font.bytes over craft-text",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-text/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-text"
+   ],
+   "tst": [],
+   "refs": [
+    "PERM-COM-fonts.read",
+    "PERM-COM-fonts.activate"
+   ],
+   "deps": [
+    "CMP-COM-craft-text",
+    "CMP-COM-ext-core-fonts"
+   ],
+   "size": "M",
+   "goal": "Create crates/ext-text holding the font.shape and font.bytes op handlers over craft-text, font parameter resolution (family, style, variation axes, features) and a bounded shape cache keyed by (font digest, text, size, features, direction, width). It is a library the worker and runtime call; it has no runtime dependency.",
+   "accept": [
+    "text::tests::cache_key_distinguishes_every_field and cache_is_bounded",
+    "text::tests::shape_matches_craft_text_for_fixture_runs (Latin, Arabic, CJK, variable font)",
+    "lcargo test -p craft-ext-text"
+   ]
+  },
+  {
+   "id": "T-sdktrust-39-launcher-store-platform",
+   "title": "Launcher store page, platform components and WFP install",
+   "area": "sdktrust",
+   "repo": "craft-launcher",
+   "paths": [
+    "crates/ui-egui/src/plugins.rs",
+    "crates/ui-egui/src/plugins/**",
+    "crates/ui-egui/Cargo.toml",
+    "crates/native/src/platform_components.rs",
+    "crates/native/src/platform_components/**",
+    "crates/native/Cargo.toml",
+    "Cargo.toml"
+   ],
+   "cmp": [
+    "CMP-COM-craft-launcher"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-lifecycle-states",
+    "CON-SEC-notice@1",
+    "DEC-COM-bd-defaults"
+   ],
+   "deps": [
+    "T-sdktrust-10-tuf-catalogue",
+    "T-sdktrust-11-ext-manager-model",
+    "T-sdktrust-14-ext-cli-management",
+    "T-uigpu-21-ui-fw-manager",
+    "T-iso-41-launcher-wfp-installer",
+    "T-rt-25-native-ops",
+    "T-cmd-F6-patch-craft-launcher"
+   ],
+   "size": "L",
+   "goal": "Replace the launcher's Plugins dialog (plugins.rs on the old ext-ui PluginManager and ext-host platform probe) with a store page rendering ext_manager::model through ext-ui-fw: discover, installed, updates and activity across all apps. Add platform components: install, verify through TUF targets, update and remove the shared runtime pieces (craft-plugin-worker, craft-nn-helper, craft-media-decode, CEF runtime). The Windows WFP installer actions are T-iso-41's; this task also absorbs T-rt-44 (the launcher stops reaching ext-host through ext_runtime::native::platform()).",
+   "accept": [
+    "plugins::tests::store_page_lists_installed_and_updates_from_fixture_store",
+    "platform_components::tests::tampered_component_refused, update_is_atomic",
+    "rg -n 'craft_ext_ui::|craft_ext_host' crates is empty",
+    "lcargo test -p artcraft-launcher-ui-egui; lcargo test -p artcraft-launcher-native (WFP actions compile under cfg(windows) and run in the final CI phase)"
+   ],
+   "notes": "Dedupe: WFP install owned by T-iso-41; launcher ext-host cutover absorbed from T-rt-44."
+  },
+  {
+   "id": "T-sdktrust-40-catalogue-repo-tuf",
+   "title": "craft-plugins catalogue on TUF with lock-aware check-submission and ABI 2 examples",
+   "area": "sdktrust",
+   "repo": "craft-plugins",
+   "paths": [
+    ".github/workflows/**",
+    "metadata/**",
+    "dist/**",
+    "plugins/**",
+    "examples/**",
+    "vendors/**",
+    "revocations.toml",
+    "featured.toml",
+    "SUBMITTING.md",
+    "README.md",
+    "MAINTAINERS.md"
+   ],
+   "cmp": [
+    "CMP-COM-check-submission"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-package-zip",
+    "CON-COM-manifest@3",
+    "CON-COM-store-state-machine"
+   ],
+   "deps": [
+    "T-sdktrust-12-ext-dev-core",
+    "T-sdktrust-13-provenance-sign",
+    "T-sdktrust-42-abi1-removal"
+   ],
+   "size": "M",
+   "goal": "Move the catalogue from the single-key dist/index.json.sig to TUF metadata produced by craft-ext catalogue in a workflow (signing keys only as repository secrets, never read or printed), publish revocations.toml as the signed revocation target, and add a check-submission workflow that runs craft-ext catalogue check-submission with lock-aware permission diffs on every pull request. Replace the pending placeholder examples with listings for the ABI 2 example releases.",
+   "accept": [
+    "workflow check-submission.yml runs on pull_request and fails on a widened-permission fixture listing",
+    "craft-ext catalogue check --repo . --offline passes on the tree",
+    "examples/pending is gone; every listing references an ABI 2 release with sha256 and size",
+    "rg -n 'index.json.sig' . is empty"
+   ]
+  },
+  {
+   "id": "T-sdktrust-41-examples-abi2-effects",
+   "title": "Rebuild effect, kernel, data and native examples on ABI 2",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "examples/cross-vignette/**",
+    "examples/halftone/**",
+    "examples/glide/**",
+    "examples/tonemask/**",
+    "examples/softskin/**",
+    "examples/emberfield/**",
+    "examples/lightwell/**",
+    "examples/quietgrain/**",
+    "examples/native-system-stamp/**",
+    "examples/film-looks/**",
+    "examples/effectcraft-channel-tint/**"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-gpu.kernel@1.0",
+    "CON-COM-native.helper@2.0",
+    "CON-COM-resource.preset@1.0",
+    "CON-COM-manifest@3"
+   ],
+   "deps": [
+    "T-sdktrust-17-guest-contributions",
+    "T-sdktrust-18-craft-native-2",
+    "T-sdktrust-27-mock-sim-test-run"
+   ],
+   "size": "L",
+   "goal": "Port the effect, kernel, data and native-helper examples to manifest schema 3 and the ABI 2 SDK (craft-guest 2.0 contribution modules and craft-native 2.0), each with a craft-ext test session passing against MockHost.",
+   "accept": [
+    "craft-ext test passes in each of cross-vignette, halftone, glide, tonemask, softskin, emberfield, lightwell, quietgrain, native-system-stamp, film-looks, effectcraft-channel-tint",
+    "rg -n 'craft_guest::v1|craft_native::v1|raster.filter@1' examples/cross-vignette examples/halftone examples/glide examples/tonemask examples/softskin examples/emberfield examples/lightwell examples/quietgrain examples/native-system-stamp examples/film-looks examples/effectcraft-channel-tint is empty"
+   ]
+  },
+  {
+   "id": "T-sdktrust-42-abi1-removal",
+   "title": "Port panel and tool examples to ABI 2 and delete ABI 1 and native protocol 1",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "examples/color-notes/**",
+    "examples/cross-review/**",
+    "examples/effectcraft-cue-board/**",
+    "examples/effectcraft-point-tool/**",
+    "examples/figcraft-grid/**",
+    "examples/figcraft-placeholder/**",
+    "examples/figcraft-shapes/**",
+    "examples/photocraft-gradient-tool/**",
+    "examples/photocraft-layer-export/**",
+    "examples/photocraft-levels-scope/**",
+    "examples/README.md",
+    "crates/craft-guest/src/v1/**",
+    "crates/craft-guest/src/lib.rs",
+    "crates/craft-native/src/v1/**",
+    "crates/craft-native/src/lib.rs",
+    "scripts/check-beta-examples.py",
+    "scripts/build-native-helpers.py",
+    "scripts/cross-app-smoke.py",
+    "scripts/cross-app-smoke.sh",
+    "docs/plugins/native-protocol.md"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-ws4-abi1-removal"
+   ],
+   "refs": [
+    "DEC-COM-rename-guest-native",
+    "CON-COM-sdk-surface",
+    "CON-COM-app.session@2.0"
+   ],
+   "deps": [
+    "T-sdktrust-41-examples-abi2-effects",
+    "CMP-COM-effectcraft-adapter",
+    "CMP-COM-photocraft-adapter",
+    "CMP-FC-plugins-adapter",
+    "T-rt-45-ext-host-delete"
+   ],
+   "size": "L",
+   "goal": "Port the panel, command and tool examples to schema 3 and ABI 2, then delete craft_guest::v1 (filter!, session! and the JSON control payloads) and craft_native::v1 (stdin/stdout protocol 1) in one change, after the three app adapters landed and the rt area deleted ext-host. docs/plugins/native-protocol.md is rewritten to describe the ring-pair helper frames (absorbed from T-iso-45). Scripts that built or smoke-tested ABI 1 plugins move to craft-ext test.",
+   "accept": [
+    "craft-ext test passes in every directory under examples/",
+    "rg 'craft_guest::v1|abi1|raster.filter@1' over craft-extensions, craft-libs, effectcraft, photocraft, figcraft and craft-plugins is empty",
+    "lcargo check -p craft-guest; lcargo check -p craft-native"
+   ]
+  },
+  {
+   "id": "T-sdktrust-43-extendscript-parity-effectcraft",
+   "title": "ExtendScript corpus, jsxbin and E4X parity in EffectCraft",
+   "area": "sdktrust",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/plugins/tests/ws4_extendscript_parity.rs",
+    "crates/plugins/tests/fixtures/ws4-jsx/**"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-ws4-extendscript",
+    "TST-COM-jsxbin-corpus-20"
+   ],
+   "refs": [
+    "CON-COM-extendscript@1",
+    "CON-COM-script-gatebackend@1",
+    "CON-EC-gatebackend-only"
+   ],
+   "deps": [
+    "T-sdktrust-22-gatebackend",
+    "T-sdktrust-24-jsxbin",
+    "T-sdktrust-25-scriptui-cep-shims",
+    "CMP-EC-ext-js-extendscript",
+    "CMP-EC-plugins-jsx"
+   ],
+   "size": "M",
+   "goal": "Add EffectCraft integration tests running the EC-T17 ExtendScript corpus, the 20 jsxbin fixtures and the E4X fixtures through the real AeBackend over ext-js/gatebackend, comparing document hashes between .jsx and .jsxbin runs and against recorded After Effects results.",
+   "accept": [
+    "ws4_extendscript_parity::ec_t17_corpus_parity",
+    "ws4_extendscript_parity::jsxbin_corpus_20_hashes_equal_jsx",
+    "ws4_extendscript_parity::e4x_fixtures",
+    "corpus time <= 1.0x the recorded AE times on the Mac, printed",
+    "lcargo test -p effectcraft-plugins --test ws4_extendscript_parity"
+   ]
+  },
+  {
+   "id": "T-sdktrust-44-jsx-parity-photocraft",
+   "title": "jsxbin and E4X parity in PhotoCraft",
+   "area": "sdktrust",
+   "repo": "photocraft",
+   "paths": [
+    "crates/plugins/tests/ws4_jsx_parity.rs",
+    "crates/plugins/tests/fixtures/ws4-jsx/**"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-jsxbin-corpus-20",
+    "TST-COM-ws4-extendscript"
+   ],
+   "refs": [
+    "CON-PC-photoshop.jsx@1",
+    "CON-PC-gatebackend@1",
+    "CON-COM-script-gatebackend@1"
+   ],
+   "deps": [
+    "T-sdktrust-22-gatebackend",
+    "T-sdktrust-24-jsxbin",
+    "T-sdktrust-25-scriptui-cep-shims",
+    "CMP-PC-jsx-ps",
+    "CMP-PC-photoshop-compat",
+    "T-cmd-F4-patch-photocraft"
+   ],
+   "size": "M",
+   "goal": "Add PhotoCraft integration tests running the 20 jsxbin fixtures and the E4X fixtures through craft-jsx-ps and PsBackend over ext-js/gatebackend, comparing document hashes between .jsx and .jsxbin runs.",
+   "accept": [
+    "ws4_jsx_parity::jsxbin_corpus_20_hashes_equal_jsx",
+    "ws4_jsx_parity::e4x_fixtures",
+    "lcargo test -p photocraft-plugins --test ws4_jsx_parity"
+   ]
+  },
+  {
+   "id": "T-sdktrust-45-trust-e2e-legacy-cutover",
+   "title": "Trust end-to-end tests and removal of the v1 trust, store and manager code",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-dev/tests/trust/**",
+    "crates/ext-dev/tests/trust.rs",
+    "crates/ext-core/src/legacy/**",
+    "crates/ext-core/src/lib.rs",
+    "crates/ext-store/src/manager.rs",
+    "crates/ext-store/src/view.rs",
+    "crates/ext-store/src/lib.rs",
+    "crates/ext-manager/src/**",
+    "crates/ext-cli/src/lib.rs",
+    "crates/ext-core/src/ui/**"
+   ],
+   "cmp": [
+    "CMP-COM-ws7"
+   ],
+   "tst": [
+    "TST-SEC-bd1",
+    "TST-SEC-w2",
+    "TST-COM-ws7-store"
+   ],
+   "refs": [
+    "CON-SEC-switch-availability@1",
+    "QAS-SEC-switch-flip-applies",
+    "CON-COM-lifecycle-states",
+    "DEC-COM-bd-defaults"
+   ],
+   "deps": [
+    "T-sdktrust-14-ext-cli-management",
+    "T-sdktrust-27-mock-sim-test-run",
+    "T-sdktrust-30-import-migrate-t1",
+    "T-sdktrust-39-launcher-store-platform",
+    "CMP-SEC-ext-runtime-policy",
+    "T-uigpu-43-ui-web-conformance",
+    "CMP-PC-plugin-shell",
+    "CMP-COM-fc-plugin-host-shell",
+    "CMP-COM-effectcraft-adapter",
+    "CMP-COM-photocraft-adapter",
+    "CMP-FC-plugins-adapter",
+    "T-uigpu-44-old-plugin-ui-cutover"
+   ],
+   "size": "L",
+   "goal": "Add end-to-end trust tests on MockHost with the real gate and policy: BD1 for every switch-served entry (install-time and post-install flips, Held with the organisation reason, -9 Excluded for optional use, restore without a new sheet), provider widening yielding -2 needs review, 200 random kills across install, update and rollback, widening held and headless never prompting. Once they pass, delete ext_core::legacy (v1 permission and schema-2 manifest) and the craft_ext_core::ui tree (its last user, ext-ui, is gone after T-uigpu-44), the old ext_store::Manager and view, and the egui-era ext-manager modules, leaving one trust path.",
+   "accept": [
+    "tests/trust.rs: bd1_every_switch_both_flips, w2_provider_widening_minus_2, ws7_200_kills_prior_state, widening_held, headless_never_prompts",
+    "rg -n 'legacy::|store-v2' crates is empty",
+    "lcargo test -p craft-ext-dev --test trust; lcargo test -p craft-ext-core; lcargo test -p craft-ext-store; lcargo test -p craft-ext-manager; lcargo check -p craft-ext-cli"
+   ],
+   "notes": "Dedupe: sole owner of ext-core legacy removal, including the ui tree."
+  },
+  {
+   "id": "T-sdktrust-46-ws4-closeout-ci",
+   "title": "Regenerate SDK from real locks, hot-contract bench suite and SDK/trust CI gates",
+   "area": "sdktrust",
+   "repo": "craft-extensions",
+   "paths": [
+    ".github/workflows/sdk-trust.yml",
+    "crates/craft-guest/src/gen/**",
+    "docs/plugins/api/**",
+    "crates/ext-dev/src/bench/hot/**",
+    "crates/craft-audio-rt/tests/stall.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ws4"
+   ],
+   "tst": [
+    "TST-COM-c23-sibling-cargo-check",
+    "TST-COM-bench-hot-contracts",
+    "TST-COM-audio-rt-worker-stall"
+   ],
+   "refs": [
+    "CON-COM-sdk-surface",
+    "CON-COM-audio.effect@1.0",
+    "CON-COM-gpu.kernel@1.0",
+    "CON-COM-video.transition@1.0",
+    "CON-COM-tool@1.0",
+    "CON-COM-nn@1.0",
+    "CON-COM-anim.ease@1.0",
+    "CON-COM-craft.ui@1.5"
+   ],
+   "deps": [
+    "T-sdktrust-28-dev-watch-bench-docs",
+    "T-sdktrust-36-craft-audio-rt",
+    "T-rt-37-craft-nn-helper",
+    "T-rt-38-nn-ops",
+    "T-sdktrust-42-abi1-removal",
+    "T-sdktrust-45-trust-e2e-legacy-cutover",
+    "CMP-COM-ext-runtime",
+    "CMP-COM-ext-audio",
+    "CMP-COM-ext-gpu",
+    "CMP-PC-command-overlay",
+    "CMP-COM-hooks",
+    "CMP-COM-ext-worker",
+    "T-fc-39-sdk-generated-figcraft",
+    "T-fc-44-api-page-contracts-doc",
+    "T-pc-53-sdk-photocraft",
+    "T-cmd-38-ci-workflows"
+   ],
+   "size": "L",
+   "goal": "Regenerate craft-guest/src/gen and docs/plugins/api from the real api.lock.json and platform.lock.json and gate drift (C9). Add the hot-contract bench suite under craft-ext bench (audio, kernel, transition, overlay, nn at 1080p and 4K, input.filter, ease, save hooks) and the audio worker-stall chaos test, and the sdk-trust workflow: bindgen drift, C23 cargo check on every sibling with a path dependency into craft-extensions, the ABI 1 rg gate, and the 10-minute stall and bench runs on macOS, Windows and Linux in the final CI phase.",
+   "accept": [
+    "bindgen regenerated output has zero diff (C9 job)",
+    "Mac run: audio 0 overruns in 10 min at 128 frames/48 kHz, process <= 50% block, hop <= 50 us p99.9; ease <= 2 us; input.filter p99 <= 2 ms; save hooks <= 550 ms (printed table)",
+    "Mac run: 4 chained slots, one worker SIGSTOPped then spinning 5 ms: 0 device underruns, misses dry, bypass after 3 consecutive",
+    "sdk-trust.yml defines c23-siblings, bindgen-drift, abi1-gone, bench-hot and audio-stall jobs (run only when the owner triggers CI)"
+   ],
+   "notes": "Mac runs here; Windows and Linux bench and stall runs are T-cmd-47."
+  }
+ ]
+}

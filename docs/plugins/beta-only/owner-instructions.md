@@ -124,10 +124,41 @@ Recorded 2026-11-18. The newest instruction wins where two conflict.
 | Interfaces | WIT deferred as an interface language (an implementation choice, not a feature deferral) |
 | Reviews | The owner reviews permission widenings |
 | Preferences, app network | Both allowed, with permissions |
-| Web UI | Web pages allowed in their own sandboxed window |
+| Web UI | Web panels dock by default (2026-11-19); a separate window stays a per-panel option |
 | App order | Video apps first after the first three |
 | Legacy systems | Hard cut for legacy plugin systems |
 | Material apps | GPU allowed in MaterialCraft and TextureCraft through the shared crate |
+
+## Decisions of 2026-11-19
+
+- **Web panels dock by default** (DEC-COM-d-d = CefDocked).
+- **After Effects and Photoshop plugin hosts** (craft-pshost, craft-aehost, OFX) are built with full
+  capability now, for beta builds only. No public release until the owner sorts the Adobe licensing.
+- **Hardware testing is Mac only during the build:** targeted and cheap. No Windows or Linux hardware
+  runs now. Full GitHub CI builds and the cross-platform hardware runs come last, after everything is
+  built and verified on the Mac.
+- **Port many popular Photoshop and After Effects plugins** into PhotoCraft and EffectCraft as
+  plugins, to prove people can build powerful, fast plugins. Measure them ourselves; comparisons with
+  Adobe apps come later.
+
+## Build method (2026-11-19)
+
+- **The agent works on its own** until the implementation is complete and verified, with good UI and
+  UX: simple, but powerful.
+- **Models:**
+  - Coders: Opus 5.5 at medium effort.
+  - Implementation planning and reviews: Opus 5.5 at high effort.
+  - Occasional second opinions on hard designs and reviews: Sol 6.2 at high effort. Its usage is
+    limited, so use it sparingly.
+- **Loop for each chunk:** design, review the design, implement, review the implementation, then
+  verify. Run independent chunks in parallel, in small pieces, with context managed by the
+  orchestrator.
+- **No big local commands.**
+  - No `cargo build` of whole apps, and no large git operations.
+  - Local checks stay scoped: `cargo check`, clippy or tests on one crate.
+  - Full builds belong to the final CI phase.
+- **Engineering standard:** a senior engineer's design. Simple, straightforward, maintainable, fluid
+  and scalable, and proven to work in reality by tests.
 
 ## Network plugins are out of scope for now (2026-11-18)
 

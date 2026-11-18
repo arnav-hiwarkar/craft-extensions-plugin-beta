@@ -1,0 +1,1510 @@
+{
+ "area": "uigpu",
+ "tasks": [
+  {
+   "id": "T-uigpu-01-egui-fork",
+   "title": "egui fork: on_wake, recreate_device, configure_surface",
+   "area": "uigpu",
+   "repo": "egui",
+   "paths": [
+    "crates/eframe/src/**",
+    "crates/egui-wgpu/src/**",
+    "crates/eframe/tests/on_wake.rs",
+    "crates/egui-wgpu/tests/recreate_device.rs",
+    ".github/workflows/c23.yml"
+   ],
+   "cmp": [
+    "CMP-COM-egui-fork"
+   ],
+   "tst": [
+    "TST-COM-c23-egui-fork-check"
+   ],
+   "refs": [
+    "DEC-COM-egui-fork",
+    "DEC-COM-d-v",
+    "OP-COM-app::on_wake",
+    "OP-COM-painter::recreate_device",
+    "DEC-COM-one-wgpu-host"
+   ],
+   "deps": [],
+   "size": "M",
+   "goal": "Clone storytold/egui read-only (upstream push URL DISABLED) to /Users/ash/Projects/plugin-beta/egui on branch plugin-beta at e9711ca, PhotoCraft's pin, which has 6d518fc (EffectCraft, FigCraft, craft-libs and the other apps) as an ancestor, so one fork unifies both pins. The orchestrator creates the arnav-hiwarkar and Forgejo remotes and publishes; this task adds no remote and pushes nothing. Add exactly App::on_wake (eframe calls it from a wake request without running a paint), Painter::recreate_device(&wgpu::Adapter) (DEC-COM-d-v) and Painter::configure_surface (extended-range format, EDR flag, headroom query) and nothing else. Add the C23 workflow that cargo-checks every app against any change to the fork, committed with [skip ci] and run in the final CI phase. Every app and craft-libs patch the storytold egui source to this checkout (T-cmd-F2..F6, T-uigpu-02).",
+   "accept": [
+    "git -C egui merge-base --is-ancestor e9711ca9b69772f875ae0d1cef1977ff8c16234d HEAD succeeds",
+    "git -C egui remote get-url --push upstream prints DISABLED; the task adds no remote",
+    "lcargo test -p eframe --test on_wake: on_wake_runs_without_repaint passes",
+    "lcargo test -p egui-wgpu --test recreate_device: recreate_device_rebuilds_textures_on_new_device passes on Metal",
+    "git diff e9711ca --stat touches only eframe, egui-wgpu and .github/workflows/c23.yml",
+    "git -C egui merge-base --is-ancestor 6d518fc799681571963842f95b55a6b68431b15a HEAD succeeds"
+   ],
+   "notes": "Foundation (c), wave 0."
+  },
+  {
+   "id": "T-uigpu-02-craft-libs-framework-base",
+   "title": "craft-libs: egui patched to ../egui, egui_fork check on the path source, new crate skeletons",
+   "area": "uigpu",
+   "repo": "craft-libs",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/craft/**",
+    "crates/ui*/**",
+    "crates/behavior/**",
+    "crates/color-ui/**",
+    "crates/draw/**",
+    "crates/gpu/Cargo.toml",
+    "crates/gpu/src/lib.rs",
+    "crates/ui-editors-core/Cargo.toml",
+    "crates/ui-editors-core/src/lib.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-COM-egui-fork",
+    "DEC-COM-d-v",
+    "DEC-COM-one-wgpu-host",
+    "CON-COM-gpu-broker-scheduler"
+   ],
+   "deps": [
+    "T-uigpu-01-egui-fork",
+    "T-cmd-F1-craft-libs-pin-merge",
+    "T-cmd-F7-unsafe-exemptions"
+   ],
+   "size": "L",
+   "goal": "T-cmd-F1 merged a6b9d9c, so the craft UI framework crates (crates/craft, ui-contract, ui-widgets, ui-panels, ui-canvas, ui-shell, color-ui) are local and CMP-COM-ui can be extended here. Point craft-libs' own egui family at ../egui the same way T-cmd-F2..F6 do for the apps, and change craft::egui_fork so the apps' xtask egui-fork checks verify a path source under ../egui instead of a git rev. Register crates/gpu (craft-gpu) and crates/ui-editors-core with module stubs and their full external dependency sets so later tasks own only their module directories and leave Cargo.lock unchanged; craft-gpu's [lints] match its unsafe.toml row.",
+   "accept": [
+    "git merge-base --is-ancestor a6b9d9c986f7c4c399632d72d9a4a8c8ea0b86e9 HEAD succeeds",
+    "lcargo test -p craft --test egui_fork passes with the path-source check",
+    "lcargo check -p craft-ui -p craft-gpu -p ui-editors-core passes",
+    "cargo metadata in craft-libs resolves every egui-family crate under ../egui",
+    "no push to any storytold remote"
+   ],
+   "notes": "Foundation (c) for craft-libs, wave 1. The pin merge moved to T-cmd-F1."
+  },
+  {
+   "id": "T-uigpu-03-craft-gpu-broker",
+   "title": "craft-gpu DeviceBroker, GPU_BUDGETS and health()",
+   "area": "uigpu",
+   "repo": "craft-libs",
+   "paths": [
+    "crates/gpu/src/broker/**",
+    "crates/gpu/src/budgets/**",
+    "crates/gpu/src/health/**",
+    "crates/gpu/src/native/**",
+    "crates/gpu/tests/broker.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-gpu-broker-scheduler",
+    "CON-FC-gpu-tiers",
+    "DEC-COM-one-wgpu-host",
+    "DEC-COM-probation-device-not-app-queue",
+    "CON-EC-gpu-probation@1"
+   ],
+   "deps": [
+    "T-uigpu-02-craft-libs-framework-base"
+   ],
+   "size": "L",
+   "goal": "DeviceBroker adopts eframe's wgpu device as the app device, creates the job device, and creates the probation device as a second wgpu Device over the same native device (MTLDevice, ID3D12Device, VkDevice) with a low-priority queue, with all unsafe wgpu-hal code confined to src/native under a crate-level unsafe_code=deny override. GPU_BUDGETS is the one table of slot budgets, and health() is a subscribable device-health stream that replaces photocraft/crates/gpu/src/health.rs DeviceHealth and the device-lost/uncaptured-error wiring in effectcraft/crates/gpu/src/readback.rs (those app migrations are CMP-PC-gpu-compute and CMP-EC-crates-gpu).",
+   "accept": [
+    "lcargo test -p craft-gpu --test broker: adopts_app_device_without_new_device, probation_device_shares_native_device, health_reports_lost_and_uncaptured pass on Metal",
+    "rg 'unsafe' crates/gpu/src --files-with-matches lists only src/native/**",
+    "lcargo clippy -p craft-gpu -- -D warnings clean"
+   ]
+  },
+  {
+   "id": "T-uigpu-04-craft-gpu-account-pool",
+   "title": "craft-gpu MemAccount, pool and PagedTexture",
+   "area": "uigpu",
+   "repo": "craft-libs",
+   "paths": [
+    "crates/gpu/src/account/**",
+    "crates/gpu/src/pool/**",
+    "crates/gpu/src/paged/**",
+    "crates/gpu/tests/account.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-ws5-craft-gpu"
+   ],
+   "refs": [
+    "CON-COM-gpu-quotas@1",
+    "CON-SEC-gpu-data-isolation@1",
+    "DEC-COM-paged-texture",
+    "DEC-EC-ec-memcap-memaccount",
+    "CON-EC-gpu-invariants"
+   ],
+   "deps": [
+    "T-uigpu-03-craft-gpu-broker"
+   ],
+   "size": "M",
+   "goal": "MemAccount is the one GPU ledger: every allocation is charged by descriptor rounded to 64 KiB to an Owner, allocations run inside OOM and Validation error scopes, and over-cap fails with -6 without evicting app caches; it takes over EffectCraft memcap counting. The pool clears textures before binding and keys reuse by package so nothing fuses across packages. PagedTexture pages layer-sized state in 256x256 tiles.",
+   "accept": [
+    "lcargo test -p craft-gpu --test account: attribution_is_complete (100% of bytes attributed), pool_has_zero_stale_bytes, over_cap_returns_budget_error, paged_texture_allocates_touched_pages_only pass",
+    "pool key type contains the package id (compile-time field, test pool_never_shares_across_packages)"
+   ]
+  },
+  {
+   "id": "T-uigpu-05-craft-gpu-scheduler",
+   "title": "craft-gpu Scheduler, slots and submit journal",
+   "area": "uigpu",
+   "repo": "craft-libs",
+   "paths": [
+    "crates/gpu/src/scheduler/**",
+    "crates/gpu/src/journal/**",
+    "crates/gpu/tests/scheduler.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-frame_coherence"
+   ],
+   "refs": [
+    "CON-COM-gpu-broker-scheduler",
+    "CON-COM-callclass-ui-present-plugin",
+    "DEC-COM-render-present-separate",
+    "CON-COM-render-present-split",
+    "CON-SEC-gpu-hang-safety@1"
+   ],
+   "deps": [
+    "T-uigpu-04-craft-gpu-account-pool"
+   ],
+   "size": "M",
+   "goal": "Scheduler::submit(Slot, Owner, job) orders per frame Paint, inline segments, UI present with the UiPresentPlugin row (app 0.5 + plugin 0.12 + bg 0.25 <= 0.87 vsync), continuations and Background, using CPU-side fences only so app queues never wait on helper-signalled fences. Every submit is journalled with its digest and owner so a loss can be attributed. Document render and UI present stay separate submits.",
+   "accept": [
+    "lcargo test -p craft-gpu --test scheduler: frame_coherence proptest (frame N composite reads N in 100% of pass tags), ui_present_is_separate_submit, plugin_row_over_budget_is_demoted, journal_names_digest_of_lost_submit pass"
+   ]
+  },
+  {
+   "id": "T-uigpu-06-craft-gpu-interop-loss",
+   "title": "craft-gpu interop, LossRecovery and S-G1 on Metal",
+   "area": "uigpu",
+   "repo": "craft-libs",
+   "paths": [
+    "crates/gpu/src/interop/**",
+    "crates/gpu/src/loss/**",
+    "crates/gpu/benches/s_g1.rs",
+    "crates/gpu/tests/interop.rs"
+   ],
+   "cmp": [
+    "CMP-COM-craft-gpu"
+   ],
+   "tst": [
+    "TST-COM-s-g1"
+   ],
+   "refs": [
+    "CON-EC-gpu-probation@1",
+    "OP-COM-painter::recreate_device",
+    "CON-EC-gpu-probation",
+    "DEC-COM-probation-device-not-app-queue"
+   ],
+   "deps": [
+    "T-uigpu-05-craft-gpu-scheduler",
+    "T-uigpu-01-egui-fork"
+   ],
+   "size": "L",
+   "goal": "Plugin textures, buffers, BLAS/TLAS, tensors and PagedTexture pages are allocated natively once and wrapped in both the app and probation devices, so promote and demote switch queues at a frame fence and move 0 bytes while handles keep their generation; uploads go arena to staging belt in one copy. LossRecovery rebuilds devices through Painter::recreate_device and re-creates owned resources from their descriptors. The S-G1 spike bench runs on this Mac (Metal); D3D12 and Vulkan rows run in the final CI task.",
+   "accept": [
+    "lcargo test -p craft-gpu --test interop: promote_demote_moves_zero_bytes, handles_keep_generation, loss_rebuilds_all_owned_resources pass on Metal",
+    "lcargo bench -p craft-gpu --bench s_g1 on this Mac: 0 interop copies at 1080p and 4K, first use after promotion <=2 frames slower, UI p99 <=1 vsync while probation loops; numbers recorded in the commit message"
+   ]
+  },
+  {
+   "id": "T-uigpu-07-ui-editors-core-base",
+   "title": "ui-editors-core: Painter trait, shared machinery and colour/curve editors",
+   "area": "uigpu",
+   "repo": "craft-libs",
+   "paths": [
+    "crates/ui-editors-core/src/painter/**",
+    "crates/ui-editors-core/src/hit/**",
+    "crates/ui-editors-core/src/select/**",
+    "crates/ui-editors-core/src/snap/**",
+    "crates/ui-editors-core/src/undo/**",
+    "crates/ui-editors-core/src/keys/**",
+    "crates/ui-editors-core/src/access/**",
+    "crates/ui-editors-core/src/curve/**",
+    "crates/ui-editors-core/src/gradient/**",
+    "crates/ui-editors-core/src/wheel/**",
+    "crates/ui-editors-core/src/meter/**",
+    "crates/ui-editors-core/src/scope/**"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-COM-ui-tiers-t1-t6",
+    "CON-COM-ui-model-painter"
+   ],
+   "deps": [
+    "T-uigpu-02-craft-libs-framework-base"
+   ],
+   "size": "L",
+   "goal": "Renderer-neutral T3 state machines over a small Painter trait (paths, fills, text, images): hit testing, selection, snapping, undo grouping, key maps and an access tree, plus the curve, gradient, colour wheel, meter and scope editors. Logic is ported from color-ui gradient/wheel and behavior::editor/wheel on the framework so both craft-libs ui and ext-ui-paint draw one implementation. No egui dependency.",
+   "accept": [
+    "lcargo test -p ui-editors-core: curve_drag_snaps_and_groups_undo, gradient_stop_insert_delete, wheel_hit_maps_hsv, access_tree_lists_every_handle, key_map_arrow_nudges pass",
+    "cargo tree -p ui-editors-core has no egui"
+   ]
+  },
+  {
+   "id": "T-uigpu-08-ui-editors-core-graphs",
+   "title": "ui-editors-core: node graph, timeline lanes, key graph, path",
+   "area": "uigpu",
+   "repo": "craft-libs",
+   "paths": [
+    "crates/ui-editors-core/src/graph/**",
+    "crates/ui-editors-core/src/timeline/**",
+    "crates/ui-editors-core/src/keygraph/**",
+    "crates/ui-editors-core/src/path/**"
+   ],
+   "cmp": [
+    "CMP-COM-ui-editors-core"
+   ],
+   "tst": [],
+   "refs": [
+    "DEC-COM-ui-tiers-t1-t6"
+   ],
+   "deps": [
+    "T-uigpu-07-ui-editors-core-base"
+   ],
+   "size": "L",
+   "goal": "Adds the node graph editor (port wiring, type-checked connections, marquee), timeline lanes and key graph (key interpolation: hold, linear, bezier, auto) and the path editor (anchor/handle editing, curve fit of freehand input) on the shared machinery. Completes the renderer-neutral T3 set.",
+   "accept": [
+    "lcargo test -p ui-editors-core: graph_wire_rejects_type_mismatch, keygraph_bezier_interpolation_matches_reference, path_curve_fit_error_below_0_5px, timeline_lane_drag_snaps_to_frames pass"
+   ]
+  },
+  {
+   "id": "T-uigpu-09-ui-t3-views",
+   "title": "craft-libs ui: T3 components as thin views over ui-editors-core",
+   "area": "uigpu",
+   "repo": "craft-libs",
+   "paths": [
+    "crates/ui-widgets/src/editors/**",
+    "crates/color-ui/src/ui/gradient/**",
+    "crates/color-ui/src/ui/wheel.rs",
+    "crates/color-ui/src/ui/wheel/**",
+    "crates/ui-widgets/tests/editors.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-COM-ui-tiers-t1-t6"
+   ],
+   "deps": [
+    "T-uigpu-08-ui-editors-core-graphs"
+   ],
+   "size": "L",
+   "goal": "Framework T3 components (curve, gradient, wheel, node graph, timeline lanes, key graph, path, meter, scope) become thin egui views that implement the ui-editors-core Painter and forward input to its state machines. The color-ui gradient editor and wheel keep their public API but delete their own state-machine code in favour of the core.",
+   "accept": [
+    "lcargo test -p craft-ui-widgets --test editors passes",
+    "lcargo test -p craft-color-ui passes with existing gradient/wheel story snapshots unchanged",
+    "rg 'fn .*hit_test' crates/color-ui/src/ui returns 0"
+   ]
+  },
+  {
+   "id": "T-uigpu-10-ui-plugin-canvas-dock",
+   "title": "craft-libs ui: T1 style layer, media node, PluginCanvas, runtime icons, dock reconcile",
+   "area": "uigpu",
+   "repo": "craft-libs",
+   "paths": [
+    "crates/ui-contract/src/style/plugin/**",
+    "crates/ui-widgets/src/media/**",
+    "crates/ui-canvas/src/plugin/**",
+    "crates/ui-contract/src/primitives/runtime_icons/**",
+    "crates/ui-panels/src/docking/reconcile/**",
+    "crates/ui-panels/tests/reconcile.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ui"
+   ],
+   "tst": [],
+   "refs": [
+    "DEC-COM-ui-tiers-t1-t6",
+    "DEC-COM-panel-show-hide-commands",
+    "DEC-FC-fc-theme-token-source"
+   ],
+   "deps": [
+    "T-uigpu-09-ui-t3-views"
+   ],
+   "size": "L",
+   "goal": "Extends the framework with the T1 style layer and media node primitives, PluginCanvas (a canvas area that takes a host-tessellated mesh and pointer/pen streams), a runtime icon registry, and dock reconcile: a runtime panel list reconciled with the saved layout before restore, with an absent plugin's panel hidden in place. Dock reconcile generalises PhotoCraft's beta runtime list of plugin.<pluginId>.<panelId> dock panels so every app gets it.",
+   "accept": [
+    "lcargo test -p craft-ui-panels --test reconcile: absent_panel_hidden_in_place, late_panel_restores_saved_slot pass",
+    "lcargo test -p craft-ui-canvas plugin:: passes",
+    "lcargo check -p craft passes"
+   ]
+  },
+  {
+   "id": "T-uigpu-11-ext-scaffold",
+   "title": "craft-extensions: new crates, ext-ui-fw joins the workspace, fork patch, pins check",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/ext-ui-fw/Cargo.toml",
+    "crates/ext-ui-fw/Cargo.lock",
+    "crates/ext-gpu/Cargo.toml",
+    "crates/ext-gpu/src/lib.rs",
+    "crates/craft-gpu-probe/Cargo.toml",
+    "crates/craft-gpu-probe/src/lib.rs",
+    "crates/ext-ui-model/Cargo.toml",
+    "crates/ext-ui-model/src/lib.rs",
+    "crates/ext-ui-paint/Cargo.toml",
+    "crates/ext-ui-paint/src/lib.rs",
+    "crates/ext-surface/Cargo.toml",
+    "crates/ext-surface/src/lib.rs",
+    "crates/ext-web/Cargo.toml",
+    "crates/ext-web/src/lib.rs",
+    "xtask/src/main.rs",
+    "xtask/src/pins.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-ws5-pins"
+   ],
+   "refs": [
+    "DEC-COM-egui-fork",
+    "DEC-COM-one-wgpu-host",
+    "DEC-COM-one-engine-cef",
+    "DEC-COM-fixed-names"
+   ],
+   "deps": [
+    "T-uigpu-02-craft-libs-framework-base",
+    "T-iso-01-scaffold-limits"
+   ],
+   "size": "M",
+   "goal": "Adds ext-gpu, craft-gpu-probe, ext-ui-model, ext-ui-paint, ext-surface and ext-web to the workspace with every module this plan names declared as a stub and full dependency sets (wgpu 30.0.1, naga, taffy, cef, craft-gpu, craft-ui and ui-editors-core by path to ../craft-libs). ext-ui-fw drops its private workspace and Cargo.lock and joins the workspace; its storytold craft-libs dependency stays as written and resolves to ../craft-libs through the root patch of T-cmd-F2. ext-surface and ext-web set [lints] to their unsafe.toml rows (T-cmd-F7). xtask pins checks the egui fork and wgpu revs are ancestors of their pinned upstreams.",
+   "accept": [
+    "lcargo check -p craft-ext-gpu -p craft-gpu-probe -p craft-ext-ui-model -p craft-ext-ui-paint -p craft-ext-surface -p craft-ext-web -p craft-ext-ui-fw passes",
+    "cargo run -p xtask -- pins prints OK (100% ancestor revs)",
+    "crates/ext-ui-fw/Cargo.lock deleted; cargo metadata resolves craft-libs crates under ../craft-libs and egui under ../egui; cargo run -p xtask -- unsafe-policy passes"
+   ]
+  },
+  {
+   "id": "T-uigpu-12-ui-model-tree",
+   "title": "ext-ui-model: UI 1.5 tree, styles, patches, bindings, value store, caps",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-ui-model/src/tree/**",
+    "crates/ext-ui-model/src/style/**",
+    "crates/ext-ui-model/src/patch/**",
+    "crates/ext-ui-model/src/bind/**",
+    "crates/ext-ui-model/src/values/**",
+    "crates/ext-ui-model/src/limits/**",
+    "crates/ext-ui-model/src/sanitize/**",
+    "crates/ext-ui-model/src/legacy/**",
+    "crates/ext-ui-model/tests/tree.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-SEC-u6"
+   ],
+   "refs": [
+    "CON-COM-ui-model-painter",
+    "CON-COM-ui.surface-limits@1",
+    "OP-COM-ui.set",
+    "OP-COM-ui.patch",
+    "OP-COM-ui.values.set",
+    "DEC-COM-cut-ui-set-delivery",
+    "CON-COM-abi2-copy-out@2"
+   ],
+   "deps": [
+    "T-uigpu-11-ext-scaffold"
+   ],
+   "size": "L",
+   "goal": "The UI 1.5 retained tree with the cut UI set node kinds first (every T1 kind and forms), style blocks, keyed patches checked against base_rev (-10 StaleUi), bindings and the value store, and the ui.surface-limits@1 caps table where cap+1 returns -6 Budget in O(1). One sanitiser strips control and ignorable code points from every plugin string. A legacy decoder maps craft_ext_core::ui::tree JSON (Stack, Group, Label, Button, Check, Slider, TextInput, Select, ColorInput, Image, Canvas, Tabs, Collapsible, Scroll, Grid, Form) to UI 1.5 so craft-plugins panels keep working through the cutover.",
+   "accept": [
+    "lcargo test -p craft-ext-ui-model --test tree: patch_with_stale_base_rev_returns_stale_ui, cap_plus_one_returns_budget for every row of ui.surface-limits@1, sanitize_strips_control_and_ignorable (TST-SEC-u6: 0 rendered), legacy_tree_round_trips pass"
+   ]
+  },
+  {
+   "id": "T-uigpu-13-ui-model-layout",
+   "title": "ext-ui-model: one layout engine, display list, atlas, input mapping, media nodes",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-ui-model/src/layout/**",
+    "crates/ext-ui-model/src/display/**",
+    "crates/ext-ui-model/src/atlas/**",
+    "crates/ext-ui-model/src/input/**",
+    "crates/ext-ui-model/src/media/**",
+    "crates/ext-ui-model/tests/layout.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-ui-model-painter",
+    "DEC-COM-ui-tiers-t1-t6",
+    "OP-COM-ui.set"
+   ],
+   "deps": [
+    "T-uigpu-12-ui-model-tree",
+    "CMP-COM-craft-text"
+   ],
+   "size": "L",
+   "goal": "One layout engine (taffy flex/grid plus text measured through craft-text shaping) produces a renderer-neutral display list of rects, text runs, images, media and clip/layer commands for every tier. The glyph and icon atlas, hit testing and the input-event mapping (pointer, pen, key_down, key_up, modifiers_changed, cancel) live here, as does the media node model with host:time.playhead bindings evaluated without guest calls.",
+   "accept": [
+    "lcargo test -p craft-ext-ui-model --test layout: layout_20000_nodes_under_8ms (release), rtl_mirrors_rows, hit_test_returns_topmost_node, media_node_binds_playhead_zero_guest_calls, event_stream_includes_cancel_and_modifiers pass"
+   ]
+  },
+  {
+   "id": "T-uigpu-14-ui-model-when-canvas",
+   "title": "ext-ui-model: when grammar bytecode, T2 canvas and overlay models",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-ui-model/src/when/**",
+    "crates/ext-ui-model/src/canvas/**",
+    "crates/ext-ui-model/src/overlay/**",
+    "crates/ext-ui-model/tests/when_canvas.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-ui-model"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-when-grammar@1",
+    "CON-COM-viewport.overlay@1",
+    "OP-COM-overlay.set",
+    "CON-COM-ui.surface-limits@1"
+   ],
+   "deps": [
+    "T-uigpu-13-ui-model-layout",
+    "CMP-COM-craft-app-trait"
+   ],
+   "size": "M",
+   "goal": "Compiles the closed when-grammar@1 (context keys only from CraftApp::context_keys, == != < > <= >= && || ! with string and number literals) to bytecode for index.bin and evaluates it with 0 guest calls. Models T2 layered canvases (64 layers, 100,000 ops, 10,000 hit regions, pen input, gestures, host animation) and viewport.overlay@1 layers whose space and z enumerations come from each app's CraftApp surfaces, tessellated once per rev.",
+   "accept": [
+    "lcargo test -p craft-ext-ui-model --test when_canvas: when_rejects_unknown_context_key, when_bytecode_100_plugins_x_64_rows_under_0_1ms (release), canvas_cap_plus_one_is_budget, overlay_tessellated_once_per_rev pass"
+   ]
+  },
+  {
+   "id": "T-uigpu-15-ui-paint-t1",
+   "title": "ext-ui-paint: T1 painter and C22 golden harness (cut UI set)",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-ui-paint/src/t1/**",
+    "crates/ext-ui-paint/src/theme/**",
+    "crates/ext-ui-paint/src/events/**",
+    "crates/ext-ui-paint/tests/c22/**"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-ui-model-painter",
+    "DEC-COM-cut-ui-set-delivery",
+    "DEC-FC-fc-theme-token-source"
+   ],
+   "deps": [
+    "T-uigpu-13-ui-model-layout"
+   ],
+   "size": "L",
+   "goal": "The one egui primitive painter of ext-ui-model display lists for every T1 node kind, style state and form, taking theme tokens as data so ext-ui-fw can supply them. The C22 harness renders each node kind and style state at 3 sizes, RTL and high contrast under every theme with egui_kittest wgpu snapshots, and compares input event streams. This is the cut UI set FigCraft needs by M2 and supersedes the two current painters (ext-ui plugin_ui::EguiEngine and ext-ui-fw FrameworkEngine).",
+   "accept": [
+    "lcargo test -p craft-ext-ui-paint --test c22: every T1 node kind x style state x 3 sizes x {LTR,RTL} x {normal,high contrast} x every theme within golden tolerance on Metal",
+    "c22 event streams incl. cancel, key_down, key_up, modifiers_changed 100% equal to the recorded streams"
+   ]
+  },
+  {
+   "id": "T-uigpu-16-ui-paint-t2-t4",
+   "title": "ext-ui-paint: T2 canvas, overlay re-projection, T3 editors, T4 viewer with HDR",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-ui-paint/src/canvas/**",
+    "crates/ext-ui-paint/src/overlay/**",
+    "crates/ext-ui-paint/src/editors/**",
+    "crates/ext-ui-paint/src/viewer/**",
+    "crates/ext-ui-paint/tests/c22_t2_t4/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-ui-paint"
+   ],
+   "tst": [
+    "TST-COM-c22-painter-goldens"
+   ],
+   "refs": [
+    "CON-COM-viewport.overlay@1",
+    "OP-COM-ui.viewer.set",
+    "OP-COM-overlay.set",
+    "DEC-COM-egui-fork"
+   ],
+   "deps": [
+    "T-uigpu-15-ui-paint-t1",
+    "T-uigpu-14-ui-model-when-canvas",
+    "T-uigpu-08-ui-editors-core-graphs",
+    "T-uigpu-05-craft-gpu-scheduler"
+   ],
+   "size": "L",
+   "goal": "Paints T2 canvases and overlays, with overlays re-projected on the GPU by a view-transform uniform through an egui-wgpu callback so pans and zooms need 0 guest calls. T3 editors draw through an ext-ui-paint implementation of the ui-editors-core Painter, and the T4 viewer shows image, texture and surface handles with host zoom/pan and HDR via Painter::configure_surface (extended range, EDR, headroom). Completes C22 across all tiers.",
+   "accept": [
+    "lcargo test -p craft-ext-ui-paint --test c22_t2_t4: every T3 editor at 3 sizes, RTL, high contrast under every theme within tolerance; overlay_pan_zero_guest_calls passes",
+    "overlay CPU time <=0.5 ms per frame at the caps for 60 and 120 Hz (bench in test output) on this Mac",
+    "hdr_viewer_reports_headroom passes on an EDR display or is skipped with a printed reason on SDR"
+   ]
+  },
+  {
+   "id": "T-uigpu-17-ui-budget",
+   "title": "ext-runtime::ui_budget: runtime-thread decode, diff, layout, tessellation and UiApply",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/ui_budget/**",
+    "crates/ext-runtime/src/lib.rs",
+    "crates/ext-runtime/tests/ui_budget.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-runtime-ui-budget"
+   ],
+   "tst": [
+    "TST-COM-post-install-invalidation-async"
+   ],
+   "refs": [
+    "OP-COM-ui.set",
+    "OP-COM-ui.patch",
+    "OP-COM-ui.values.set",
+    "OP-COM-overlay.set",
+    "CON-COM-abi2-copy-out@2",
+    "CON-COM-callclass-ui-present-plugin"
+   ],
+   "deps": [
+    "T-uigpu-14-ui-model-when-canvas",
+    "CMP-COM-ext-runtime",
+    "CMP-COM-ext-shm"
+   ],
+   "size": "M",
+   "goal": "Handlers for ui.set, ui.patch, ui.values.set and overlay.set decode the copied-out payload, validate against caps, diff, lay out and tessellate on the runtime thread and hand the UI thread a UiApply packet it applies whole within 0.12 vsync for all plugin surfaces, never half a tree. Post-install invalidation runs asynchronously so a commit touching every layer of a 100 MP document never stalls the UI thread. The module is registered with one line in ext-runtime's lib.rs.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --test ui_budget: ui_set_20000_nodes_off_ui_thread_under_8ms, ui_patch_100_nodes_under_0_3ms, values_set_1000_under_0_1ms, apply_is_atomic, post_install_invalidation_async (0 UI-thread stalls over 1 vsync) pass"
+   ]
+  },
+  {
+   "id": "T-uigpu-18-ui-fw-shell",
+   "title": "ext-ui-fw: shell integration, contributions, theme tokens",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-ui-fw/src/lib.rs",
+    "crates/ext-ui-fw/src/shell/**",
+    "crates/ext-ui-fw/src/contrib/**",
+    "crates/ext-ui-fw/src/theme/**",
+    "crates/ext-ui-fw/tests/shell.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-COM-panel-show-hide-commands",
+    "DEC-FC-fc-theme-token-source",
+    "CON-COM-ui.surface-limits@1",
+    "OP-COM-ui.surface.open",
+    "OP-COM-ui.surface.close",
+    "DEC-COM-d-d"
+   ],
+   "deps": [
+    "T-uigpu-16-ui-paint-t2-t4",
+    "T-uigpu-10-ui-plugin-canvas-dock",
+    "T-uigpu-17-ui-budget",
+    "T-sdktrust-04-manifest3-core"
+   ],
+   "size": "L",
+   "goal": "A new ext-ui-fw lib.rs declares the shell, contrib, theme, input, setup, manager, windows, services and media modules so later tasks own only their directories. The shell trait gives every app one integration over craft-ui docking: plugin panels as dock panels through dock reconcile, synthesised panel.show:<id>/panel.hide:<id> commands, menus, palette entries, status items, toasts, start cards, inspector sections, settings pages, row decorations and drop targets, all painted by ext-ui-paint. ext_ui_fw::theme is the one token source for theme_vars and --uxp-host-*; the old engine.rs, look.rs and manager files stay compiled but unused until the cutover task.",
+   "accept": [
+    "lcargo test -p craft-ext-ui-fw --test shell: panel_show_hide_commands_synthesised, seventeenth_panel_returns_budget, sixty_fifth_menu_row_returns_budget, theme_tokens_single_source pass",
+    "lcargo clippy -p craft-ext-ui-fw -- -D warnings clean"
+   ]
+  },
+  {
+   "id": "T-uigpu-19-ui-fw-input-trust",
+   "title": "ext-ui-fw: the input pump, identity strip, trust layer, Stop-all",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-ui-fw/src/input/**",
+    "crates/ext-ui-fw/tests/input.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-u4c-stop-all",
+    "TST-SEC-u1",
+    "TST-SEC-u2",
+    "TST-COM-ws6-ui-model"
+   ],
+   "refs": [
+    "CON-COM-input-pump",
+    "CON-SEC-ui-safety@1",
+    "OP-COM-ui.focus.request",
+    "CON-COM-when-grammar@1"
+   ],
+   "deps": [
+    "T-uigpu-18-ui-fw-shell",
+    "CMP-COM-rails"
+   ],
+   "size": "M",
+   "goal": "The one input pump routes every event in fixed order: Stop-all chord, trust and host-only surfaces raw, input.filter on canvas tool streams as Input::Automation(Origin::Plugin) except on the stroke path, focused plugin surface, tools and shell, then non-swallowing input.app copies never of the first two or text fields. It draws the host identity strip on every surface kind, keeps the trust layer above every plugin window, implements Esc hold 1 s and ui.focus.request, and hands Stop-all to rails to kill every helper.",
+   "accept": [
+    "lcargo test -p craft-ext-ui-fw --test input: stop_all_chord_beats_filters, helpers_killed_within_1s (mock rails), filter_samples_never_activate_host_controls, identity_strip_on_every_surface_kind (100%), plugin_windows_below_trust_sheets (100%) pass",
+    "ws6_ui_model bench: routing p99 <=0.2 ms per event and when-bytecode 100x64 within budget, 0 guest calls per frame on this Mac"
+   ]
+  },
+  {
+   "id": "T-uigpu-20-ui-fw-setup-sheets",
+   "title": "ext-ui-fw::setup: setup, widening and L4 two-step sheets",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-ui-fw/src/setup/**",
+    "crates/ext-ui-fw/tests/setup.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-SEC-u3",
+    "TST-SEC-u7",
+    "TST-SEC-l4c1",
+    "TST-SEC-u5"
+   ],
+   "refs": [
+    "CON-SEC-consent-sheets@1",
+    "CON-SEC-ui-safety@1",
+    "OP-COM-permissions.request",
+    "QAS-SEC-consent-not-automatable"
+   ],
+   "deps": [
+    "T-uigpu-19-ui-fw-input-trust",
+    "CMP-SEC-ext-core-permission",
+    "CMP-COM-hooks"
+   ],
+   "size": "M",
+   "goal": "ext-ui-fw::setup is the only builder of setup, widening (permissions.request: 1 sheet a minute, 3 declines a day) and L4 two-step sheets, drawn on the trust layer, unreachable from plugin APIs and ignoring app.ui.automate and injected input. Enable is inert for 1.5 s, L3/L4 sheets list every root and program, and L4 needs a hardware-ticked checkbox. BeforeHook findings sheets for save, export and render honour the hook budget. Replaces src/setup.rs and src/prompt.rs (deleted at cutover).",
+   "accept": [
+    "lcargo test -p craft-ext-ui-fw --test setup: setup_unreachable_from_every_plugin_entry_point (0), enable_inert_1_5s_and_ignores_injected_input (0 accepts), l4_needs_hardware_tick (0 enables without), save_completes_within_hook_budget_plus_50ms, widening_rate_limited pass"
+   ]
+  },
+  {
+   "id": "T-uigpu-21-ui-fw-manager",
+   "title": "ext-ui-fw: one Plugin Manager painted by ext-ui-paint",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-ui-fw/src/manager/**",
+    "crates/ext-ui-fw/tests/manager.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-SEC-ui-safety@1",
+    "DEC-FC-fc-theme-token-source"
+   ],
+   "deps": [
+    "T-uigpu-20-ui-fw-setup-sheets",
+    "CMP-COM-ext-manager"
+   ],
+   "size": "M",
+   "goal": "One Plugin Manager for every app and the launcher, built as an ext-ui-model tree over craft-ext-manager's Model and painted by ext-ui-paint, opening sheets only through ext-ui-fw::setup. It replaces the duplicated managers in crates/ext-ui/src/manager/** and crates/ext-ui-fw/src/{manager.rs,detail.rs}, which the cutover deletes.",
+   "accept": [
+    "lcargo test -p craft-ext-ui-fw --test manager: install_enable_disable_uninstall_flow, project_prompt_flow, unclean_exit_notice, load_problems_listed pass with kittest snapshots"
+   ]
+  },
+  {
+   "id": "T-uigpu-22-ui-fw-windows",
+   "title": "ext-ui-fw: OS and palette windows, dialogs, popovers, HUD, rings, notify, rows",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-ui-fw/src/windows/**",
+    "crates/ext-ui-fw/src/services/**",
+    "crates/ext-ui-fw/tests/windows.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "OP-COM-ui.window.open",
+    "OP-COM-ui.window.close",
+    "OP-COM-ui.dialog.open",
+    "OP-COM-ui.popover.open",
+    "OP-COM-ui.hud.open",
+    "OP-COM-ui.ring.create",
+    "OP-COM-ui.notify",
+    "OP-COM-ui.icon.register",
+    "OP-COM-ui.command.state",
+    "OP-COM-ui.rows.set",
+    "CON-COM-ui.surface-limits@1",
+    "CON-SEC-ui-safety@1"
+   ],
+   "deps": [
+    "T-uigpu-19-ui-fw-input-trust"
+   ],
+   "size": "L",
+   "goal": "ui.window.open (palette with no grant, floating with ui.window:floating, each level with ui.window:<level>, else -2), close/setSize/setTitle only on caller-owned ids, dialogs with an 8-deep modal stack parented to the plugin's topmost modal, popovers, HUDs and rings, all under the trust layer with identity strips and per-plugin/per-app caps. ui.notify (3 toasts at 1/s, os:true to the OS notification centre), ui.icon.register, ui.command.state and ui.rows.set with row.action delivering TargetRef.",
+   "accept": [
+    "lcargo test -p craft-ext-ui-fw --test windows: floating_without_grant_is_minus_2, close_foreign_window_refused, ninth_modal_is_budget, fourth_toast_in_1s_is_budget, notify_os_reaches_notification_centre (macOS), row_action_delivers_targetref pass"
+   ]
+  },
+  {
+   "id": "T-uigpu-23-ui-fw-media-pick-viewer",
+   "title": "ext-ui-fw: media nodes, ui.pick, color.pickScreen, ui.viewer.set",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-ui-fw/src/media/**",
+    "crates/ext-ui-fw/src/pick/**",
+    "crates/ext-ui-fw/benches/ui_64_panels_30_videos.rs",
+    "crates/ext-ui-fw/tests/media.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-ui-64-panels-30-videos"
+   ],
+   "refs": [
+    "OP-COM-ui.media.play",
+    "OP-COM-ui.pick",
+    "OP-COM-color.pickscreen",
+    "OP-COM-ui.viewer.set",
+    "CON-COM-ui.surface-limits@1"
+   ],
+   "deps": [
+    "T-uigpu-22-ui-fw-windows",
+    "T-uigpu-17-ui-budget",
+    "CMP-COM-craft-media-decode",
+    "CMP-COM-viewer-pick-hostui",
+    "CMP-COM-ext-core-fonts"
+   ],
+   "size": "M",
+   "goal": "Media nodes play, pause and seek through craft-media-decode with at most 8 decoders per app and follow host:time.playhead with 0 guest calls. ui.pick drives the PickHost UI, color.pickScreen shows a host loupe and returns one sampled colour, and ui.viewer.set binds T4 viewers including HDR. The ui_64_panels_30_videos bench proves the UI budget under load.",
+   "accept": [
+    "lcargo bench -p craft-ext-ui-fw --bench ui_64_panels_30_videos on this Mac at 60 and 120 Hz: frames_over_2x_vsync = 0, UI p99 <=1 vsync, <=8 decoders, font.shape with 0 grants within budget, font.bytes byte-equal with right fsType class for 4 fonts and -2 without fonts.read",
+    "lcargo test -p craft-ext-ui-fw --test media: ninth_decoder_is_budget, playhead_scrub_zero_guest_calls pass"
+   ]
+  },
+  {
+   "id": "T-uigpu-24-ext-surface-t5a",
+   "title": "ext-surface: T5a shared-texture remote surfaces",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-surface/src/surface/**",
+    "crates/ext-surface/src/platform/**",
+    "crates/ext-surface/tests/t5a.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-abi2-copy-out@2",
+    "CON-EC-gpu-invariants",
+    "CON-COM-render-present-split"
+   ],
+   "deps": [
+    "T-uigpu-11-ext-scaffold",
+    "T-uigpu-06-craft-gpu-interop-loss",
+    "CMP-COM-ext-ipc"
+   ],
+   "size": "L",
+   "goal": "Helpers (native and web) publish frames as shared textures that the host imports into the craft-gpu app device: IOSurface to Metal on macOS, DXGI shared NT handles to D3D12 on Windows, opaque fd/dmabuf to Vulkan on Linux, with all unsafe code in src/platform. The host waits CPU-side within budget, otherwise shows the last good frame, and emits surface.resized before the next frame. Mac is exercised here; Windows and Linux paths compile behind cfg and run in the final CI task.",
+   "accept": [
+    "lcargo test -p craft-ext-surface --test t5a: iosurface_import_zero_copy, late_frame_shows_last_good, resize_event_before_next_frame pass on this Mac",
+    "rg unsafe crates/ext-surface/src --files-with-matches lists only src/platform/**"
+   ]
+  },
+  {
+   "id": "T-uigpu-25-ext-surface-t5b",
+   "title": "ext-surface: T5b helper-owned windows parented and clamped",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-surface/src/window/**",
+    "crates/ext-surface/tests/t5b.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-surface"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-SEC-ui-safety@1"
+   ],
+   "deps": [
+    "T-uigpu-24-ext-surface-t5a",
+    "T-uigpu-19-ui-fw-input-trust",
+    "CMP-SEC-native-ui-helper"
+   ],
+   "size": "M",
+   "goal": "Host side of T5b: helper-owned OS windows are parented by the broker to the app window, clamped to the app's bounds and z-order below the trust layer, and carry a host identity strip. Window geometry follows a host-provided slot rectangle so both T5b panels and the CefWindow mode reuse it.",
+   "accept": [
+    "lcargo test -p craft-ext-surface --test t5b: child_window_clamped_to_app, below_trust_layer, identity_strip_drawn, frame_follows_slot_within_1_frame pass on this Mac"
+   ]
+  },
+  {
+   "id": "T-uigpu-26-ext-web-host",
+   "title": "ext-web: WebHost, web modes, page registry, process model, ui.web ops",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-web/src/host/**",
+    "crates/ext-web/src/mode/**",
+    "crates/ext-web/src/pages/**",
+    "crates/ext-web/src/process/**",
+    "crates/ext-web/tests/host.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-web-bridge",
+    "CON-SEC-web-process-model@1",
+    "DEC-COM-d-d",
+    "DEC-COM-one-engine-cef",
+    "DEC-SEC-cef-only-web",
+    "DEC-SEC-web-shared-engine-isolation",
+    "DEC-COM-web-panel-browsers-partitions",
+    "DEC-COM-fixed-names",
+    "OP-COM-ui.web.open",
+    "OP-COM-ui.web.close",
+    "OP-COM-ui.web.inject"
+   ],
+   "deps": [
+    "T-uigpu-11-ext-scaffold",
+    "CMP-COM-ext-ipc",
+    "CMP-COM-ext-runtime"
+   ],
+   "size": "M",
+   "goal": "The WebHost trait (web-bridge@1) and the web-mode@1 switch with CefDocked as the default, CefDockedCompat, and CefWindow as a per-panel option; policy can lower and never raise it. One craft-plugin-web per app and one renderer per plugin origin (craft-pkg://<id>/, craft-picked://<id>.<handle>/) serving all its pages, panels and windows, including plugin-context pages (UXP main page, CEP AutoVisible=false). ui.web.open/close/inject refuse visible pages in automatic contexts and serve {html} pages under the same CSP.",
+   "accept": [
+    "lcargo test -p craft-ext-web --test host: default_mode_is_cef_docked, policy_lowers_never_raises, one_renderer_per_plugin_origin, visible_page_refused_in_automatic_context, html_page_gets_same_csp pass (mock helper)"
+   ]
+  },
+  {
+   "id": "T-uigpu-27-ext-web-engine",
+   "title": "ext-web engine: offline CEF, schemes, CSP, popups, partitions, link hand-off",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-web/src/engine/**",
+    "crates/ext-web/macos/craft-plugin-web.entitlements",
+    "crates/ext-web/tests/o6.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-SEC-o6"
+   ],
+   "refs": [
+    "CON-SEC-web-offline-engine@1",
+    "CON-SEC-web-content-schemes@1",
+    "CON-COM-t6.csp@1",
+    "CON-SEC-web-external-link-handoff@1",
+    "CON-SEC-web-helper-entitlements@1",
+    "DEC-COM-web-panel-browsers-partitions"
+   ],
+   "deps": [
+    "T-uigpu-26-ext-web-host",
+    "CMP-COM-craft-sandbox-launch"
+   ],
+   "size": "L",
+   "goal": "The CEF-side library that craft-plugin-web links: in-process network service, MAP * ~NOTFOUND resolver, dead proxy, no prediction or background networking; downloads, service workers, WebRTC and window.open off except the one-shot host-token panel popup accepted only in OnBeforePopup; per-plugin request contexts hold web storage. craft-pkg and craft-picked scheme handlers serve package files and picked HTML/MHTML with one CSP on every response, every other scheme is cancelled, and external links are handed to the host once (gesture <5 s) without navigating. The App Sandbox entitlements file carries no network.client.",
+   "accept": [
+    "lcargo test -p craft-ext-web --test o6 on this Mac: 0 DNS queries, 0 packets machine-wide, 0 page-opened browsers with 10 pages loaded",
+    "http/https/ws/file/data navigations cancelled; csp header present on 100% of responses",
+    "plutil shows craft-plugin-web.entitlements with app-sandbox and no network.client"
+   ]
+  },
+  {
+   "id": "T-uigpu-28-ext-web-bridge",
+   "title": "ext-web bridge: async port, __sync endpoint, transfers",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-web/src/bridge/**",
+    "crates/ext-web/src/sync/**",
+    "crates/ext-web/tests/bridge.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-sync-endpoint",
+    "CON-COM-t6.bridge@1",
+    "CON-SEC-web-bridge-port@1",
+    "OP-COM-ui.web.post",
+    "CON-COM-abi2-copy-out@2"
+   ],
+   "deps": [
+    "T-uigpu-27-ext-web-engine",
+    "CMP-COM-ext-shm",
+    "CMP-COM-rails"
+   ],
+   "size": "M",
+   "goal": "Two channels reach only the plugin's own code from its craft-pkg origin: the async port (window.craft.post, ui.web.post, on_message; JSON <=1 MiB, transfers as chunked Handle(Bytes) charged to the plugin's memory account) and __sync/<module>/<op> for photoshop, uxp and node only, with BUDGETS[PageSync] read 5 s and commands cancelled by Esc or Stop-all within 100 ms. Picked pages get both channels only in the injected isolated world; neither channel calls the gate directly.",
+   "accept": [
+    "lcargo test -p craft-ext-web --test bridge: post_1mib_json_p99_under_5ms, transfer_50mb_under_60ms, uint8array_10mb_without_transfer_list_moves_as_handle, sync_unknown_module_404, sync_read_p99_under_2ms, sync_command_cancelled_100ms_after_stop_all, picked_page_main_world_has_no_bridge pass on this Mac"
+   ]
+  },
+  {
+   "id": "T-uigpu-29-ext-web-docked",
+   "title": "ext-web: CefDocked and CefDockedCompat panels",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-web/src/docked/**",
+    "crates/ext-web/tests/s_web1.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-SEC-s-web1"
+   ],
+   "refs": [
+    "DEC-COM-d-d",
+    "CON-COM-input-pump",
+    "CON-SEC-web-lifecycle-budget@1"
+   ],
+   "deps": [
+    "T-uigpu-28-ext-web-bridge",
+    "T-uigpu-24-ext-surface-t5a",
+    "T-uigpu-19-ui-fw-input-trust",
+    "T-uigpu-16-ui-paint-t2-t4",
+    "T-iso-37-plugin-web"
+   ],
+   "size": "L",
+   "goal": "Docked web panels render off-screen with CEF accelerated paint into a shared texture that ext-surface imports and the T4 viewer draws in the dock slot; input reaches CEF through the input pump with at most one frame of latency. Hidden slots send WasHidden(true), resizes reach the page before the next frame, and CefDockedCompat differs only in its compatibility flags. S-WEB1 is proven on macOS here; Windows and Linux rows run in the final CI task.",
+   "accept": [
+    "lcargo test -p craft-ext-web --test s_web1 on this Mac: CEF starts sandboxed, a docked 600x800 panel holds 60 fps with <=1 frame input latency, WebGL 2 and WebGPU render, O6 passes"
+   ],
+   "notes": "CefDocked is the default web mode (DEC-COM-d-d); CefWindow (T-uigpu-30) is the per-panel option."
+  },
+  {
+   "id": "T-uigpu-30-cef-window",
+   "title": "CefWindow mode: slot-following web palettes",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-web/src/window/**",
+    "crates/ext-web/tests/web4.rs"
+   ],
+   "cmp": [
+    "CMP-COM-cef-window"
+   ],
+   "tst": [
+    "TST-COM-web4-web-slot-follows-dock"
+   ],
+   "refs": [
+    "DEC-COM-d-d",
+    "CON-SEC-web-process-model@1"
+   ],
+   "deps": [
+    "T-uigpu-28-ext-web-bridge",
+    "T-uigpu-25-ext-surface-t5b",
+    "T-uigpu-18-ui-fw-shell",
+    "T-iso-37-plugin-web"
+   ],
+   "size": "M",
+   "goal": "CefWindow mode of web-mode@1: a T6 panel is a helper-owned CEF window parented as a palette that follows its reserved dock slot through the T5b window path, hidden whenever the slot is. It is the per-panel option beside the CefDocked default and shares the bridge, schemes and CSP of the docked mode.",
+   "accept": [
+    "lcargo test -p craft-ext-web --test web4 on this Mac: window frame equals slot rectangle within 1 frame across slot drag, tab switch, collapse, window move and workspace restore; hidden whenever the slot is"
+   ]
+  },
+  {
+   "id": "T-uigpu-31-ext-web-cache-lifecycle",
+   "title": "ext-web: cached last frame and lifecycle budget",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-web/src/cache/**",
+    "crates/ext-web/src/lifecycle/**",
+    "crates/ext-web/benches/web1.rs",
+    "crates/ext-web/benches/web1_3.rs",
+    "crates/ext-web/benches/web2.rs",
+    "crates/ext-web/benches/web3.rs",
+    "crates/ext-web/tests/web_modes.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-web"
+   ],
+   "tst": [
+    "TST-SEC-web1",
+    "TST-SEC-web1-3",
+    "TST-SEC-web2",
+    "TST-SEC-web3"
+   ],
+   "refs": [
+    "CON-SEC-web-frame-cache@1",
+    "CON-SEC-web-lifecycle-budget@1",
+    "CON-SEC-web-process-model@1"
+   ],
+   "deps": [
+    "T-uigpu-29-ext-web-docked",
+    "T-uigpu-30-cef-window",
+    "CMP-COM-ext-broker"
+   ],
+   "size": "L",
+   "goal": "After 500 ms of paint quiet and on close, panels store their frame as BC7 encoded by GPU compute on the craft-gpu Background slot, keyed by plugin version, surface, size, scale and theme; restored panels draw it in frame 1 with a busy indicator and replay moves, scrolls and matching clicks within 2 s. Over budget it discards hidden non-context pages then hidden panels; the process lifecycle itself (start after FirstFramePresented, footprint charged per plugin, a renderer over its account restarting alone with one strike) is T-iso-37's and is measured here.",
+   "accept": [
+    "lcargo bench -p craft-ext-web on this Mac: web1 frame 1 +<=5 ms with 10 cached panels, live <=1.5 s, BC7 <=2 ms GPU per 5 MP, 0 UI-thread ms; web1_3 30 context pages with 30/30 listeners after 1 h idle, 40 visible pages 0 -6, 50 MB/s leak restarts renderer with 1 strike and 0 app crashes; web2 browser+GPU <=250 MB, renderer <=60 MB charged within 2 s; web3 10 hidden panels 0 frames <0.2% core",
+    "lcargo test -p craft-ext-web --test web_modes: O6, WEB1-WEB4 and S-WEB1 smoke pass in CefWindow, CefDockedCompat and CefDocked"
+   ],
+   "notes": "Dedupe: process lifecycle owned by T-iso-37; this task owns the frame cache, discard order and the web benches."
+  },
+  {
+   "id": "T-uigpu-32-ext-gpu-validate",
+   "title": "ext-gpu: one validator, derived needs, digests, GPU permissions",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-gpu/src/validate/**",
+    "crates/ext-gpu/src/needs/**",
+    "crates/ext-gpu/src/digest/**",
+    "crates/ext-gpu/src/perm/**",
+    "crates/ext-gpu/tests/validate.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-gpu-tiers@1",
+    "PERM-COM-gpu.compile",
+    "PERM-COM-gpu.direct",
+    "PERM-COM-gpu.timing",
+    "DEC-COM-d-h",
+    "DEC-COM-gpu-tiers-all-built",
+    "CON-EC-gpu-invariants",
+    "CON-SEC-gpu-data-isolation@1"
+   ],
+   "deps": [
+    "T-uigpu-11-ext-scaffold"
+   ],
+   "size": "M",
+   "goal": "One naga-based validator serves GT1-GT4: GT1 has no storage or atomics, host uniforms sit in the reserved group, app textures are read-only, and generated WGSL needs gpu.compile while GT3 needs gpu.direct. Derived needs compute bindings, resource sizes and a worst-case cost bound (bounded or unbounded loops) used for promotion, and digests include the package so caches never fuse across packages.",
+   "accept": [
+    "lcargo test -p craft-ext-gpu --test validate: gt1_rejects_storage_and_atomics, foreign_binding_refused, generated_wgsl_needs_gpu_compile, gt3_needs_gpu_direct, unbounded_loop_marked_unbounded, digest_differs_by_package pass"
+   ]
+  },
+  {
+   "id": "T-uigpu-33-ext-gpu-resources-quotas",
+   "title": "ext-gpu: plugin resource table and quotas",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-gpu/src/resources/**",
+    "crates/ext-gpu/src/quota/**",
+    "crates/ext-gpu/tests/quota.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-gpu-quotas@1",
+    "CON-SEC-gpu-data-isolation@1",
+    "CON-COM-abi2-copy-out@2",
+    "CON-EC-gpu-invariants"
+   ],
+   "deps": [
+    "T-uigpu-32-ext-gpu-validate",
+    "T-uigpu-04-craft-gpu-account-pool",
+    "CMP-COM-ext-shm"
+   ],
+   "size": "M",
+   "goal": "Plugin-scoped resource ids with generations over craft-gpu MemAccount: interactive 256 MiB, job 1 GiB, viewport 128 MiB, per plugin 2 GiB or the declared sum, 256 live resources per instance (4,096 declared), with quota_mb mapped to device_share after the setup sheet. Uploads read from the ext-shm snapshot once; over cap fails only the plugin's call with -6.",
+   "accept": [
+    "lcargo test -p craft-ext-gpu --test quota: two_hundred_fifty_seventh_live_resource_is_budget, interactive_over_256mib_is_budget, foreign_id_refused, stale_generation_refused, upload_copies_once pass"
+   ]
+  },
+  {
+   "id": "T-uigpu-34-ext-gpu-gt1-gt2",
+   "title": "ext-gpu: GT1 generated graphs and GT2 module executor with module cache",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-gpu/src/gt1/**",
+    "crates/ext-gpu/src/gt2/**",
+    "crates/ext-gpu/src/cache/**",
+    "crates/ext-gpu/benches/ec_t26b.rs",
+    "crates/ext-gpu/benches/ec_t32.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-EC-ec-t26b",
+    "TST-EC-ec-t32"
+   ],
+   "refs": [
+    "CON-COM-gpu-tiers@1",
+    "DEC-COM-d-h",
+    "CON-FC-gpu-tiers",
+    "CON-COM-render-present-split"
+   ],
+   "deps": [
+    "T-uigpu-33-ext-gpu-resources-quotas",
+    "T-uigpu-05-craft-gpu-scheduler",
+    "CMP-COM-ext-runtime-gpu-cache"
+   ],
+   "size": "L",
+   "goal": "GT1 compiles plugin node graphs to fused generated WGSL and GT2 runs validated plugin modules, both submitted through the craft-gpu Scheduler on the adopted app device under the plugin MemAccount, off the UI thread, with 0 cross-device copies. Pipelines are cached through the single-flight cache.gpu keyed by frame digest and package, so restarts recompile nothing.",
+   "accept": [
+    "lcargo bench -p craft-ext-gpu --bench ec_t32 on this Mac: 20-node graph <=3 passes and <=1.2x hand-fused cost at 1080p",
+    "lcargo bench -p craft-ext-gpu --bench ec_t26b: 60 graphs play 1080p30 with 0 recompiles after warm-up and 0 after restart, cache within the plugin account"
+   ]
+  },
+  {
+   "id": "T-uigpu-35-craft-gpu-probe",
+   "title": "craft-gpu-probe: fileless first-compile helper for D3D12 and Vulkan",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-gpu-probe/**"
+   ],
+   "cmp": [
+    "CMP-COM-craft-gpu-probe"
+   ],
+   "tst": [
+    "TST-COM-ws5-craft-gpu"
+   ],
+   "refs": [
+    "CON-EC-gpu-probation",
+    "CON-SEC-gpu-hang-safety@1"
+   ],
+   "deps": [
+    "T-uigpu-32-ext-gpu-validate",
+    "CMP-COM-craft-sandbox-launch"
+   ],
+   "size": "M",
+   "goal": "A fileless helper (memfd on Linux, an in-memory image launched through craft-sandbox-launch on Windows) that first-compiles each new digest's pipelines on D3D12 and Vulkan before the app process does, so a driver crash or hang becomes a strike on the digest instead of an app crash. The crate also holds the host client used by probation; on macOS (Metal) the client reports not-needed.",
+   "accept": [
+    "lcargo test -p craft-gpu-probe: protocol_round_trip, crash_reported_as_strike (mock child), metal_reports_not_needed pass on this Mac",
+    "lcargo check -p craft-gpu-probe --target x86_64-pc-windows-msvc and x86_64-unknown-linux-gnu run in the final CI task"
+   ]
+  },
+  {
+   "id": "T-uigpu-36-ext-gpu-gt3-proxy",
+   "title": "ext-gpu: GT3 list proxy, gpu_submit, bundles, timing",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-gpu/src/gt3/**",
+    "crates/ext-gpu/src/bundle/**",
+    "crates/ext-gpu/src/timing/**",
+    "crates/ext-gpu/tests/gt3.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-SEC-gpu-list-proxy@1",
+    "OP-COM-gpu-submit",
+    "OP-COM-gpu.bundle.record",
+    "OP-COM-gpu.bundle.replay",
+    "PERM-COM-gpu.timing",
+    "CON-COM-abi2-copy-out@2"
+   ],
+   "deps": [
+    "T-uigpu-34-ext-gpu-gt1-gt2",
+    "T-iso-20-worker-gpu-list"
+   ],
+   "size": "M",
+   "goal": "GT3 command lists from the worker are decoded after ABI 2 copy-out, checked by the GT2 validator with plugin-scoped ids, split when oversize, and replayed by the host (craft.gpu_submit: 1,000 commands <=0.5 ms). gpu.bundle.record validates once and gpu.bundle.replay applies writes in <=0.2 ms at 20k draws; gpu.timing gives timestamps of the plugin's own passes at a 100 us quantum.",
+   "accept": [
+    "lcargo test -p craft-ext-gpu --test gt3: foreign_binding_in_list_refused, missing_gpu_direct_refused, oversize_list_split, submit_1000_commands_under_0_5ms, bundle_replay_20k_draws_under_0_2ms, timing_quantised_to_100us pass on this Mac"
+   ]
+  },
+  {
+   "id": "T-uigpu-37-ext-gpu-probation",
+   "title": "ext-gpu: probation, promotion, strikes, quarantine, mixed chain",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-gpu/src/probation/**",
+    "crates/ext-gpu/src/strikes/**",
+    "crates/ext-gpu/tests/ec_t26.rs",
+    "crates/ext-gpu/benches/mixed_chain_3hop_1080p30.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-EC-ec-t26",
+    "TST-COM-mixed_chain_3hop_1080p30"
+   ],
+   "refs": [
+    "CON-EC-gpu-probation",
+    "CON-EC-gpu-probation@1",
+    "CON-SEC-gpu-hang-safety@1",
+    "CON-COM-render-present-split",
+    "DEC-COM-probation-device-not-app-queue",
+    "DEC-COM-d-h"
+   ],
+   "deps": [
+    "T-uigpu-36-ext-gpu-gt3-proxy",
+    "T-uigpu-35-craft-gpu-probe",
+    "T-uigpu-06-craft-gpu-interop-loss"
+   ],
+   "size": "L",
+   "goal": "New digests and unbounded GT2/GT3 modules run on the probation device's low-priority queue; GT1 and bounded generated WGSL promote at validation, others after 120 frames with p99 in budget, and template constant edits stay promoted. A 1 s probation watchdog strikes a looping digest before an adapter TDR, strikes follow the digest and return it to probation, and a package is quarantined at 2 losses or 3 strikes in 24 h using the craft-gpu journal. The viewer shows the last completed render.",
+   "accept": [
+    "lcargo test -p craft-ext-gpu --test ec_t26 on this Mac: loop_aborts_within_budget, two_device_loss_variants_quarantine_package, strike_returns_digest_to_probation pass",
+    "lcargo bench -p craft-ext-gpu --bench mixed_chain_3hop_1080p30 on Metal: 0 UI drops, p99 <=1 vsync (D3D12 and Vulkan rows in the final CI task)"
+   ]
+  },
+  {
+   "id": "T-uigpu-38-ext-gpu-gt4-viewport-pass",
+   "title": "ext-gpu: GT4 in-frame draws and viewport.pass@1",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-gpu/src/gt4/**",
+    "crates/ext-gpu/src/viewport/**",
+    "crates/ext-gpu/tests/gt4.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-gpu"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-viewport.pass@1",
+    "CON-COM-callclass-ui-present-plugin",
+    "CON-COM-gpu-tiers@1",
+    "DEC-COM-render-present-separate"
+   ],
+   "deps": [
+    "T-uigpu-37-ext-gpu-probation"
+   ],
+   "size": "M",
+   "goal": "GT4 draws promoted plugin passes inside eframe's frame within the UiPresentPlugin row without readback; over-row digests are demoted and switched off with a badge. viewport.pass@1 runs plugin WGSL at scene.opaque, scene.transparent, post, overlay and display phases with host uniforms in the reserved group, read-only depth, writes only to the merged plugin depth attachment, and a display phase that never renders or exports.",
+   "accept": [
+    "lcargo test -p craft-ext-gpu --test gt4: over_row_digest_demoted_with_badge, depth_is_read_only, display_phase_excluded_from_export, scene_pass_counts_against_gpu_submit pass on this Mac"
+   ]
+  },
+  {
+   "id": "T-uigpu-39-app-gpu-adapter",
+   "title": "app-gpu-adapter: gpu_view, frame slots, loss rebuild, on_wake glue, canvas preview",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-gpu/src/app_view/**",
+    "crates/ext-gpu/tests/app_view.rs"
+   ],
+   "cmp": [
+    "CMP-COM-app-gpu-adapter"
+   ],
+   "tst": [],
+   "refs": [
+    "OP-COM-app::on_wake",
+    "OP-COM-painter::recreate_device",
+    "OP-COM-canvas.preview.set",
+    "CON-FC-gpu-tiers"
+   ],
+   "deps": [
+    "T-uigpu-06-craft-gpu-interop-loss",
+    "T-uigpu-01-egui-fork",
+    "CMP-COM-owner-loop"
+   ],
+   "size": "M",
+   "goal": "One adapter every app calls from its eframe CreationContext: gpu_view adopts the RenderState into DeviceBroker, exposes per-app frame slots, subscribes to health() and rebuilds through Painter::recreate_device on loss, and maps App::on_wake to drain_owner with 0 repaints. canvas.preview.set substitutes a plugin preview in the compositor pass slot with 0 history entries. It replaces effectcraft/crates/ui-egui/src/app/gpu.rs device glue and PhotoCraft's own context setup.",
+   "accept": [
+    "lcargo test -p craft-ext-gpu --test app_view: wake_drains_owner_within_1ms_zero_repaints, loss_rebuilds_view, preview_substitution_under_0_5ms_at_4k, preview_adds_zero_history pass on this Mac"
+   ]
+  },
+  {
+   "id": "T-uigpu-40-effectcraft-fork-adapter",
+   "title": "EffectCraft: app-gpu-adapter wiring",
+   "area": "uigpu",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/ui-egui/src/app.rs",
+    "crates/ui-egui/src/app/gpu.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-ws5-egui-fork",
+    "TST-COM-s-e1"
+   ],
+   "refs": [
+    "DEC-COM-d-v",
+    "OP-COM-app::on_wake",
+    "DEC-COM-egui-fork"
+   ],
+   "deps": [
+    "T-uigpu-39-app-gpu-adapter",
+    "T-cmd-F3-patch-effectcraft"
+   ],
+   "size": "M",
+   "goal": "EffectCraft's eframe App calls the app-gpu-adapter for its device, on_wake and loss rebuild, deleting the app's own device glue. The craft-libs and egui patches and the xtask egui-fork check moved to T-cmd-F3-patch-effectcraft.",
+   "accept": [
+    "lcargo check -p effectcraft-ui-egui passes",
+    "lcargo test -p effectcraft-ui-egui batch_completes_minimized and g7 pass on this Mac"
+   ],
+   "notes": "Shrunk: fork pin and patch moved to foundation task T-cmd-F3-patch-effectcraft."
+  },
+  {
+   "id": "T-uigpu-41-photocraft-fork-adapter",
+   "title": "PhotoCraft: app-gpu-adapter wiring",
+   "area": "uigpu",
+   "repo": "photocraft",
+   "paths": [
+    "crates/ui-egui/src/app.rs",
+    "crates/ui-egui/src/gpu_view.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-ws5-egui-fork",
+    "TST-COM-s-e1"
+   ],
+   "refs": [
+    "DEC-COM-d-v",
+    "OP-COM-app::on_wake",
+    "DEC-COM-egui-fork"
+   ],
+   "deps": [
+    "T-uigpu-39-app-gpu-adapter",
+    "T-cmd-F4-patch-photocraft"
+   ],
+   "size": "M",
+   "goal": "PhotoCraft's eframe App calls the app-gpu-adapter for its device, on_wake and loss rebuild, deleting the app's own device glue. The craft-libs and egui patches and the xtask egui-fork check moved to T-cmd-F4-patch-photocraft.",
+   "accept": [
+    "lcargo check -p photocraft-ui-egui passes",
+    "lcargo test -p photocraft-ui-egui batch_completes_minimized and g7 pass on this Mac"
+   ],
+   "notes": "Shrunk: fork pin and patch moved to foundation task T-cmd-F4-patch-photocraft."
+  },
+  {
+   "id": "T-uigpu-42-figcraft-fork-adapter",
+   "title": "FigCraft: app-gpu-adapter wiring",
+   "area": "uigpu",
+   "repo": "figcraft",
+   "paths": [
+    "crates/ui-egui/src/app.rs",
+    "crates/ui-egui/src/gpu_view.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-ws5-egui-fork",
+    "TST-COM-s-e1"
+   ],
+   "refs": [
+    "DEC-COM-d-v",
+    "OP-COM-app::on_wake",
+    "DEC-COM-egui-fork"
+   ],
+   "deps": [
+    "T-uigpu-39-app-gpu-adapter",
+    "T-cmd-F5-patch-figcraft"
+   ],
+   "size": "M",
+   "goal": "FigCraft's eframe App calls the app-gpu-adapter for its device, on_wake and loss rebuild, deleting the app's own device glue. The craft-libs and egui patches and the xtask egui-fork check moved to T-cmd-F5-patch-figcraft.",
+   "accept": [
+    "lcargo check -p figcraft-ui-egui passes",
+    "lcargo test -p figcraft-ui-egui batch_completes_minimized and g7 pass on this Mac"
+   ],
+   "notes": "Shrunk: fork pin and patch moved to foundation task T-cmd-F5-patch-figcraft."
+  },
+  {
+   "id": "T-uigpu-43-ui-web-conformance",
+   "title": "UI and web conformance family and WS6 surface suite",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-ui-fw/tests/ws6_surfaces/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-ui-fw"
+   ],
+   "tst": [
+    "TST-COM-ws6-surfaces",
+    "TST-COM-conformance-ui-web"
+   ],
+   "refs": [
+    "CON-COM-ui-model-painter",
+    "CON-COM-web-bridge",
+    "CON-COM-input-pump",
+    "CON-SEC-ui-safety@1",
+    "CON-COM-viewport.overlay@1"
+   ],
+   "deps": [
+    "T-uigpu-21-ui-fw-manager",
+    "T-uigpu-23-ui-fw-media-pick-viewer",
+    "T-uigpu-31-ext-web-cache-lifecycle",
+    "T-uigpu-38-ext-gpu-gt4-viewport-pass",
+    "T-uigpu-25-ext-surface-t5b",
+    "T-cmd-34-family-ui-web-web",
+    "T-ec-09-ui-host-dock",
+    "T-pc-33-plugin-shell-overlays-previews",
+    "T-fc-25-shell-inspector-menus-drop",
+    "T-fc-38-t6-cef-web-panels"
+   ],
+   "size": "M",
+   "goal": "The UI and web v2.3 conformance family written by T-cmd-34 and the WS6 surface suite run against the mock host and each of EffectCraft, PhotoCraft and FigCraft on this Mac. Completes ext-ui-fw with every surface kind proven end to end.",
+   "accept": [
+    "lcargo test -p craft-ext-conformance ui_web:: on this Mac: 0 failures",
+    "lcargo test -p craft-ext-ui-fw --test ws6_surfaces: U3, U4, U4b, U8-U10, palette, topmost, surface.command, input and devices, HDR headroom, O6, O8, W1-W7, WEB4, S-WEB1, CUT1-CUT3 UI rows and craft/media drags per app: 0 failures"
+   ],
+   "notes": "Dedupe: the ui_web conformance family is T-cmd-34's; this task runs it and owns the WS6 surface suite per app."
+  },
+  {
+   "id": "T-uigpu-44-old-plugin-ui-cutover",
+   "title": "Cutover: delete the superseded plugin UI painters, managers and tree",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/ext-ui/**",
+    "crates/ext-ui-fw/src/engine.rs",
+    "crates/ext-ui-fw/src/engine/**",
+    "crates/ext-ui-fw/src/look.rs",
+    "crates/ext-ui-fw/src/manager.rs",
+    "crates/ext-ui-fw/src/detail.rs",
+    "crates/ext-ui-fw/src/prompt.rs",
+    "crates/ext-ui-fw/src/setup.rs",
+    "crates/ext-ui-model/src/legacy/**"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-COM-ui-tiers-t1-t6",
+    "CON-COM-ui-model-painter"
+   ],
+   "deps": [
+    "T-uigpu-43-ui-web-conformance",
+    "CMP-EC-rt-plugins-ui",
+    "CMP-FC-old-plugins-ui",
+    "CMP-COM-photocraft-adapter",
+    "CMP-COM-craft-launcher",
+    "CMP-COM-ext-core",
+    "T-pc-50-ext-devices-usb-ptp",
+    "T-cmd-39-cut-gates"
+   ],
+   "size": "M",
+   "goal": "Once every app and the launcher draw plugin UI through ext-ui-fw and ext-ui-paint, delete crates/ext-ui (plugin_ui::EguiEngine, form, paint, icons and its manager), the old ext-ui-fw FrameworkEngine, look, manager, detail, prompt and setup files, and the ext-ui-model legacy decoder (the craft_ext_core::ui tree goes with the other ext-core legacy code in T-sdktrust-45) once craft-plugins emits UI 1.5. One painter and one manager remain.",
+   "accept": [
+    "rg 'craft_ext_ui::|craft-ext-ui\\b|EguiEngine|FrameworkEngine|craft_ext_core::ui::tree' across craft-extensions, effectcraft, photocraft, figcraft, craft-launcher and craft-plugins returns 0",
+    "lcargo check -p craft-ext-ui-fw -p craft-ext-core passes",
+    "lcargo test -p craft-ext-ui-fw passes"
+   ]
+  },
+  {
+   "id": "T-uigpu-45-ci-hardware-closeout",
+   "title": "CI closeout: GPU budget lint, cross-platform GPU and web hardware rows",
+   "area": "uigpu",
+   "repo": "craft-extensions",
+   "paths": [
+    "xtask/src/gpu_lint.rs",
+    "xtask/src/main.rs",
+    ".github/workflows/uigpu-hardware.yml"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-no_app_gpu_budget_literals"
+   ],
+   "refs": [
+    "DEC-COM-d-t",
+    "CON-COM-gpu-broker-scheduler"
+   ],
+   "deps": [
+    "T-uigpu-44-old-plugin-ui-cutover",
+    "T-uigpu-38-ext-gpu-gt4-viewport-pass",
+    "T-uigpu-31-ext-web-cache-lifecycle",
+    "T-uigpu-40-effectcraft-fork-adapter",
+    "T-uigpu-41-photocraft-fork-adapter",
+    "T-uigpu-42-figcraft-fork-adapter",
+    "CMP-EC-crates-gpu",
+    "CMP-PC-gpu-compute",
+    "CMP-FC-gpu-rs",
+    "T-cmd-23-docs-generators-c20",
+    "T-cmd-38-ci-workflows"
+   ],
+   "size": "S",
+   "goal": "xtask gpu-lint scans the sibling apps for wgpu submits and GPU budget literals outside craft-gpu and fails on any. The hardware workflow, run on the owner's forks only with approval and last per the 2026-11-19 decision, runs the D3D12 and Vulkan rows of S-G1 and mixed_chain_3hop_1080p30, craft-gpu-probe, ext-surface DXGI/dmabuf imports, and S-WEB1/O6/WEB1-4 on Windows and Linux.",
+   "accept": [
+    "cargo run -p xtask -- gpu-lint reports 0 budget literals and 0 submits in effectcraft, photocraft and figcraft",
+    "workflow file passes actionlint; every commit message carries [skip ci] and the workflow runs only on manual dispatch after owner approval"
+   ],
+   "notes": "Authors the hardware workflow; its run is T-cmd-47."
+  }
+ ]
+}

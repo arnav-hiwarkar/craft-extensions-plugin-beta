@@ -1,0 +1,1959 @@
+{
+ "area": "ec",
+ "tasks": [
+  {
+   "id": "T-ec-00-script-corpus-hashes",
+   "title": "Record ExtendScript corpus hashes on today's boa backend",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "tests/script-corpus/**",
+    "crates/script/src/tests.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-EC-script-corpus-hashes-first",
+    "CON-EC-gatebackend-only"
+   ],
+   "deps": [
+    "T-cmd-F3-patch-effectcraft"
+   ],
+   "size": "S",
+   "goal": "Before any script code moves, the 2,112-line jsx corpus in crates/script/src/tests.rs is lifted into tests/script-corpus/ as standalone .jsx cases and each case's resulting project hash and console output are recorded on the current boa runtime. These hashes are the parity oracle for ext-js/extendscript (EC-T17) and the gate for deleting crates/script.",
+   "accept": [
+    "tests/script-corpus/hashes.json lists one hash per case, produced by the new test record_corpus_hashes_on_boa",
+    "corpus_hashes_are_stable runs twice and gets identical hashes",
+    "lcargo test -p effectcraft-script corpus"
+   ]
+  },
+  {
+   "id": "T-ec-01-command-meta-spec",
+   "title": "CommandSpec carries craft_command::Meta; ParamSchema replaces cmd/schema.rs",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/engine/src/cmd.rs",
+    "crates/engine/src/cmd/**",
+    "crates/engine/Cargo.toml",
+    "xtask/src/meta_prefill.rs",
+    "xtask/src/main.rs"
+   ],
+   "cmp": [
+    "CMP-EC-engine-cmd-spec",
+    "CMP-EC-engine-cmd-schema"
+   ],
+   "tst": [],
+   "refs": [],
+   "deps": [
+    "CMP-COM-craft-command",
+    "T-cmd-F3-patch-effectcraft"
+   ],
+   "size": "L",
+   "goal": "CommandSpec gains meta: craft_command::Meta and cmd!/query! take it as a required argument so a command without Meta does not compile; the command registry implements craft_command::Registry. cmd/schema.rs and the free-text params strings are replaced by ParamSchema from craft-command and accepted_params is generated from it. A one-shot xtask meta-prefill writes the initial Meta into all 692 macro sites (757 ids) from census/effectcraft.csv so the crate compiles in one change.",
+   "accept": [
+    "crates/engine/src/cmd/schema.rs deleted",
+    "tests/compile_fail/cmd_without_meta.rs fails to compile under a trybuild test cmd_requires_meta",
+    "accepted_params_generated_from_schema test",
+    "registry_implements_craft_command_registry test",
+    "lcargo check -p effectcraft-engine",
+    "lcargo test -p effectcraft-engine cmd::"
+   ],
+   "notes": "xtask meta-prefill is a thin caller of craft-command meta-draft (T-cmd-07)."
+  },
+  {
+   "id": "T-ec-02-command-meta-review",
+   "title": "Review Meta on 86 modules and 757 commands",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/engine/src/cmd/**",
+    "crates/engine/src/tests/meta.rs"
+   ],
+   "cmp": [
+    "CMP-EC-engine-cmd-modules",
+    "CMP-SEC-ec-security-adapter"
+   ],
+   "tst": [
+    "TST-EC-ec-t1"
+   ],
+   "refs": [],
+   "deps": [
+    "T-ec-01-command-meta-spec"
+   ],
+   "size": "L",
+   "goal": "Every prefilled Meta is reviewed and corrected per module: effects, scope, undo, run, param and result ParamSchema, exposure, cost and runner. Heavy commands get cost PerLayer, PerKey or PerPixel with Runner::Doc so they run off the owner thread. Script-protected keys and interceptable flags are set here so the gate, hooks and lock read one authority.",
+   "accept": [
+    "every_command_has_meta passes over 757 commands",
+    "heavy_commands_run_off_owner passes on the 2,000-layer C21 fixture",
+    "meta_matches_census_or_is_reviewed reports 0 unreviewed rows",
+    "lcargo test -p effectcraft-engine meta"
+   ]
+  },
+  {
+   "id": "T-ec-03-session-authorization",
+   "title": "Session::execute_with(&Authorization) as the only execution choke point",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/engine/src/session.rs",
+    "crates/engine/src/session/dispatch.rs",
+    "crates/engine/src/settings.rs",
+    "crates/engine/src/settings/**",
+    "crates/engine/src/lib.rs"
+   ],
+   "cmp": [
+    "CMP-EC-session-authorization",
+    "CMP-EC-engine-settings"
+   ],
+   "tst": [],
+   "refs": [
+    "DEC-COM-d-b"
+   ],
+   "deps": [
+    "T-ec-02-command-meta-review",
+    "CMP-COM-craft-command"
+   ],
+   "size": "M",
+   "goal": "execute, execute_checked and execute_for_script fold into execute_with(&Authorization), which checks Meta exposure and effect masks before running; the origin rides inside Authorization and Session::origin is deleted. Script network and transfer-enabling preference keys become Protected, and app.preferences:{scripts,automation} stay grantable.",
+   "accept": [
+    "execute_with_is_the_only_entry structural test (no other pub fn execute* in crates/engine)",
+    "protected_script_keys_refuse_plugin_origin",
+    "user_origin_runs_every_command_it_ran_before over the existing replay fixtures",
+    "lcargo test -p effectcraft-engine session"
+   ]
+  },
+  {
+   "id": "T-ec-04-sinks-handle-twins",
+   "title": "EffectCraft sinks over craft-command-sinks and handle twins",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/engine/src/sinks/**",
+    "crates/engine/src/output_guard.rs",
+    "crates/engine/src/lib.rs",
+    "crates/engine/src/cmd/file.rs",
+    "crates/engine/src/cmd/file_more.rs",
+    "crates/engine/src/cmd/frame_export.rs",
+    "crates/engine/src/cmd/lottie.rs",
+    "crates/engine/src/cmd/render_queue.rs",
+    "crates/engine/src/cmd/effect.rs",
+    "crates/engine/src/cmd/footage_panel.rs",
+    "crates/engine/src/cmd/anim_presets.rs"
+   ],
+   "cmp": [
+    "CMP-EC-sinks",
+    "CMP-EC-output-guard"
+   ],
+   "tst": [
+    "TST-EC-ec-t5",
+    "TST-EC-ec-t29",
+    "TST-PC-no-network"
+   ],
+   "refs": [
+    "CON-PC-no-network-confinement",
+    "OP-EC-project.open",
+    "OP-EC-project.saveas",
+    "OP-EC-file.import",
+    "OP-EC-file.importsequence",
+    "OP-EC-file.collect",
+    "OP-EC-footage.replace",
+    "OP-EC-effect.file.set",
+    "OP-EC-renderqueue.output.set",
+    "OP-EC-comp.exportframe",
+    "OP-EC-lottie.export",
+    "OP-EC-anim.applypreset"
+   ],
+   "deps": [
+    "T-ec-03-session-authorization",
+    "CMP-COM-craft-command-sinks"
+   ],
+   "size": "L",
+   "goal": "crates/engine/src/sinks has one module per effect (fs, clipboard, prefs, process, url, history, fonts, net) adapting EffectCraft I/O types to craft-command-sinks, which owns FileAuthority, path-walk and quarantine. output_guard.rs stops holding its own path rules and becomes the render-output FsWrite path of sinks/fs. Every file-dialog command gains its handle twin (project.open, project.saveAs, file.import, file.importSequence, file.collect, footage.replace, effect.file.set, renderQueue.output.set, comp.exportFrame, lottie.export, anim.applyPreset) that runs with no dialog.",
+   "accept": [
+    "ec_t5_plugin_origin_outside_mask_fails_e2",
+    "ec_t29_no_sockets_outside_sinks_net (structural scan of crates/)",
+    "no_network_plugin_paths_reach_sink_net",
+    "handle_twins_run_without_dialog for all 11 twins",
+    "output_guard.rs holds no path policy (grep test)",
+    "lcargo test -p effectcraft-engine sinks"
+   ]
+  },
+  {
+   "id": "T-ec-05-meta-generated-artifacts",
+   "title": "Generated confinement, MCP hints and api.lock.json from Meta",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/automation/src/confine.rs",
+    "crates/automation/src/tools.rs",
+    "crates/automation/src/tests.rs",
+    "api.lock.json",
+    "api-widening.log",
+    ".github/CODEOWNERS",
+    "xtask/src/lock.rs",
+    "xtask/src/main.rs"
+   ],
+   "cmp": [
+    "CMP-EC-automation-confine",
+    "CMP-EC-rt-confine",
+    "CMP-EC-automation-tools",
+    "CMP-EC-api-lock"
+   ],
+   "tst": [
+    "TST-EC-ec-t2"
+   ],
+   "refs": [
+    "WS-EC-stream-a"
+   ],
+   "deps": [
+    "T-ec-04-sinks-handle-twins",
+    "CMP-COM-craft-command"
+   ],
+   "size": "L",
+   "goal": "The 954-line hand list in automation confine.rs is deleted: confinement maps Meta.effects (FsRead, FsWrite, Process, Dispatch) to the sinks and implements no FileAuthority, agent roots stay. MCP schemas and read-only/destructive hints in tools.rs are generated from Meta. xtask lock writes api.lock.json from the registry, appends widenings to api-widening.log and checks them; .github/CODEOWNERS names the owner as reviewer of both files.",
+   "accept": [
+    "confine.rs contains no command-id list (test confine_has_no_hand_list)",
+    "mcp_hints_match_meta for every exposed command",
+    "ec_t2: cargo xtask lock --check clean; an unlogged widening fails lock_check_rejects_unlogged_widening",
+    "lcargo test -p effectcraft-automation",
+    "lcargo xtask lock --check"
+   ],
+   "notes": "api.lock.json and confinement come from craft-command's lock generator and exposure() (T-cmd-05, T-cmd-06)."
+  },
+  {
+   "id": "T-ec-06-touch-changeset-events",
+   "title": "Touch recorder, ChangeSet, selection kinds and change events",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/engine/src/session/edit.rs",
+    "crates/engine/src/changes.rs",
+    "crates/engine/src/event.rs",
+    "crates/engine/src/doc_state.rs",
+    "crates/engine/src/lib.rs",
+    "crates/engine/src/background/offload.rs",
+    "crates/engine/src/analysis/**",
+    "crates/engine/src/cmd/viewer_cmds.rs",
+    "crates/engine/src/tests/touch.rs",
+    "crates/project/src/diff.rs",
+    "crates/project/src/lib.rs",
+    "crates/ui-egui/src/app/frame.rs"
+   ],
+   "cmp": [
+    "CMP-EC-session-touch",
+    "CMP-EC-engine-event",
+    "CMP-EC-doc-state",
+    "CMP-EC-project-diff"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-EC-effectcraft.session@2",
+    "OP-EC-event.app",
+    "OP-EC-event.common",
+    "OP-EC-event.export",
+    "OP-EC-event.pointer",
+    "OP-EC-event.render",
+    "OP-EC-event.view"
+   ],
+   "deps": [
+    "T-ec-04-sinks-handle-twins"
+   ],
+   "size": "L",
+   "goal": "Session::edit records a Touch set (item, comp, layer, prop, keys with times, effect, mask, marker, renderQueue, pluginData) and produces touched() plus the ChangeSet of each commit. Event::ProjectChanged carries Arc<ChangeSet> and the new SelectionChanged, TimeChanged, ToolChanged, PlaybackChanged, RenderStatus, ViewChanged, AppStarted, ExportStatus and CanvasPointer events are raised at their sources. doc_state captures selection kinds with explicit ids, and a test-only project diff checks the recorder.",
+   "accept": [
+    "touched_equals_structural_diff over every exposed command fixture",
+    "selection_kinds_round_trip_with_ids",
+    "events_raised_once_per_source test per new event",
+    "lcargo test -p effectcraft-engine touch",
+    "lcargo test -p effectcraft-project diff"
+   ]
+  },
+  {
+   "id": "T-ec-07-project-blobs-paramkinds",
+   "title": "Project blobs, durable records and ParamKind@2 kinds",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/project/src/blobs.rs",
+    "crates/project/src/props.rs",
+    "crates/project/src/lib.rs",
+    "crates/project/src/item.rs",
+    "crates/project/src/layer.rs",
+    "crates/project/src/tests.rs",
+    "crates/project/Cargo.toml"
+   ],
+   "cmp": [
+    "CMP-EC-project-blobs",
+    "CMP-EC-project-props"
+   ],
+   "tst": [
+    "TST-EC-ec-t16",
+    "TST-EC-ec-t44",
+    "TST-EC-ec-t61"
+   ],
+   "refs": [
+    "CON-EC-form.paramkind@2",
+    "CON-EC-effect-controls@1",
+    "DEC-COM-d-n"
+   ],
+   "deps": [
+    "T-ec-06-touch-changeset-events",
+    "CMP-COM-craft-preserve"
+   ],
+   "size": "L",
+   "goal": "Projects gain zstd content-addressed blobs, the plugin lock and durable records, with unknown plugin data preserved byte-identically through craft-preserve. ParamUi gains the ParamKind@2 kinds (file, folder, layer sets, footage, seeds, points, curves) and effects keep plugin data and UI state. This is the document side the adapter's data.rs and the effect host read.",
+   "accept": [
+    "ec_t16_unknown_plugin_data_round_trips_byte_identical",
+    "ec_t44_footage_params_survive_rename_and_seeds_separate",
+    "ec_t61_static_plans_replan_on_resize_and_relative_points_centre",
+    "blobs_dedupe_by_content",
+    "lcargo test -p effectcraft-project"
+   ]
+  },
+  {
+   "id": "T-ec-08-adapter-core",
+   "title": "Adapter core: CraftApp, DocumentHost, changes, canonical map, data and lock",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/plugins/src/app.rs",
+    "crates/plugins/src/documents.rs",
+    "crates/plugins/src/changes.rs",
+    "crates/plugins/src/canonical.rs",
+    "crates/plugins/src/data.rs",
+    "crates/plugins/src/lock.rs",
+    "crates/plugins/src/lib.rs",
+    "crates/plugins/Cargo.toml",
+    "apps/effectcraft-cli/src/project_lock.rs"
+   ],
+   "cmp": [
+    "CMP-EC-plugins-app",
+    "CMP-EC-plugins-documents",
+    "CMP-EC-plugins-changes",
+    "CMP-EC-plugins-canonical",
+    "CMP-EC-plugins-data",
+    "CMP-EC-plugins-lock"
+   ],
+   "tst": [
+    "TST-EC-ec-t3",
+    "TST-EC-ec-t4",
+    "TST-EC-ec-t54"
+   ],
+   "refs": [
+    "CON-EC-effectcraft.session@2",
+    "OP-EC-marker.all",
+    "OP-EC-expr.library.attach",
+    "OP-EC-effectcraft-cli.plugin.lock",
+    "OP-EC-effectcraft-cli.plugin.install",
+    "OP-EC-effectcraft-cli.render",
+    "OP-FC-app.batch",
+    "OP-EC-event.app",
+    "OP-EC-event.common",
+    "OP-EC-event.export",
+    "OP-EC-event.pointer",
+    "OP-EC-event.render",
+    "OP-EC-event.view"
+   ],
+   "deps": [
+    "T-ec-05-meta-generated-artifacts",
+    "T-ec-07-project-blobs-paramkinds",
+    "CMP-COM-craft-app-trait",
+    "CMP-COM-document-host",
+    "CMP-COM-ext-runtime",
+    "CMP-COM-events",
+    "T-cmd-24-conformance-harness"
+   ],
+   "size": "L",
+   "goal": "struct EffectCraft implements CraftApp with type Doc = Session; documents.rs implements DocumentHost<Session> (snapshot, exec_detached on a snapshot, install by swap or rebase, abort, touched, committed, busy = gesture_active); changes.rs maps ChangeSet and the new events to canonical payloads. canonical.rs is the CanonicalMap (doc, selection, node columnar, prop, key, marker, time, effect, mask, data) and data.rs/lock.rs hold data.*/blob.* storage and the project plugin lock with farm policy. Modules compile and pass ext-conformance against a real Session but are not yet wired into start().",
+   "accept": [
+    "ec_t3_unscoped_ids_return_minus3_hash_unchanged for every exposed command",
+    "ec_t4_rollback_restores_hash_commit_adds_one_undo_step",
+    "ec_t54 duik_rig_one_ipc: 1,000 create+parent pairs one IPC one undo step <=150 ms",
+    "ext-conformance suite green for Runtime<EffectCraft>",
+    "effectcraft-cli plugin lock and install --from-lock --mirror tests",
+    "lcargo test -p effectcraft-plugins"
+   ]
+  },
+  {
+   "id": "T-ec-09-ui-host-dock",
+   "title": "HostUi in ui-egui: plugin panels, docked web panels, tools and overlays",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/ui-egui/src/host_ui.rs",
+    "crates/ui-egui/src/host_ui/**",
+    "crates/ui-egui/src/dock.rs",
+    "crates/ui-egui/src/dock_ui.rs",
+    "crates/ui-egui/src/lib.rs",
+    "crates/ui-egui/Cargo.toml"
+   ],
+   "cmp": [
+    "CMP-EC-ui-egui"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-EC-ui-never-blocks",
+    "DEC-COM-d-d",
+    "OP-EC-panel.open"
+   ],
+   "deps": [
+    "T-ec-08-adapter-core",
+    "CMP-COM-ext-ui-paint",
+    "T-uigpu-21-ui-fw-manager",
+    "T-uigpu-23-ui-fw-media-pick-viewer",
+    "CMP-COM-ext-ui-model",
+    "T-uigpu-29-ext-web-docked",
+    "CMP-COM-cef-window",
+    "CMP-COM-viewer-pick-hostui"
+   ],
+   "size": "L",
+   "goal": "ui-egui implements HostUi: dock.rs gains PanelKind::Plugin hosting ext-ui-model trees painted by ext-ui-paint (T1-T4) and T6 web panels docked through CefWindow by default, with a per-panel float option. Tool sessions and viewer overlays move from PluginRuntime methods to HostUi so the cutover can delete plugins_ui.rs without losing any panel, tool or overlay. Zero guest calls per painted frame; patches coalesce.",
+   "accept": [
+    "plugin_panel_docks_and_restores_with_workspace",
+    "web_panel_docks_by_default_and_floats_on_request",
+    "zero_guest_calls_per_frame counter test",
+    "tool_session_and_overlay_parity with the current plugins_ui fixtures",
+    "lcargo test -p effectcraft-ui-egui host_ui"
+   ],
+   "notes": "Docked web panels need CefDocked (T-uigpu-29) and CefWindow (T-uigpu-30), not the frame cache of T-uigpu-31."
+  },
+  {
+   "id": "T-ec-10-adapter-cutover",
+   "title": "Cut over to Runtime<EffectCraft> and delete the old plugin runtime",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/plugins/src/lib.rs",
+    "crates/plugins/src/runtime.rs",
+    "crates/plugins/src/ops.rs",
+    "crates/plugins/src/grants.rs",
+    "crates/plugins/src/contract.rs",
+    "crates/plugins/src/effects.rs",
+    "crates/plugins/Cargo.toml",
+    "crates/plugins/tests/gone.rs",
+    "crates/engine/src/ext.rs",
+    "crates/ui-egui/src/plugins_ui.rs",
+    "crates/ui-egui/src/lib.rs",
+    "crates/ui-egui/src/app.rs",
+    "crates/ui-egui/src/app/frame.rs",
+    "crates/host/src/lib.rs",
+    "apps/effectcraft-cli/src/main.rs",
+    "docs/plugin-migration.md"
+   ],
+   "cmp": [
+    "CMP-EC-engine-ext-seam",
+    "CMP-EC-rt-engine-ext",
+    "CMP-EC-rt-runtime",
+    "CMP-EC-rt-ops",
+    "CMP-EC-rt-grants",
+    "CMP-EC-rt-contract",
+    "CMP-EC-rt-effects",
+    "CMP-EC-rt-plugins-ui",
+    "CMP-EC-plugins-lib",
+    "CMP-EC-ui-app-loop",
+    "CMP-EC-gone-ec-render-abi12",
+    "CMP-EC-gone-effectplugin-trait",
+    "CMP-EC-gone-helper-host",
+    "CMP-EC-gone-plugin-library"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-EC-effectcraft.session@2",
+    "WS-EC-stream-b"
+   ],
+   "deps": [
+    "T-ec-08-adapter-core",
+    "T-ec-09-ui-host-dock",
+    "T-ec-x01-runtime-filter-sim-kernels",
+    "CMP-COM-runtime",
+    "CMP-COM-owner-loop",
+    "CMP-COM-gate",
+    "CMP-COM-txn",
+    "CMP-COM-ext-worker",
+    "T-uigpu-40-effectcraft-fork-adapter",
+    "T-cmd-39-cut-gates"
+   ],
+   "size": "L",
+   "goal": "engine ext.rs shrinks from PluginRuntime (15 methods) to PluginHost (commands, run_command, drain_owner, frame, project_refs, project_opened, gesture_active), keeping GroupMark as the DocumentHost snapshot and commit and renaming missing_rendering_effects to missing_without_durable. plugins lib.rs start(session, safe) installs Runtime<EffectCraft>, drain_owner runs per wake and ui-egui calls Runtime::frame once per painted frame inside UiApply. A new effects.rs is a FilterService client for today's ExternalRender without the thread-local POOL; runtime.rs (2,247), ops.rs (554), grants.rs (114), contract.rs (305, now generated from api.lock.json plus canonical.rs), old effects.rs (386) and most of plugins_ui.rs are deleted only after the replacements pass.",
+   "accept": [
+    "plugin_host_has_seven_methods structural test",
+    "gone_components_stay_gone test: no effectcraft-helper-host, EffectPlugin, Plug-in Library or ec_render ABI 1/2 symbols, each with its disposition row in docs/plugin-migration.md",
+    "runtime_frame_runs_once_per_painted_frame",
+    "existing plugin integration fixtures (raster.filter, commands, panels, presets, LUTs) pass on the new runtime",
+    "lcargo test -p effectcraft-plugins",
+    "lcargo check -p effectcraft-ui-egui",
+    "lcargo check -p effectcraft-cli"
+   ]
+  },
+  {
+   "id": "T-ec-11-effect-host-v2",
+   "title": "ExternalRender v2, EffectHost v2 and the adapter effects module",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/effects/src/external.rs",
+    "crates/effects/src/lib.rs",
+    "crates/effects/src/audio_fx.rs",
+    "crates/effects/src/transition.rs",
+    "crates/effects/src/time_fx.rs",
+    "crates/plugins/src/effects.rs",
+    "crates/render/src/fx_host.rs",
+    "crates/render/src/reads.rs",
+    "crates/render/src/lib.rs"
+   ],
+   "cmp": [
+    "CMP-EC-effects-external",
+    "CMP-EC-effects-host",
+    "CMP-EC-effects-env",
+    "CMP-EC-effects-audio-fx",
+    "CMP-EC-plugins-effects"
+   ],
+   "tst": [
+    "TST-EC-ec-t23",
+    "TST-EC-k1c",
+    "TST-EC-ec-t59"
+   ],
+   "refs": [
+    "CON-EC-externalrender@2",
+    "CON-EC-retimer@1",
+    "CON-EC-video.transition@1",
+    "CON-EC-effect-controls@1",
+    "OP-EC-param.patch",
+    "CON-EC-supervise-async",
+    "DEC-COM-d-n",
+    "CON-EC-collapsed-rasterise@1",
+    "OP-EC-audio.read"
+   ],
+   "deps": [
+    "T-ec-10-adapter-cutover",
+    "T-ec-07-project-blobs-paramkinds"
+   ],
+   "size": "L",
+   "goal": "ExternalRender v2 (plan, render, step, supervise, form, gpu encode, FxFail Degrade/Failed/Cancelled) replaces v1 with an identity-salted registry; EffectEnv adds roi, scale, quality, instance uid and state; EffectHost v2 render services refuse unbound reads without document.read:document with -2 and serve bound files as FileSnapshot with recorded digests. The audio effect slot audio.effect@1 joins audio_fx.rs. plugins/src/effects.rs implements v2 over FilterService for filters, transitions, generators, retimers, controls and audio, with aux outputs and render-read rule checks; supervise and form never block the UI.",
+   "accept": [
+    "ec_t23_render_contexts_refuse_unbound_file_clipboard_prop_set",
+    "k1c_unbound_reads_minus2_bound_reads_free_partitions_miss",
+    "ec_t59_folder_param_rename_rerenders_0_frames",
+    "supervise_applies_param_change_without_waiting",
+    "lcargo test -p effectcraft-effects external",
+    "lcargo test -p effectcraft-render fx_host",
+    "lcargo test -p effectcraft-plugins effects"
+   ]
+  },
+  {
+   "id": "T-ec-12-kernels-fxapply-dataplane",
+   "title": "Kernel classes, fx.apply, effect.message and zero-copy hand-offs",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/effects/src/catalog.rs",
+    "crates/plugins/src/kernels.rs",
+    "crates/plugins/src/app.rs",
+    "crates/plugins/src/lib.rs",
+    "crates/plugins/src/effects.rs",
+    "crates/render/src/fx_host.rs",
+    "crates/gpu/src/upload.rs"
+   ],
+   "cmp": [
+    "CMP-EC-effects-catalog",
+    "CMP-EC-plugins-kernels",
+    "CMP-EC-render-fx-host"
+   ],
+   "tst": [
+    "TST-EC-ec-t42b"
+   ],
+   "refs": [
+    "OP-COM-fx.apply",
+    "OP-EC-effect.message",
+    "OP-EC-ext-shm.lend_readonly",
+    "CON-EC-cpu-output-no-extra-copies",
+    "WS-EC-stream-m"
+   ],
+   "deps": [
+    "T-ec-11-effect-host-v2",
+    "T-ec-x01-runtime-filter-sim-kernels",
+    "CMP-COM-ext-shm"
+   ],
+   "size": "L",
+   "goal": "EffectSpec gains kernel Pure or Impure and the Pure built-ins form fx.apply's registry; plugins/src/kernels.rs publishes them through CraftApp::kernels() with param schemas into the lock. fx_host.rs serves fx.apply and effect.message: callee resolution, key merge, a depth-4 recursion guard and nested cost charging. CPU outputs upload from the arena in one copy and cross-package hand-offs map read-only through lend_readonly.",
+   "accept": [
+    "impure_ids_return_minus3",
+    "effectspec_version_change_invalidates_callers",
+    "fx_apply_depth_4_guard and cycle refusal",
+    "ec_t42b cross-package fx.apply equals in-stack callee with 0 copies",
+    "handoff_copies_counter == 0 and cpu_4k_32f_full_frame_copies == 0",
+    "lcargo test -p effectcraft-render fx_host",
+    "lcargo test -p effectcraft-plugins kernels"
+   ]
+  },
+  {
+   "id": "T-ec-13-render-cache-identity",
+   "title": "Render cache identity keys",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/render/src/cache.rs",
+    "crates/render/src/cache/**"
+   ],
+   "cmp": [
+    "CMP-EC-render-cache"
+   ],
+   "tst": [
+    "TST-EC-ec-t9",
+    "TST-EC-ec-t33"
+   ],
+   "refs": [
+    "CON-EC-determinism-class"
+   ],
+   "deps": [
+    "T-ec-11-effect-host-v2"
+   ],
+   "size": "M",
+   "goal": "Layer and input cache keys hash identity, matches, snapshots, aux producers, terms, siblings and slices so plugin effects cache exactly like built-ins. time_window reads key the neighbouring source revisions and comp.layers sets key by LayerUid matches.",
+   "accept": [
+    "ec_t9_time_window_minus1_plus1_caches_and_t_plus1_change_invalidates_t",
+    "ec_t33_rename_invalidates_exactly_matching_frames",
+    "ec_t33_300_layeruid_inputs_render_with_0_refusals",
+    "lcargo test -p effectcraft-render cache"
+   ]
+  },
+  {
+   "id": "T-ec-14-render-stacks-aux-durable",
+   "title": "Adjustment and collapsed stacks, aux channels and durable EXR",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/render/src/accel.rs",
+    "crates/render/src/pipeline.rs",
+    "crates/render/src/layers.rs",
+    "crates/render/src/passes.rs",
+    "crates/export/src/exr_out.rs"
+   ],
+   "cmp": [
+    "CMP-EC-render-accel-pipeline",
+    "CMP-EC-render-layer-aux"
+   ],
+   "tst": [
+    "TST-EC-ec-t57",
+    "TST-EC-ec-t46"
+   ],
+   "refs": [
+    "CON-EC-collapsed-rasterise@1",
+    "CON-EC-durable-output@1",
+    "OP-EC-plugins.storedurable"
+   ],
+   "deps": [
+    "T-ec-13-render-cache-identity"
+   ],
+   "size": "L",
+   "goal": "Adjustment layers pass the composite below to plugin effects and collapsed precomps take the flattened tiled path at raster scale, with text and shapes rasterised at raster_scale. LayerResult.aux channels (depth, position, id, Cryptomatte) pass down the stack and into durable per-layer-output EXR frames after the last plugin effect.",
+   "accept": [
+    "ec_t57 plugin effect goldens on adjustment layers, collapsed precomps, text and shapes at 400% match built-ins",
+    "ec_t46 depth, position and id in one render; DOF reads depth with 0 extra renders; aux saved as EXR layers",
+    "lcargo test -p effectcraft-render pipeline",
+    "lcargo test -p effectcraft-export exr"
+   ]
+  },
+  {
+   "id": "T-ec-15-sim-cache-layer-frames",
+   "title": "SimCache checkpoints and the LayerFrames bank on plugin accounts",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/render/src/sim_cache.rs",
+    "crates/render/src/layer_frames.rs",
+    "crates/render/src/lib.rs"
+   ],
+   "cmp": [
+    "CMP-EC-render-sim-cache",
+    "CMP-EC-render-layer-frames"
+   ],
+   "tst": [
+    "TST-EC-ec-t10",
+    "TST-EC-ec-t35",
+    "TST-EC-ec-t58",
+    "TST-EC-sim-10m-seek"
+   ],
+   "refs": [
+    "CON-EC-determinism-class",
+    "CAP-EC-sim-checkpoint-accounting"
+   ],
+   "deps": [
+    "T-ec-13-render-cache-identity",
+    "T-ec-14-render-stacks-aux-durable",
+    "T-ec-x01-runtime-filter-sim-kernels",
+    "CMP-COM-ext-runtime"
+   ],
+   "size": "L",
+   "goal": "SimCache keeps sim checkpoints with GPU, CPU and disk spill charged to plugin accounts and seeks from the nearest checkpoint; parallel frames equal serial. LayerFrames is a per-plugin LRU bank of rendered layer frames so sprite and time effects render each frame once. The x01 sim scheduler drives the step order.",
+   "accept": [
+    "ec_t10 parallel render equals serial bit-exact on Wasm",
+    "ec_t35 1M-particle 300-frame scrub within quota, first pixels <=250 ms on the Mac, 0 RAM preview evictions",
+    "ec_t58 240-frame sprite bank renders each frame once, an edit re-renders 1 slice",
+    "sim_10m_seek registered as a hw-win CI case (runs in the final CI phase)",
+    "lcargo test -p effectcraft-render sim_cache"
+   ]
+  },
+  {
+   "id": "T-ec-16-export-render-queue",
+   "title": "Export pipeline plugin handling, render queue hooks and workers",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/export/src/pipeline.rs",
+    "crates/engine/src/render_queue.rs",
+    "crates/engine/src/rq_tests.rs"
+   ],
+   "cmp": [
+    "CMP-EC-export-pipeline",
+    "CMP-EC-engine-render-queue"
+   ],
+   "tst": [
+    "TST-EC-ec-t11"
+   ],
+   "refs": [
+    "CON-EC-render.output@1",
+    "OP-EC-renderqueue.render",
+    "OP-EC-hook.before-render",
+    "OP-EC-hook.after-render",
+    "OP-EC-event.render",
+    "CON-EC-durable-output@1",
+    "WS-EC-stream-c"
+   ],
+   "deps": [
+    "T-ec-15-sim-cache-layer-frames",
+    "T-ec-21-hooks",
+    "CMP-COM-ext-runtime-output"
+   ],
+   "size": "L",
+   "goal": "Export runs a sim pre-pass, pins locked plugin versions, reports 'stalled' after 10 s and never encodes degraded frames. render_queue.rs raises before-render and after-render hooks, runs background render workers in parallel and keeps the open output registry that render.output@1 modules write into.",
+   "accept": [
+    "ec_t11 stepped effect exports identically at 1, 4 and 16 threads",
+    "degraded_frames_never_encoded",
+    "stalled_after_10s_reports_status",
+    "before_render_hook_cancel_and_after_render_postprocess",
+    "lcargo test -p effectcraft-export pipeline",
+    "lcargo test -p effectcraft-engine rq"
+   ]
+  },
+  {
+   "id": "T-ec-17-three-d-plugin-renderer",
+   "title": "Renderer3d::Plugin with 3D text and shape input",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/render/src/three_d.rs",
+    "crates/render/src/three_d/**"
+   ],
+   "cmp": [
+    "CMP-EC-render-three-d",
+    "CMP-EC-render-three-d-input"
+   ],
+   "tst": [
+    "TST-EC-ec-t62"
+   ],
+   "refs": [
+    "CON-EC-renderer3d@1",
+    "OP-EC-hook.renderer3d.select",
+    "WS-EC-stream-h"
+   ],
+   "deps": [
+    "T-ec-14-render-stacks-aux-durable",
+    "T-ec-19-gpu-plugin-path",
+    "CMP-COM-craft-text"
+   ],
+   "size": "M",
+   "goal": "Renderer3d gains Plugin(id) dispatch to renderer3d@1 plugins, which require document.read:document. The renderer input adds extruded 3D text runs and shape outlines with material and shadow options, so a one-character edit re-renders only its run; with the renderer missing and no durable frames, export encodes nothing.",
+   "accept": [
+    "ec_t62 extrusion fixture matches goldens",
+    "one_char_edit_rerenders_its_run",
+    "renderer_missing_without_durable_exports_0_frames",
+    "lcargo test -p effectcraft-render three_d"
+   ]
+  },
+  {
+   "id": "T-ec-18-keyframe-sampled-ease",
+   "title": "Interp::Sampled eases and Graph Editor support",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/keyframe/src/lib.rs",
+    "crates/keyframe/src/tests.rs",
+    "crates/ui-egui/src/panels/graph.rs",
+    "crates/ui-egui/src/panels/graph_tools.rs"
+   ],
+   "cmp": [
+    "CMP-EC-keyframe-sampled",
+    "CMP-EC-ui-graph"
+   ],
+   "tst": [
+    "TST-EC-ease-overshoot"
+   ],
+   "refs": [
+    "CON-EC-anim.ease@1",
+    "OP-EC-hook.ease.provide"
+   ],
+   "deps": [
+    "T-ec-07-project-blobs-paramkinds"
+   ],
+   "size": "M",
+   "goal": "Interp gains Sampled(Arc<SampledEase>): a 257-sample durable table with f(0)=0, f(1)=1 and finite values that may overshoot and need not be monotone. Evaluation, serialization and the Graph Editor value and speed graphs handle it; the table is what hook.ease.provide returns.",
+   "accept": [
+    "ease_overshoot: back, elastic and bounce sampled 257 times within 5e-3 at 10,000 probes",
+    "sampled_ease_round_trips_through_project_save",
+    "graph_draws_sampled_curve snapshot",
+    "lcargo test -p effectcraft-keyframe",
+    "lcargo check -p effectcraft-ui-egui"
+   ]
+  },
+  {
+   "id": "T-ec-19-gpu-plugin-path",
+   "title": "Plugin GPU passes in the effectcraft-gpu walk",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/gpu/src/walk.rs",
+    "crates/gpu/src/memcap.rs",
+    "crates/gpu/src/plugin_pass.rs",
+    "crates/gpu/src/lib.rs",
+    "crates/gpu/src/effects.rs",
+    "crates/gpu/src/readback.rs"
+   ],
+   "cmp": [
+    "CMP-EC-crates-gpu",
+    "CMP-EC-gpu-effects-external"
+   ],
+   "tst": [
+    "TST-EC-ec-t7",
+    "TST-EC-ec-t7b",
+    "TST-EC-ec-t8",
+    "TST-EC-ec-t42"
+   ],
+   "refs": [
+    "CON-EC-gpu-probation@1",
+    "CON-EC-gpu-plugin-quota",
+    "CON-EC-interchange-formats",
+    "CON-EC-comp-render-present",
+    "CON-COM-gpu-helper-fence@1",
+    "OP-COM-fx.apply"
+   ],
+   "deps": [
+    "T-ec-12-kernels-fxapply-dataplane",
+    "CMP-COM-ext-gpu",
+    "CMP-COM-craft-gpu"
+   ],
+   "size": "L",
+   "goal": "Plugin GPU graphs join the walk, run on probation, and are recorded once and inlined on the app queue when promoted; fx.apply of Pure built-ins runs on GPU textures. memcap.rs counts plugin pool textures and buffers per plugin and a quota breach fails only that plugin's call. Fence waits are CPU-side only and CPU effects adjacent in a GPU chain cost exactly one readback.",
+   "accept": [
+    "ec_t7 static-plan GPU effect: 0 readbacks, 0 IPC per frame, 1 submit when promoted (Metal on the Mac)",
+    "ec_t7b frame-N consistency and mixed_chain_3hop_1080p30 on Metal; D3D12 and Vulkan in the final CI phase",
+    "ec_t8 CPU effects adjacent in a GPU chain: exactly 1 readback",
+    "ec_t42 fx.apply of Glow on a texture matches golden with 0 readbacks",
+    "plugin_quota_breach_fails_only_that_plugin",
+    "lcargo test -p effectcraft-gpu plugin_pass"
+   ]
+  },
+  {
+   "id": "T-ec-20-gpu-host-loss",
+   "title": "GpuHost adapter, interop fences and device-loss recovery",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/plugins/src/gpu.rs",
+    "crates/plugins/src/app.rs",
+    "crates/plugins/src/lib.rs",
+    "crates/ui-egui/src/gpu_failure.rs",
+    "crates/render/src/sim_cache.rs"
+   ],
+   "cmp": [
+    "CMP-EC-plugins-gpu",
+    "CMP-EC-ui-gpu-failure"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-gpu-helper-fence@1",
+    "CON-EC-gpu-frame-transport",
+    "WS-EC-stream-d"
+   ],
+   "deps": [
+    "T-ec-19-gpu-plugin-path",
+    "T-ec-15-sim-cache-layer-frames",
+    "T-ec-22-formats-solvers-jobs-aetables",
+    "T-ec-l01-gpu-interop-fence",
+    "CMP-COM-app-gpu-adapter"
+   ],
+   "size": "M",
+   "goal": "plugins/src/gpu.rs implements GpuHost over the effectcraft-gpu encoder and texture pool, with gpu_view(target, region) and interop fences for native helpers. On device loss the window stays open, frame slots rebuild, GPU sim checkpoints drop while CPU and disk ones survive, and plugins resume after DeviceBroker health returns.",
+   "accept": [
+    "gpu_loss_keeps_window_open (simulated loss through craft-gpu LossRecovery)",
+    "gpu_sim_checkpoints_drop_on_loss_cpu_survive",
+    "gpu_view_region_maps_slot_without_copy",
+    "lcargo test -p effectcraft-plugins gpu",
+    "lcargo test -p effectcraft-ui-egui gpu_failure"
+   ]
+  },
+  {
+   "id": "T-ec-21-hooks",
+   "title": "CraftApp::hooks and EffectCraft hook points",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/plugins/src/hooks.rs",
+    "crates/plugins/src/app.rs",
+    "crates/plugins/src/lib.rs",
+    "crates/engine/src/hooks.rs",
+    "crates/engine/src/lib.rs",
+    "crates/engine/src/cmd/file.rs",
+    "crates/engine/src/cmd/edit.rs",
+    "crates/ui-egui/src/hooks.rs",
+    "crates/ui-egui/src/panels/viewer_drop.rs"
+   ],
+   "cmp": [
+    "CMP-EC-plugins-hooks"
+   ],
+   "tst": [
+    "TST-EC-ec-t43",
+    "TST-COM-x4"
+   ],
+   "refs": [
+    "OP-EC-hook.after-render",
+    "OP-EC-hook.before-export",
+    "OP-EC-hook.before-render",
+    "OP-EC-hook.before-save",
+    "OP-EC-hook.command-id",
+    "OP-EC-hook.command-pattern",
+    "OP-EC-hook.context-menu.items",
+    "OP-EC-hook.drop",
+    "OP-EC-hook.effects-presets.search",
+    "OP-EC-hook.input.filter",
+    "OP-EC-hook.new-comp.presets",
+    "OP-EC-hook.paste",
+    "OP-EC-hook.project.open",
+    "OP-EC-hook.save.data",
+    "OP-EC-hook.snap.candidates",
+    "OP-EC-hook.tool-id",
+    "CON-EC-intercept-redaction"
+   ],
+   "deps": [
+    "T-ec-12-kernels-fxapply-dataplane",
+    "T-ec-18-keyframe-sampled-ease",
+    "CMP-COM-hooks",
+    "CMP-COM-craft-app-trait"
+   ],
+   "size": "L",
+   "goal": "hooks() returns one HookPoint per point from a single table in plugins/src/hooks.rs; engine/src/hooks.rs is the one place the engine raises them (before-save, save.data, project.open, paste, drop, command intercept and override, tool override, input.filter, snap, presets, context menu, ease.provide). Intercept payloads are redacted to the subscriber's read grants, a panicking intercept runs the original, and a looping before-hook cannot delay the action beyond BeforeHook+50 ms.",
+   "accept": [
+    "ec_t43 hooks() equals the lock; looping before-render starts <=BeforeHook+50 ms; panicking intercept runs the original",
+    "x4 rewrites change 0 redacted fields; paste bytes only with clipboard.read",
+    "drop_hook_handle_only_with_files_read_picked",
+    "lcargo test -p effectcraft-plugins hooks",
+    "lcargo test -p effectcraft-engine hooks"
+   ]
+  },
+  {
+   "id": "T-ec-22-formats-solvers-jobs-aetables",
+   "title": "Importer and solver registries, adapter jobs and AE command tables",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/media/src/importers.rs",
+    "crates/media/src/lib.rs",
+    "crates/track/src/solvers.rs",
+    "crates/track/src/lib.rs",
+    "crates/ui-egui/src/panels/tracker.rs",
+    "crates/engine/src/ae_commands.rs",
+    "crates/engine/src/ae_keyframes.rs",
+    "crates/engine/src/lib.rs",
+    "crates/engine/aecommands.json",
+    "crates/plugins/src/jobs.rs",
+    "crates/plugins/src/app.rs",
+    "crates/plugins/src/lib.rs"
+   ],
+   "cmp": [
+    "CMP-EC-media-importers",
+    "CMP-EC-track-solvers",
+    "CMP-EC-plugins-jobs",
+    "CMP-EC-engine-ae-commands"
+   ],
+   "tst": [
+    "TST-EC-ec-t60"
+   ],
+   "refs": [
+    "CON-EC-format.import@1",
+    "CON-EC-track.solver@1",
+    "OP-EC-footage.frame",
+    "OP-EC-app.effectcraft.footage.frame",
+    "WS-EC-stream-h"
+   ],
+   "deps": [
+    "T-ec-21-hooks",
+    "CMP-COM-job-board",
+    "CMP-COM-craft-media-decode"
+   ],
+   "size": "L",
+   "goal": "media gains an open importer registry for format.import@1 and footage records importer identity; track gains a solver registry for track.solver@1 (point, planar, mesh, camera) listed in the Tracker panel. plugins/src/jobs.rs runs track, roto, objectMatte, contentFill, sceneDetect and renderQueue as job.runCommand and hosts solvers. ae_commands.rs generates aecommands.json (AE command ids and names) and ae_keyframes.rs parses AE keyframe-data text for paste.",
+   "accept": [
+    "ec_t60 aecommands_corpus (Duik, KBar, Explode Shape Layers, True Comp Duplicator) gives recorded hashes; unmapped ids -8",
+    "ae_keyframe_paste_round_trips the corpus clipboard samples",
+    "plugin_importer_identity_saved_with_footage",
+    "plugin_solver_listed_and_runs_as_job",
+    "lcargo test -p effectcraft-engine ae_",
+    "lcargo test -p effectcraft-track solvers",
+    "lcargo test -p effectcraft-media importers"
+   ]
+  },
+  {
+   "id": "T-ec-23-ui-effect-controls",
+   "title": "Effect Controls, handles, overlays and T3 lanes for plugins",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/ui-egui/src/panels/effect_controls.rs",
+    "crates/ui-egui/src/panels/effect_controls/**",
+    "crates/ui-egui/src/panels/fx_widgets.rs",
+    "crates/ui-egui/src/panels/viewer_overlays.rs",
+    "crates/ui-egui/src/panels/timeline/**",
+    "crates/ui-egui/src/panels/info.rs"
+   ],
+   "cmp": [
+    "CMP-EC-ui-egui"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-EC-effect-controls@1",
+    "OP-EC-param.patch",
+    "CON-EC-supervise-async",
+    "OP-EC-ui.canvas.set",
+    "OP-EC-event.pointer",
+    "CON-EC-ui-never-blocks",
+    "WS-EC-stream-e"
+   ],
+   "deps": [
+    "T-ec-10-adapter-cutover",
+    "T-ec-11-effect-host-v2",
+    "CMP-COM-ui-editors-core"
+   ],
+   "size": "L",
+   "goal": "Effect Controls render every ParamKind@2 kind, apply ParamPatch from asynchronous supervise without blocking, and bind param:<instance>/<key> for undo; effect-controls@1 pseudo-effects show as groups. Plugin handles and overlays draw in the viewer from declared handles and ui.canvas.set layers, T3 timeline lanes come from ui-editors-core, and the Info panel consumes canvas.pointer.",
+   "accept": [
+    "every_paramkind2_renders snapshot test",
+    "param_patch_applies_without_ui_wait",
+    "plugin_handle_drag_is_one_undo_step",
+    "t3_lane_keys_edit_through_ui_editors_core",
+    "lcargo test -p effectcraft-ui-egui effect_controls"
+   ]
+  },
+  {
+   "id": "T-ec-24-expr-split",
+   "title": "Split crates/expr into expr-model and expr-boa",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/expr/**",
+    "crates/expr-model/**",
+    "crates/expr-boa/**",
+    "Cargo.toml",
+    "crates/host/Cargo.toml",
+    "crates/host/src/lib.rs",
+    "apps/effectcraft-web/Cargo.toml"
+   ],
+   "cmp": [
+    "CMP-EC-expr-split",
+    "CMP-EC-expr-boa"
+   ],
+   "tst": [
+    "TST-EC-ec-t19",
+    "TST-EC-ec-t20",
+    "TST-EC-ec-t20b"
+   ],
+   "refs": [
+    "CON-EC-expr.function@1",
+    "CON-EC-expression-library@1",
+    "DEC-COM-d-i",
+    "DEC-EC-expr-provenance-evaluator",
+    "CON-COM-single-script-engine",
+    "OP-EC-expr.library.attach"
+   ],
+   "deps": [
+    "T-ec-x03-ext-expr",
+    "T-ec-07-project-blobs-paramkinds",
+    "T-ec-10-adapter-cutover"
+   ],
+   "size": "L",
+   "goal": "crates/expr becomes expr-model (prelude.js, rewrite.rs counters, noise.rs, sample.rs, the six natives, the ExprScene builder and reader over ext-expr's scene format, lib(id) resolution and fnbridge.rs with the bake table, ring and prefetch) and expr-boa (today's runtime.rs), the only boa_engine user that registers no lib() or fn() binding. ExprOrigin tags each property's expression so tainted batches route to ext-expr.",
+   "accept": [
+    "ec_t19 embedded expression library renders identically with the plugin uninstalled",
+    "ec_t20 missing, disabled or revoked function plugin reads the bake table at the exact argument key",
+    "ec_t20b 1,000 seeded argument sets per exported function equal across instances",
+    "expr_boa_registers_no_lib_or_fn",
+    "the 2,255-line expr test corpus passes unchanged on expr-boa",
+    "lcargo test -p effectcraft-expr-model",
+    "lcargo test -p effectcraft-expr-boa"
+   ]
+  },
+  {
+   "id": "T-ec-25-expr-host-adapter",
+   "title": "ExprHost memo lookups and the ext-expr adapter",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/render/src/eval.rs",
+    "crates/plugins/src/expr.rs",
+    "crates/plugins/src/lib.rs"
+   ],
+   "cmp": [
+    "CMP-EC-render-expr-host",
+    "CMP-EC-plugins-expr"
+   ],
+   "tst": [
+    "TST-EC-ec-t34",
+    "TST-EC-ec-t56",
+    "TST-COM-ec-t51",
+    "TST-EC-ec-t51",
+    "TST-EC-ec-t53"
+   ],
+   "refs": [
+    "DEC-EC-expr-provenance-evaluator",
+    "CON-EC-expr.function@1",
+    "CON-EC-expression-library@1",
+    "WS-EC-stream-g"
+   ],
+   "deps": [
+    "T-ec-24-expr-split",
+    "T-ec-x03-ext-expr",
+    "T-ec-20-gpu-host-loss"
+   ],
+   "size": "L",
+   "goal": "plugins/src/expr.rs publishes an ExprScene per revision to ext-expr, sends frame and look-ahead batches and falls back to expr-boa only for untainted batches. render ExprHost reads the ext-expr memo by (property, time) and on a miss sends a priority batch under the CallClass ladder, serving sampleImage continuations through nested render_request.",
+   "accept": [
+    "ec_t34 200-layer rig with 1,000 fn() calls per frame plays 1080p30 with 0 drops after one fill; killed worker recovers",
+    "ec_t56 tainted Duik- and Rubberhose-class rigs show no stale frame over a 2 s drag and scrub",
+    "ec_t51 2,255-line corpus equal within 1e-9 on V8 and expr-boa (QuickJS in the web CI job)",
+    "ec_t53 looping and unbounded-recursion library: UI p99 <=1 vsync",
+    "lcargo test -p effectcraft-plugins expr",
+    "lcargo test -p effectcraft-render eval"
+   ]
+  },
+  {
+   "id": "T-ec-26-jsx-cep-adapter",
+   "title": "extendscript@1 and CEP host table in the adapter; provenance routing",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/plugins/src/jsx.rs",
+    "crates/plugins/src/cep.rs",
+    "crates/plugins/src/lib.rs",
+    "crates/engine/src/cmd/scripts.rs",
+    "crates/engine/src/scriptui.rs"
+   ],
+   "cmp": [
+    "CMP-EC-plugins-jsx",
+    "CMP-EC-engine-cmd-scripts",
+    "CMP-EC-rt-scripts",
+    "CMP-EC-plugins-cep"
+   ],
+   "tst": [
+    "TST-EC-ec-t31",
+    "TST-EC-g-taint",
+    "TST-EC-ec-t52",
+    "TST-EC-ec-t50"
+   ],
+   "refs": [
+    "CON-EC-gatebackend-only",
+    "CON-EC-long-script-modal",
+    "CON-EC-script-file-authority",
+    "DEC-COM-d-b",
+    "WS-EC-stream-n"
+   ],
+   "deps": [
+    "T-ec-25-expr-host-adapter",
+    "T-ec-x05-extendscript-io-scriptui-parity",
+    "CMP-COM-ext-js-shims",
+    "CMP-COM-ext-js-node-compat"
+   ],
+   "size": "L",
+   "goal": "jsx.rs registers extendscript@1 on ext-engine::js with the GateBackend op map, and every script run (user, agent, plugin, taint-routed, CEP evalScript) goes to the host script worker or the plugin's own worker. cmd/scripts.rs routes entries by provenance and loses its installed-folder loaders and ScriptPanel routes; long runs go txn.modal at 2 s with Cancel. cep.rs is the @craft/cep-compat host table (CSXS events to events.subscribe, getSystemPath roots, host environment) with .zxp and folder import.",
+   "accept": [
+    "ec_t31 plugin with app.scripts and document.edit:selection removing an out-of-scope item gets -3, project unchanged",
+    "g_taint plugin-written .jsx runs as the writer's origin; #include taints the run",
+    "ec_t52 File > Scripts, Console, CLI and MCP scripts all run in the host script worker; modal at 2 s with Cancel",
+    "ec_t50 Animation Composer-class .zxp runs as is, preset apply is one undo step",
+    "lcargo test -p effectcraft-plugins jsx",
+    "lcargo test -p effectcraft-plugins cep"
+   ]
+  },
+  {
+   "id": "T-ec-27-script-host-cutover",
+   "title": "Scripts run only on the host script worker; crates/script deleted",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/script/**",
+    "Cargo.toml",
+    "crates/automation/src/tools.rs",
+    "crates/automation/Cargo.toml",
+    "crates/host/Cargo.toml",
+    "crates/host/src/lib.rs",
+    "apps/effectcraft-cli/src/main.rs",
+    "crates/ui-egui/src/panels/script_console.rs",
+    "crates/ui-egui/src/panels/scriptui_view.rs",
+    "crates/engine/src/sinks/net.rs"
+   ],
+   "cmp": [
+    "CMP-EC-script-crate-move",
+    "CMP-EC-script-run-hosts",
+    "CMP-EC-ui-script-console"
+   ],
+   "tst": [
+    "TST-EC-ec-t17"
+   ],
+   "refs": [
+    "CON-COM-single-script-engine",
+    "CON-EC-gatebackend-only",
+    "DEC-EC-script-corpus-hashes-first",
+    "WS-EC-stream-f"
+   ],
+   "deps": [
+    "T-ec-26-jsx-cep-adapter",
+    "T-ec-24-expr-split",
+    "T-ec-05-meta-generated-artifacts",
+    "T-ec-04-sinks-handle-twins",
+    "T-ec-00-script-corpus-hashes",
+    "T-ec-x05-extendscript-io-scriptui-parity",
+    "T-cmd-39-cut-gates"
+   ],
+   "size": "L",
+   "goal": "automation run_script and effectcraft-cli script send runs to the host script worker under the agent's or user's Authorization, and the CLI starts the same worker headless; the Script Console is a client of that worker. Once EC-T17 passes against the recorded hashes, crates/script and its boa_engine dependency are deleted (the corpus stays in tests/script-corpus) and socket.rs lands as sinks/net.rs for user-origin scripts only.",
+   "accept": [
+    "ec_t17 tests/script-corpus matches the recorded boa hashes on GateBackend (V8 on the Mac; Windows, Linux and QuickJS in the final CI phase)",
+    "cargo tree -i boa_engine lists only effectcraft-expr-boa (C24 structural test)",
+    "script_console_runs_on_host_worker",
+    "cli_script_runs_headless_worker",
+    "lcargo test -p effectcraft-automation run_script",
+    "lcargo check -p effectcraft-cli"
+   ]
+  },
+  {
+   "id": "T-ec-28-frames-service-typed-ops",
+   "title": "render.request frames service and app.effectcraft.* adapter ops",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/ui-egui/src/frames.rs",
+    "crates/ui-egui/src/frames/**",
+    "crates/plugins/src/typed.rs",
+    "crates/plugins/src/app.rs",
+    "crates/plugins/src/lib.rs"
+   ],
+   "cmp": [
+    "CMP-EC-ui-frames",
+    "CMP-EC-plugins-typed"
+   ],
+   "tst": [],
+   "refs": [
+    "OP-EC-render.request",
+    "OP-EC-app.effectcraft.render.frame",
+    "OP-EC-app.effectcraft.footage.frame",
+    "OP-EC-app.effectcraft.footage.read",
+    "OP-EC-app.effectcraft.audio.read",
+    "OP-EC-app.effectcraft.scene.camera.at",
+    "OP-EC-app.effectcraft.scene.lights.at",
+    "OP-EC-app.effectcraft.layer.transform.at",
+    "OP-EC-app.effectcraft.shape.tree.get",
+    "OP-EC-app.effectcraft.text.doc.get",
+    "OP-EC-app.effectcraft.text.layout.at",
+    "OP-EC-app.effectcraft.expr.set",
+    "OP-EC-app.effectcraft.pixel.sample",
+    "OP-EC-app.effectcraft.aux.sample",
+    "WS-EC-stream-e"
+   ],
+   "deps": [
+    "T-ec-25-expr-host-adapter",
+    "T-ec-17-three-d-plugin-renderer",
+    "T-ec-20-gpu-host-loss",
+    "T-ec-26-jsx-cep-adapter",
+    "CMP-COM-ext-runtime-scratch",
+    "CMP-COM-app-extensions"
+   ],
+   "size": "L",
+   "goal": "The frames pool serves render.request (comp or layer, time, scale, rect, with or without the effect and those below, optional EffectInsert) below playback priority with cancel, using ext-runtime-scratch forks for overrides. typed.rs declares AppExtensions::ops() for render.frame, footage.frame, footage.read, audio.read, scene.camera.at, scene.lights.at, layer.transform.at, shape.tree.get/set, text.doc.get/set, text.layout.at, expr.set/eval/errors, pixel.sample and aux.sample, each with Meta; platform ops are not re-declared.",
+   "accept": [
+    "render_request_yields_to_playback and cancels within one frame",
+    "every_adapter_op_has_meta_and_is_in_the_lock",
+    "pixel_sample_requires_document_read_on_layer",
+    "lcargo test -p effectcraft-plugins typed",
+    "lcargo test -p effectcraft-ui-egui frames"
+   ]
+  },
+  {
+   "id": "T-ec-29-native-video-out-adapter",
+   "title": "aehost mapping, viewer.output@1 and out_pack",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "crates/plugins/src/aehost.rs",
+    "crates/plugins/src/video_out.rs",
+    "crates/plugins/src/app.rs",
+    "crates/plugins/src/lib.rs",
+    "crates/gpu/src/out_pack.rs",
+    "crates/gpu/src/lib.rs",
+    "crates/ui-egui/src/video_out.rs",
+    "crates/ui-egui/src/lib.rs",
+    "crates/ui-egui/src/menus.rs"
+   ],
+   "cmp": [
+    "CMP-EC-plugins-aehost",
+    "CMP-EC-plugins-video-out",
+    "CMP-EC-out-pack",
+    "CMP-EC-ui-video-out"
+   ],
+   "tst": [
+    "TST-EC-vo1"
+   ],
+   "refs": [
+    "CON-COM-viewer.output@1",
+    "CON-EC-native.helper@2",
+    "CON-EC-gpu-frame-transport",
+    "OP-EC-aehost-selector-table",
+    "OP-EC-aehost-suite-table",
+    "WS-EC-stream-i",
+    "WS-EC-stream-l"
+   ],
+   "deps": [
+    "T-ec-28-frames-service-typed-ops",
+    "T-ec-23-ui-effect-controls",
+    "T-ec-x14-aehost-aegp-panelator-aeio",
+    "T-ec-x08-videoout-mock",
+    "CMP-COM-ext-runtime-output"
+   ],
+   "size": "L",
+   "goal": "aehost.rs maps craft-aehost to EffectCraft: PF params to ParamKind@2 kinds, worlds to views or shared textures, AEGP reads from PlanCx, Panelator panels into HostUi and AEIO import and output. video_out.rs registers viewer.output@1 VideoOutput impls with device lists for View > Video Output; out_pack.rs packs the card layout into a shareable slot (async map into shm on discrete GPUs, off the render and UI threads) and ui-egui taps the displayed comp frame into it.",
+   "accept": [
+    "vo1 mock 1080p59.94/60: 0 drops, latency <=1 frame, 0 drift (DeckLink and AJA in the final hw-win CI phase)",
+    "aehost_sample_effect_renders_in_comp at 8, 16 and 32 bpc on the Mac",
+    "out_pack_never_runs_on_ui_or_render_thread",
+    "lcargo test -p effectcraft-plugins aehost",
+    "lcargo test -p effectcraft-gpu out_pack"
+   ],
+   "notes": "Owner decision 2026-11-19: built with full capability now and compiled into beta builds only; no public release until the Adobe licensing is settled."
+  },
+  {
+   "id": "T-ec-30-adapter-finish",
+   "title": "Lock refresh, adapter size gate and EffectCraft performance suite",
+   "area": "ec",
+   "repo": "effectcraft",
+   "paths": [
+    "api.lock.json",
+    "api-widening.log",
+    "crates/plugins/tests/size.rs",
+    "crates/plugins/benches/**",
+    "docs/plugins.md"
+   ],
+   "cmp": [
+    "CMP-EC-plugins-crate",
+    "CMP-COM-effectcraft-adapter",
+    "CMP-COM-ws9",
+    "CMP-COM-ec-render-path",
+    "CMP-COM-aecommands"
+   ],
+   "tst": [
+    "TST-EC-perf-adjacent-cpu-packages",
+    "TST-EC-perf-columnar-keys",
+    "TST-EC-perf-comp-layers-500",
+    "TST-EC-perf-cpu-4k-32f",
+    "TST-EC-perf-cpu-in-gpu-chain",
+    "TST-EC-perf-duik-rig-expr",
+    "TST-EC-perf-extendscript-corpus-time",
+    "TST-EC-perf-fxapply-foreign",
+    "TST-EC-perf-generated-graph",
+    "TST-EC-perf-layerframes-sprites",
+    "TST-EC-perf-native-gpu-effect",
+    "TST-EC-perf-preview-fill-300ms",
+    "TST-EC-perf-ram-preview-durable",
+    "TST-EC-perf-sim-scrub",
+    "TST-EC-perf-static-plan-overhead",
+    "TST-EC-perf-twenty-effects-playback",
+    "TST-EC-perf-worker-crash-playback"
+   ],
+   "refs": [
+    "CON-EC-effectcraft.session@2",
+    "WS-EC-stream-k",
+    "WS-COM-ws9"
+   ],
+   "deps": [
+    "T-ec-29-native-video-out-adapter",
+    "T-ec-27-script-host-cutover",
+    "T-ec-16-export-render-queue",
+    "T-ec-x06-guest-fx-sdk-templates"
+   ],
+   "size": "M",
+   "goal": "api.lock.json is regenerated with every hook, kernel, adapter op and contract added since T-ec-05, each widening logged for owner review. A size test holds crates/plugins/src at or under 1,600 lines, and crates/plugins/benches gathers the EffectCraft performance cases with recorded Mac numbers and the 20% regression rule.",
+   "accept": [
+    "lcargo xtask lock --check clean with all widenings logged",
+    "plugins_src_at_most_1600_lines",
+    "perf benches recorded on the Mac: static plan <=30 us 0 IPC; CPU in GPU chain 2.4 ms at 1080p 16F; 90k keys <=200 ms; 500 nulls 0 drops; sim scrub <=250 ms; worker crash badge in 1 frame; RAM preview writes 0 durable bytes",
+    "lcargo test -p effectcraft-plugins --benches -- --test"
+   ]
+  },
+  {
+   "id": "T-ec-x01-runtime-filter-sim-kernels",
+   "title": "ext-runtime FilterService, sim scheduler, jsx loading and CraftApp::kernels",
+   "area": "ec",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/filter/**",
+    "crates/ext-runtime/src/sim/**",
+    "crates/ext-runtime/src/kernels.rs",
+    "crates/ext-runtime/src/jsx_load.rs",
+    "crates/ext-runtime/src/app.rs",
+    "Cargo.toml"
+   ],
+   "cmp": [
+    "CMP-EC-sdk-rt-filter",
+    "CMP-COM-craftapp-kernels"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-EC-externalrender@2",
+    "OP-COM-fx.apply",
+    "CON-EC-determinism-class"
+   ],
+   "deps": [
+    "CMP-COM-ext-runtime",
+    "CMP-COM-craft-app-trait",
+    "CMP-COM-ext-worker",
+    "CMP-COM-ext-kernels",
+    "T-cmd-19-conformance-scaffold"
+   ],
+   "size": "L",
+   "goal": "ext-runtime gains FilterService (worker-backed instance lifecycle, plan, render, step, supervise and form calls with FxFail), the sim scheduler that orders step calls and checkpoints, and loading of .jsx contributions for extendscript@1 packages. CraftApp gains kernels() -> &[KernelSpec] used by fx.apply; workspace members switch to the crates/* glob so later EC crates need no root manifest edit.",
+   "accept": [
+    "filter_service_mockhost_round_trip for plan, render, step and supervise",
+    "sim_scheduler_orders_steps_and_resumes_from_checkpoint",
+    "kernels_empty_for_figcraft_and_pure_only_for_effectcraft MockHost test",
+    "lcargo test -p craft-ext-runtime filter",
+    "lcargo test -p craft-ext-runtime sim"
+   ]
+  },
+  {
+   "id": "T-ec-x02-engine-js",
+   "title": "ext-engine::js: V8 on desktop, QuickJS on web",
+   "area": "ec",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-engine/src/js/**",
+    "crates/ext-engine/Cargo.toml"
+   ],
+   "cmp": [
+    "CMP-EC-ext-engine::js"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-single-script-engine"
+   ],
+   "deps": [
+    "CMP-COM-ext-engine",
+    "CMP-COM-ext-worker"
+   ],
+   "size": "L",
+   "goal": "The worker JS engine module: V8 isolates on every desktop OS with one isolate per render thread and a startup snapshot of the SDK JS module, QuickJS only in the web build, and no JavaScriptCore. It exposes the gate op binding, interrupt and memory limits that ext-expr and ext-js/extendscript use, completing whatever V8/QuickJS host base ext-engine already ships.",
+   "accept": [
+    "v8_isolate_per_thread_and_snapshot_boot test on the Mac",
+    "quickjs_selected_only_for_wasm32 (cfg test, wasm32 check in CI)",
+    "no_javascriptcore_symbol structural test",
+    "interrupt_stops_infinite_loop_within_budget",
+    "lcargo test -p craft-ext-engine js"
+   ]
+  },
+  {
+   "id": "T-ec-x03-ext-expr",
+   "title": "ext-expr expression host in the worker",
+   "area": "ec",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-expr/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-expr",
+    "CMP-EC-sdk-ext-expr"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-EC-expr.function@1",
+    "CON-EC-expression-library@1",
+    "DEC-COM-d-i",
+    "DEC-EC-expr-provenance-evaluator"
+   ],
+   "deps": [
+    "T-ec-x02-engine-js",
+    "CMP-COM-ext-worker",
+    "CMP-COM-craft-sandbox-launch",
+    "CMP-COM-ext-shm"
+   ],
+   "size": "L",
+   "goal": "craft-plugin-worker role expr: the ExprScene wire format and mapping, lazy per-frame batch evaluation with look-ahead, one isolate per render thread, the memo and the fn() ring. expression-library@1 code evaluates only here and plugin isolates never receive role-expr bindings.",
+   "accept": [
+    "expr_scene_round_trip and batch_with_lookahead tests",
+    "memo_hit_by_property_and_time",
+    "plugin_isolate_has_no_role_expr_bindings",
+    "looping_library_fn_bounded_by_budget",
+    "lcargo test -p craft-ext-expr"
+   ]
+  },
+  {
+   "id": "T-ec-x04-extendscript-model-backend",
+   "title": "ext-js/extendscript object model on GateBackend",
+   "area": "ec",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-js/extendscript/**"
+   ],
+   "cmp": [
+    "CMP-EC-ext-js-extendscript"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-EC-gatebackend-only",
+    "CON-COM-single-script-engine"
+   ],
+   "deps": [
+    "T-ec-x02-engine-js",
+    "T-ec-22-formats-solvers-jobs-aetables",
+    "T-ec-05-meta-generated-artifacts",
+    "CMP-COM-ext-js-gatebackend",
+    "CMP-COM-ext-js",
+    "CMP-COM-ext-bindgen"
+   ],
+   "size": "L",
+   "goal": "EffectCraft's AE object model moves from effectcraft crates/script (runtime.rs, model.rs, matchnames.rs, tasks.rs, prelude.js) into ext-js/extendscript as model.js over the generated @craft/effectcraft ops, with matchnames.json and aecommands.json generated rather than hand-held. AeBackend implements AppDomBackend over ext-js/gatebackend so every origin runs the same model and only Authorization differs.",
+   "accept": [
+    "model_js_generated_ops_cover_every_model_rs_entry",
+    "matchnames_json_generated_and_stable",
+    "aebackend_set_then_read_in_one_undo_group",
+    "lcargo test -p craft-ext-js-extendscript model"
+   ]
+  },
+  {
+   "id": "T-ec-x05-extendscript-io-scriptui-parity",
+   "title": "#include, File/Folder/Socket, .jsxbin, E4X, ScriptUI and corpus parity",
+   "area": "ec",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-js/extendscript/src/io/**",
+    "crates/ext-js/extendscript/src/ui/**",
+    "crates/ext-js/extendscript/tests/**"
+   ],
+   "cmp": [
+    "CMP-EC-sdk-ext-js"
+   ],
+   "tst": [
+    "TST-EC-ec-t18"
+   ],
+   "refs": [
+    "CON-EC-script-file-authority",
+    "CON-EC-gatebackend-only",
+    "DEC-EC-script-corpus-hashes-first"
+   ],
+   "deps": [
+    "T-ec-x04-extendscript-model-backend",
+    "T-ec-00-script-corpus-hashes",
+    "CMP-COM-ext-js-jsxbin",
+    "CMP-COM-ext-js-e4x",
+    "CMP-COM-ext-js-node-compat"
+   ],
+   "size": "L",
+   "goal": "Adds #include (tainting the run), File and Folder resolving through the run's FileAuthority, Socket as a proxy that returns -9 for plugin origins and reaches sinks/net only for user scripts, .jsxbin and E4X through ext-js/jsxbin and ext-js/e4x, and ScriptUI through the shared converter to UI 1.3. A parity harness runs the effectcraft tests/script-corpus cases against their recorded boa hashes.",
+   "accept": [
+    "ec_t18 ScriptUI to UI 1.3 snapshots for every widget",
+    "new_file_resolves_through_file_authority",
+    "socket_open_plugin_origin_minus9",
+    "jsxbin_and_e4x_corpus_cases_match_hashes",
+    "corpus_parity_harness green on V8 on the Mac",
+    "lcargo test -p craft-ext-js-extendscript"
+   ]
+  },
+  {
+   "id": "T-ec-x06-guest-fx-sdk-templates",
+   "title": "craft-guest EffectCraft SDK and craft-ext new templates",
+   "area": "ec",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-guest/src/fx/**",
+    "crates/craft-guest/src/gpu/**",
+    "crates/craft-guest/src/params/**",
+    "crates/craft-guest/src/sim/**",
+    "crates/craft-guest/src/ui/**",
+    "crates/craft-guest/src/wgsl/**",
+    "packages/effectcraft/**",
+    "templates/**"
+   ],
+   "cmp": [
+    "CMP-EC-sdk-guest-fx",
+    "CMP-EC-sdk-templates"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-EC-externalrender@2",
+    "CON-EC-form.paramkind@2",
+    "OP-COM-fx.apply"
+   ],
+   "deps": [
+    "T-ec-x01-runtime-filter-sim-kernels",
+    "T-ec-05-meta-generated-artifacts",
+    "CMP-COM-craft-guest",
+    "CMP-COM-ext-bindgen",
+    "CMP-COM-mockhost",
+    "CMP-COM-ext-dev"
+   ],
+   "size": "L",
+   "goal": "craft-guest gains craft::fx (plan, render, step, supervise with f16 iterators), gpu, params, sim, ui, wgsl and utilities modules plus the generated EffectCraft API and .d.ts packages from api.lock.json. The effect, panel and data templates are rewritten on them (plus transition, generator, sim and expression-function templates) and each passes its MockHost tests. Paths follow the CMP-COM-craft-guest rename of crates/guest to crates/craft-guest; replaces the ABI 1 era templates/effect, templates/panel and templates/data.",
+   "accept": [
+    "craft-ext new <template> then craft-ext test passes for every template",
+    "fx_iter_f16_matches_f32_within_tolerance",
+    "generated .d.ts type-checks with tsc --noEmit in the template test",
+    "lcargo test -p craft-guest fx"
+   ]
+  },
+  {
+   "id": "T-ec-x07-native-launch-profiles",
+   "title": "Native host launch, ext-native groups, win_helper, provenance and video_io",
+   "area": "ec",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-native/**",
+    "crates/ext-broker/src/win_helper/**",
+    "crates/ext-broker/src/profiles/native_host.rs",
+    "crates/ext-broker/src/profiles/video_io.rs",
+    "crates/ext-broker/src/provenance.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-native",
+    "CMP-SEC-ext-nativehosts",
+    "CMP-COM-ext-broker-win-helper",
+    "CMP-COM-ext-broker::provenance",
+    "CMP-EC-video-io-profile"
+   ],
+   "tst": [
+    "TST-SEC-pshost-device"
+   ],
+   "refs": [
+    "DEC-SEC-win-lpac-profile",
+    "DEC-COM-d-g",
+    "DEC-COM-d-p",
+    "DEC-COM-nativehostkind-uxpaddon",
+    "DEC-COM-d-k"
+   ],
+   "deps": [
+    "CMP-COM-craft-sandbox-launch",
+    "CMP-SEC-native-ui-helper",
+    "CMP-COM-ext-broker"
+   ],
+   "size": "L",
+   "goal": "Native hosts launch through craft-sandbox-launch as HelperKind::NativeHost, always restricted+ui+gpu: macOS signing without App Sandbox, Windows LPAC without lpacCom unless lpac_com_native_ui, with lpacPnpNotifications and driver-folder ACEs, and synthesised manifests deriving children=bundle and daemon rows. win_helper holds the shared LPAC profile, Job object and ACE code; ext-native groups binaries sharing a vendor library into one host group. ext-broker records provenance of plugin-written files and the video_io profile widens restricted by one vendor driver interface with network still denied.",
+   "accept": [
+    "pshost_device: Metal device created in 100% of GPU fixtures on the Mac (D3D in the final CI phase)",
+    "native_host_profile_denies_network self-test",
+    "shared_vendor_library_binaries_share_one_group",
+    "plugin_written_file_carries_provenance",
+    "lcargo test -p craft-ext-native",
+    "lcargo test -p craft-ext-broker profiles"
+   ],
+   "notes": "Owner decision 2026-11-19: built with full capability now and compiled into beta builds only; no public release until the Adobe licensing is settled."
+  },
+  {
+   "id": "T-ec-x08-videoout-mock",
+   "title": "craft-videoout-mock fixture helper",
+   "area": "ec",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-videoout-mock/**"
+   ],
+   "cmp": [
+    "CMP-EC-craft-videoout-mock"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-viewer.output@1",
+    "WS-EC-stream-l"
+   ],
+   "deps": [
+    "T-ec-x07-native-launch-profiles",
+    "CMP-COM-ext-runtime-output"
+   ],
+   "size": "S",
+   "goal": "A video_io-profile helper that implements a viewer.output@1 device and records timecodes, audio sample counts and frame checksums so VO1 runs without hardware.",
+   "accept": [
+    "mock_records_timecode_audio_and_checksums",
+    "mock_runs_under_video_io_profile",
+    "lcargo test -p craft-videoout-mock"
+   ]
+  },
+  {
+   "id": "T-ec-x09-pshost-pipl-core",
+   "title": "ext-pshost: PiPL parsing and craft-pshost 8bf filter hosting",
+   "area": "ec",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-pshost/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-pshost-pipl",
+    "CMP-COM-ext-pshost"
+   ],
+   "tst": [
+    "TST-COM-ws12-pipl",
+    "TST-COM-ws12-spike",
+    "TST-PC-bench-pshost-call"
+   ],
+   "refs": [
+    "OP-COM-pshost.launch",
+    "DEC-PC-8bf-hosting-built",
+    "DEC-COM-ws12-spike-first",
+    "DEC-PC-workstream-updates",
+    "DEC-SEC-pshost-notice-contexts"
+   ],
+   "deps": [
+    "T-ec-x07-native-launch-profiles",
+    "CMP-COM-ext-worker",
+    "CMP-COM-ext-shm",
+    "CMP-COM-ext-ipc"
+   ],
+   "size": "L",
+   "goal": "Clean-room PiPL parsing (8BFM, 8BIF, 8BYM, 8BEM, 8BAM, 8BSM, 8BCM, 8LIZ) and PE/Mach-O machine choice without running plug-in code, shared with craft-aehost. craft-pshost hosts 8bf filters in host groups: each module becomes command pshost.<class>.<name>, one call at a time with concurrent calls spawning another group process, warm while UI or a smart filter holds it, reaped after 60 s idle. Only the ffi module is unsafe; this is the WS12 spike's pshost half, timed on the Mac first.",
+   "accept": [
+    "ws12_pipl fuzz target runs 10 min clean and PiPL corpus parses",
+    "pshost_call bench with clean-room invert 8bf: cold <=150 ms to first band, warm <=40 us per band, median of 5",
+    "spike timing for the pshost slice recorded in the WS12 estimate",
+    "unsafe_only_in_ffi structural test",
+    "lcargo test -p craft-ext-pshost"
+   ],
+   "notes": "Owner decision 2026-11-19: built with full capability now and compiled into beta builds only; no public release until the Adobe licensing is settled."
+  },
+  {
+   "id": "T-ec-x10-pshost-acquire-uxpaddon",
+   "title": "craft-pshost acquire, automation, smart-filter and uxpaddon helper",
+   "area": "ec",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-pshost/src/acquire/**",
+    "crates/ext-pshost/src/automation/**",
+    "crates/ext-pshost/src/smart.rs",
+    "crates/ext-uxpaddon/**"
+   ],
+   "cmp": [
+    "CMP-SEC-craft-pshost",
+    "CMP-COM-ext-uxpaddon"
+   ],
+   "tst": [
+    "TST-PC-pshost-hang-stop",
+    "TST-SEC-nt1",
+    "TST-PC-uxpaddon-roundtrip"
+   ],
+   "refs": [
+    "DEC-PC-accepted-handoff-risk",
+    "DEC-SEC-pshost-notice-contexts",
+    "DEC-COM-nativehostkind-uxpaddon",
+    "DEC-COM-d-g",
+    "WS-COM-ws12"
+   ],
+   "deps": [
+    "T-ec-x09-pshost-pipl-core",
+    "CMP-SEC-ext-core-notice"
+   ],
+   "size": "L",
+   "goal": "Adds 8BAM automation, 8BIF/8BEM import-export, TWAIN acquire and smart-filter re-render, Stop at 10 s and Cancel with strikes, per-plug-in native.full vendor handoff and the native_ui and native_host notices. craft-uxpaddon hosts UXP native addons as native.full at L4 under notice.full_access without notice.native_host.",
+   "accept": [
+    "pshost_hang_stop: looping 8bf stopped at 10 s or Cancel, gone <=2.5 s later, hash unchanged, 1 strike",
+    "nt1 notice snapshots for every pshost NoticeContext",
+    "uxpaddon_roundtrip and crash gives 1 strike",
+    "lcargo test -p craft-ext-pshost acquire",
+    "lcargo test -p craft-ext-uxpaddon"
+   ],
+   "notes": "Owner decision 2026-11-19: built with full capability now and compiled into beta builds only; no public release until the Adobe licensing is settled."
+  },
+  {
+   "id": "T-ec-x11-ofx-core",
+   "title": "craft-ofx-bridge: every OFX context, action and suite",
+   "area": "ec",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-ofx-bridge/**"
+   ],
+   "cmp": [
+    "CMP-COM-craft-ofx-bridge"
+   ],
+   "tst": [],
+   "refs": [
+    "OP-EC-ofx-entry-table",
+    "CON-EC-native.helper@2",
+    "DEC-COM-d-k"
+   ],
+   "deps": [
+    "T-ec-x07-native-launch-profiles",
+    "CMP-COM-ext-shm",
+    "CMP-COM-ext-ipc",
+    "CMP-COM-craft-native"
+   ],
+   "size": "L",
+   "goal": "The OFX bridge helper loads .ofx bundles and implements every context (filter, general, transition, generator, retimer, paint), action and suite (property, param, image effect, memory, multithread, message, interact, progress, timeline, parametric param) from a generated ofx.toml entry table. CPU images travel over shared memory; the bridge speaks native.helper@2 to the host.",
+   "accept": [
+    "every_ofx_entry_mapped (ofx.toml rows equal the implemented set)",
+    "ofx_sample_plugins_render_cpu goldens",
+    "interact_events_match_goldens",
+    "lcargo test -p craft-ofx-bridge"
+   ],
+   "notes": "Owner decision 2026-11-19: built with full capability now and compiled into beta builds only; no public release until the Adobe licensing is settled."
+  },
+  {
+   "id": "T-ec-x12-ofx-gpu-gl",
+   "title": "OFX GPU over shared textures and craft-native::gl",
+   "area": "ec",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-ofx-bridge/src/gpu/**",
+    "crates/craft-native/src/gl/**"
+   ],
+   "cmp": [
+    "CMP-EC-sdk-ofx-bridge",
+    "CMP-SEC-craft-ofx-bridge",
+    "CMP-COM-craft-native::gl"
+   ],
+   "tst": [
+    "TST-EC-ec-t48",
+    "TST-EC-ec-t41",
+    "TST-COM-ws12-spike"
+   ],
+   "refs": [
+    "CON-EC-gpu-frame-transport",
+    "CON-COM-gpu-helper-fence@1",
+    "CON-EC-interchange-formats",
+    "DEC-COM-ws12-spike-first",
+    "WS-EC-stream-i"
+   ],
+   "deps": [
+    "T-ec-x11-ofx-core",
+    "T-ec-l01-gpu-interop-fence",
+    "CMP-COM-craft-native",
+    "CMP-COM-ext-surface"
+   ],
+   "size": "L",
+   "goal": "craft-native::gl creates offscreen CGL, WGL and EGL contexts on shared texture slots. The OFX bridge renders OpenGL, Metal and CUDA-free GPU paths into shared textures so only slot, ROI and fence value cross IPC, and runs restricted+ui+gpu. This closes the WS12 spike: the OFX sample effect is timed on Metal and the estimate recorded before aehost work. craft-native lives at crates/craft-native after the CMP-COM-craft-native rename of crates/native-sdk.",
+   "accept": [
+    "ec_t48 OFX GL renders with 0 readbacks; interacts match goldens",
+    "ec_t41 OFX GPU sample: 0 readbacks, <=0.3 ms sync at 1080p, 0 GPU-side interop waits (Metal on the Mac)",
+    "ws12_spike timing recorded on Metal (D3D12 in the final CI phase)",
+    "lcargo test -p craft-native gl",
+    "lcargo test -p craft-ofx-bridge gpu"
+   ],
+   "notes": "Owner decision 2026-11-19: built with full capability now and compiled into beta builds only; no public release until the Adobe licensing is settled."
+  },
+  {
+   "id": "T-ec-x13-aehost-effects",
+   "title": "craft-aehost: AE effect hosting with selectors and suites",
+   "area": "ec",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-aehost/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-aehost",
+    "CMP-EC-sdk-ext-aehost"
+   ],
+   "tst": [
+    "TST-EC-ec-t40",
+    "TST-EC-ec-t40-golden"
+   ],
+   "refs": [
+    "OP-EC-aehost-selector-table",
+    "OP-EC-aehost-suite-table",
+    "DEC-EC-aehost-clean-room",
+    "DEC-COM-d-k",
+    "DEC-COM-ws12-spike-first"
+   ],
+   "deps": [
+    "T-ec-x09-pshost-pipl-core",
+    "T-ec-x12-ofx-gpu-gl",
+    "T-ec-x07-native-launch-profiles"
+   ],
+   "size": "L",
+   "goal": "Clean-room host for installed AE effects from public structure layouts: PiPL discovery, PF_Cmd selectors mapped through a generated selectors.toml to Host, Session, Invoked, Hook and Render contexts, and the suites in suites.toml at their versions, with worlds at 8, 16 and 32 bpc and crash isolation per host group. Users bring licensed binaries; the build is beta-only.",
+   "accept": [
+    "ec_t40 ext-aehost suite: one fixture per suite on the Mac (Windows in the final CI phase)",
+    "ec_t40_golden sample effect matches goldens at 8, 16 and 32 bpc",
+    "selectors_and_suites_tables_cover_implementation",
+    "crashing_effect_isolated_and_struck",
+    "lcargo test -p craft-ext-aehost"
+   ],
+   "notes": "Owner decision 2026-11-19: built with full capability now and compiled into beta builds only; no public release until the Adobe licensing is settled."
+  },
+  {
+   "id": "T-ec-x14-aehost-aegp-panelator-aeio",
+   "title": "craft-aehost AEGP, Panelator, AEIO and GPU worlds",
+   "area": "ec",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-aehost/src/aegp/**",
+    "crates/ext-aehost/src/panelator/**",
+    "crates/ext-aehost/src/aeio/**",
+    "crates/ext-aehost/src/gpu/**"
+   ],
+   "cmp": [
+    "CMP-SEC-craft-aehost"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-EC-gpu-frame-transport",
+    "CON-COM-gpu-helper-fence@1",
+    "DEC-COM-d-g",
+    "DEC-COM-d-p",
+    "WS-EC-stream-i",
+    "WS-COM-ws12"
+   ],
+   "deps": [
+    "T-ec-x13-aehost-effects",
+    "T-ec-l01-gpu-interop-fence",
+    "CMP-COM-ext-surface",
+    "T-uigpu-22-ui-fw-windows"
+   ],
+   "size": "L",
+   "goal": "Adds AEGP plug-ins with their suites answered from the host's plan context, Panelator panels as native windows surfaced through ext-surface, AEIO import and output modules, and GPU effect worlds on shared textures with CPU-side fences. Native clipboard follows DEC-COM-d-p.",
+   "accept": [
+    "aegp_fixture_reads_project_through_suites",
+    "panelator_panel_shows_as_surface",
+    "aeio_fixture_imports_and_outputs",
+    "gpu_world_0_readbacks on Metal",
+    "lcargo test -p craft-ext-aehost aegp"
+   ],
+   "notes": "Owner decision 2026-11-19: built with full capability now and compiled into beta builds only; no public release until the Adobe licensing is settled."
+  },
+  {
+   "id": "T-ec-l01-gpu-interop-fence",
+   "title": "craft-gpu interop: shared textures and CPU-side fences",
+   "area": "ec",
+   "repo": "craft-libs",
+   "paths": [
+    "crates/gpu/src/interop/**"
+   ],
+   "cmp": [
+    "CMP-COM-craft-gpu-interop-fence"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-gpu-helper-fence@1",
+    "CON-EC-gpu-frame-transport"
+   ],
+   "deps": [
+    "CMP-COM-craft-gpu"
+   ],
+   "size": "M",
+   "goal": "Shared textures (IOSurface/MTLSharedEvent on macOS, D3D12 shared handles, Vulkan external memory) exported and imported across processes, with Fence::wait_cpu as the only wait; there is no GPU-side wait on helper fences, so a stuck helper costs the host its budget and then last good plus a strike.",
+   "accept": [
+    "shared_texture_round_trip_between_processes on Metal",
+    "no_gpu_side_wait structural test",
+    "wait_cpu_times_out_within_budget",
+    "lcargo test -p craft-gpu interop"
+   ]
+  }
+ ]
+}

@@ -2,43 +2,25 @@
 
 The owner answers each open decision by choosing one listed option, or by naming a different one. Every card gives the options, the recommendation and the reason, so the answer is one line. Once answered, the record moves to decided and the threads that depend on it proceed on that choice. Decided records below are binding, including the owner rule that this build has no plugin network [DEC-COM-no-plugin-network].
 
-## Open: needs the owner
+## Answered by the owner on 2026-11-19
 
 ### DEC-COM-d-d: D-D docking web panels
 
-Built state CefWindow: T6 panels float as slot-following palettes; migrate --to-t1 ports them to docking T1. All modes built and tested (O6, WEB1-4, S-WEB1, BD1); only docking parity waits.
-
-- Option: web = CefDocked
-- Option: web = CefDockedCompat
-- Option: web = CefWindow (built state)
-
-**Recommendation:** Recommended: CefDocked; narrower CefDockedCompat docks only imported UXP and CEP
-
-**Why:** Incumbent panels dock; one frame of latency at 60 fps (S-WEB1).
+**Decided: web = CefDocked.** Web panels (T6) dock by default, like every other panel. CefWindow stays
+available as a per-panel choice. This replaces the earlier "web pages in their own window" decision.
 
 ### DEC-COM-d-k: D-K native hosts in public releases
 
-craft-pshost, craft-aehost (AEGP, Panelator, AEIO) and the OFX bridge are clean-room and ship in beta; Adobe SDK header licensing review gates public releases.
-
-- Option: Beta now, public after legal review (recommended)
-- Option: Public releases now
-- Option: Beta builds only
-
-**Recommendation:** Recommended: beta now, public after review
-
-**Why:** Review gates distribution only.
+**Decided: build the full capability now, beta builds only.** craft-pshost, craft-aehost (AEGP,
+Panelator, AEIO) and the OFX bridge are built, tested and shipped in beta builds. Public releases wait
+until the owner has the Adobe SDK licensing sorted.
 
 ### DEC-COM-d-t: D-T CI hardware runners
 
-Three self-hosted runners (REQ-COM-machine-class-rule), one job each: nightly hardware correctness suites, then performance at 20% thresholds; hw PRs run the subset. Hosted runners with device mocks close M4 and M5; the M6 beta exit waits on D-T.
-
-- Option: Approve hw-mac, hw-win, hw-linux (recommended)
-- Option: Hosted runners only (M6 beta exit blocked)
-
-**Recommendation:** Recommended: approve the runners
-
-**Why:** Hosted runners lack real GPUs, audio and displays.
-
+**Decided: Mac only during the build.** Hardware testing runs on the owner's Mac, targeted and cheap.
+No Windows or Linux hardware runs now. The full hardware CI runs (GitHub CI builds and full test
+suites on all platforms) happen once everything is built and verified on the Mac. M6 closes on the Mac
+run; the cross-platform hardware run is the final release gate.
 
 ## Decided
 

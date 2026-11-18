@@ -1,0 +1,1995 @@
+{
+ "area": "cmd",
+ "tasks": [
+  {
+   "id": "T-cmd-00-ws0-briefing-r30",
+   "title": "WS0: M-1 briefing record and suite rule R30 amendment",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    "docs/plugins/architecture-2026-11-18/decisions.md",
+    "docs/plugins/suite-replacement-rule.md"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-ws0-briefing-record"
+   ],
+   "refs": [
+    "WS-COM-m-1",
+    "DEC-COM-nothing-built-before-m-1",
+    "DEC-COM-repo-layout-branches",
+    "DEC-COM-d-t",
+    "DEC-COM-commit-rules"
+   ],
+   "deps": [],
+   "size": "S",
+   "goal": "Write the dated M-1 briefing record into decisions.md (answers of 2026-11-18 and 2026-11-19: D-D CefDocked, D-T Mac-only hardware during the build, no plugin network, Adobe hosts beta-only) with each switchable answer named as the BUILD_DEFAULTS field it sets. Amend the trust-boundary section of suite-replacement-rule.md per R30 (functionality first, enforced at one sink per family and disclosed). This is the only commit allowed before WS1 starts and unblocks every coding task.",
+   "accept": [
+    "decisions.md has a 'Briefing record (M-1)' section dated 2026-11-19 listing D-D, D-K, D-T and the acknowledged widenings D-B, D-C, D-E, D-F, D-G, D-P with their BUILD_DEFAULTS field names",
+    "suite-replacement-rule.md 'Keep the existing trust boundaries' section states the R30 wording and cites CON-SEC-sink-set@1",
+    "python3 scripts/check-plugin-docs.py passes",
+    "single docs-only commit with [skip ci]"
+   ]
+  },
+  {
+   "id": "T-cmd-F1-craft-libs-pin-merge",
+   "title": "craft-libs plugin-beta contains every craft-libs revision the siblings pin",
+   "repo": "craft-libs",
+   "paths": [
+    "**"
+   ],
+   "refs": [
+    "DEC-COM-repo-layout-branches",
+    "DEC-COM-commit-rules",
+    "DEC-COM-egui-fork"
+   ],
+   "size": "M",
+   "goal": "Make every craft-libs revision pinned in a Cargo.toml of the fifteen sibling repos an ancestor of the local craft-libs plugin-beta branch, so the [patch] sections of T-cmd-F2..F6 can map all of them to one checkout. 82 of the 85 pinned revisions are ancestors today; the three that are not are a6b9d9c (PhotoCraft and ext-ui-fw: the craft UI framework crates craft, ui-contract, ui-widgets, ui-panels, ui-canvas, ui-shell and color-ui), cc23ffd (DesignCraft) and cca00b2 (FilmCraft). Fetch each with git fetch upstream <rev> only (upstream is read-only and its push URL stays DISABLED) and merge it into plugin-beta locally, resolving conflicts so every pinned crate still checks. Nothing goes to storytold; publishing to arnav-hiwarkar and Forgejo is the orchestrator's step.",
+   "accept": [
+    "a script over every storytold/craft-libs rev in the siblings' Cargo.toml files reports git merge-base --is-ancestor <rev> HEAD true for 85 of 85",
+    "git -C craft-libs remote get-url --push upstream prints DISABLED",
+    "lcargo check -p craft passes in craft-libs after the merges",
+    "merge commits carry [skip ci]"
+   ],
+   "notes": "Foundation (a), wave 0. Declares every craft-libs path so all craft-libs tasks order after it.",
+   "area": "cmd",
+   "status": "todo",
+   "cmp": [],
+   "tst": [],
+   "deps": []
+  },
+  {
+   "id": "T-cmd-F2-patch-craft-extensions",
+   "title": "craft-extensions: [patch] storytold craft-libs and egui to the sibling checkouts",
+   "repo": "craft-extensions",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-COM-egui-fork",
+    "DEC-COM-d-v",
+    "DEC-COM-repo-layout-branches",
+    "DEC-COM-commit-rules"
+   ],
+   "deps": [
+    "T-cmd-F1-craft-libs-pin-merge",
+    "T-uigpu-01-egui-fork"
+   ],
+   "size": "S",
+   "goal": "Add a [patch.\"https://github.com/storytold/craft-libs\"] section to craft-extensions's root Cargo.toml that maps every craft-libs crate the workspace resolves, directly or through other craft-libs crates, to its path under ../craft-libs (plugin-beta, which after T-cmd-F1 contains every pinned revision), so new and existing craft-libs crates resolve to one local copy with no duplicate-crate mismatch. The storytold craft-libs URLs and revs in the dependency tables are never edited. In the same change, point the storytold egui source at the sibling fork: every egui-family crate (ecolor, emath, epaint, epaint_default_fonts, egui, egui-winit, egui-wgpu, egui_glow, egui_extras, egui_kittest, eframe and the others the workspace names) resolves to its crate under ../egui. If Cargo does not apply a patch to a source reached only through [patch.crates-io], the [patch.crates-io] egui lines are the only storytold lines that change, to the same ../egui paths.",
+   "accept": [
+    "cargo metadata --format-version 1 lists every craft-libs package with a path source under ../craft-libs and every egui-family package under ../egui",
+    "cargo tree -d shows no second copy of any craft-libs or egui-family crate",
+    "lcargo check -p craft-ext-core passes",
+    "git diff shows no edited storytold/craft-libs dependency line; commit carries [skip ci]"
+   ],
+   "notes": "Foundation (b) and (c) for this repo: wave 1, ahead of every task in the repo.",
+   "area": "cmd",
+   "status": "todo"
+  },
+  {
+   "id": "T-cmd-F3-patch-effectcraft",
+   "title": "effectcraft: [patch] storytold craft-libs and egui to the sibling checkouts",
+   "repo": "effectcraft",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "xtask/src/egui_fork.rs",
+    "xtask/src/main.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-COM-egui-fork",
+    "DEC-COM-d-v",
+    "DEC-COM-repo-layout-branches",
+    "DEC-COM-commit-rules"
+   ],
+   "deps": [
+    "T-cmd-F1-craft-libs-pin-merge",
+    "T-uigpu-01-egui-fork"
+   ],
+   "size": "S",
+   "goal": "Add a [patch.\"https://github.com/storytold/craft-libs\"] section to effectcraft's root Cargo.toml that maps every craft-libs crate the workspace resolves, directly or through other craft-libs crates, to its path under ../craft-libs (plugin-beta, which after T-cmd-F1 contains every pinned revision), so new and existing craft-libs crates resolve to one local copy with no duplicate-crate mismatch. The storytold craft-libs URLs and revs in the dependency tables are never edited. In the same change, point the storytold egui source at the sibling fork: every egui-family crate (ecolor, emath, epaint, epaint_default_fonts, egui, egui-winit, egui-wgpu, egui_glow, egui_extras, egui_kittest, eframe and the others the workspace names) resolves to its crate under ../egui. If Cargo does not apply a patch to a source reached only through [patch.crates-io], the [patch.crates-io] egui lines are the only storytold lines that change, to the same ../egui paths. xtask egui-fork checks that Cargo.lock takes every egui package from ../egui.",
+   "accept": [
+    "cargo metadata --format-version 1 lists every craft-libs package with a path source under ../craft-libs and every egui-family package under ../egui",
+    "cargo tree -d shows no second copy of any craft-libs or egui-family crate",
+    "lcargo check -p effectcraft-ui-egui passes",
+    "git diff shows no edited storytold/craft-libs dependency line; commit carries [skip ci]"
+   ],
+   "notes": "Foundation (b) and (c) for this repo: wave 1, ahead of every task in the repo.",
+   "area": "cmd",
+   "status": "todo"
+  },
+  {
+   "id": "T-cmd-F4-patch-photocraft",
+   "title": "photocraft: [patch] storytold craft-libs and egui to the sibling checkouts",
+   "repo": "photocraft",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "xtask/src/main.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-COM-egui-fork",
+    "DEC-COM-d-v",
+    "DEC-COM-repo-layout-branches",
+    "DEC-COM-commit-rules"
+   ],
+   "deps": [
+    "T-cmd-F1-craft-libs-pin-merge",
+    "T-uigpu-01-egui-fork"
+   ],
+   "size": "S",
+   "goal": "Add a [patch.\"https://github.com/storytold/craft-libs\"] section to photocraft's root Cargo.toml that maps every craft-libs crate the workspace resolves, directly or through other craft-libs crates, to its path under ../craft-libs (plugin-beta, which after T-cmd-F1 contains every pinned revision), so new and existing craft-libs crates resolve to one local copy with no duplicate-crate mismatch. The storytold craft-libs URLs and revs in the dependency tables are never edited. In the same change, point the storytold egui source at the sibling fork: every egui-family crate (ecolor, emath, epaint, epaint_default_fonts, egui, egui-winit, egui-wgpu, egui_glow, egui_extras, egui_kittest, eframe and the others the workspace names) resolves to its crate under ../egui. If Cargo does not apply a patch to a source reached only through [patch.crates-io], the [patch.crates-io] egui lines are the only storytold lines that change, to the same ../egui paths. The existing xtask egui-fork check follows: it fails unless every egui package resolves to ../egui.",
+   "accept": [
+    "cargo metadata --format-version 1 lists every craft-libs package with a path source under ../craft-libs and every egui-family package under ../egui",
+    "cargo tree -d shows no second copy of any craft-libs or egui-family crate",
+    "lcargo check -p photocraft-ui-egui passes",
+    "git diff shows no edited storytold/craft-libs dependency line; commit carries [skip ci]"
+   ],
+   "notes": "Foundation (b) and (c) for this repo: wave 1, ahead of every task in the repo.",
+   "area": "cmd",
+   "status": "todo"
+  },
+  {
+   "id": "T-cmd-F5-patch-figcraft",
+   "title": "figcraft: [patch] storytold craft-libs and egui to the sibling checkouts",
+   "repo": "figcraft",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "xtask/src/egui_fork.rs",
+    "xtask/src/main.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-COM-egui-fork",
+    "DEC-COM-d-v",
+    "DEC-COM-repo-layout-branches",
+    "DEC-COM-commit-rules"
+   ],
+   "deps": [
+    "T-cmd-F1-craft-libs-pin-merge",
+    "T-uigpu-01-egui-fork"
+   ],
+   "size": "S",
+   "goal": "Add a [patch.\"https://github.com/storytold/craft-libs\"] section to figcraft's root Cargo.toml that maps every craft-libs crate the workspace resolves, directly or through other craft-libs crates, to its path under ../craft-libs (plugin-beta, which after T-cmd-F1 contains every pinned revision), so new and existing craft-libs crates resolve to one local copy with no duplicate-crate mismatch. The storytold craft-libs URLs and revs in the dependency tables are never edited. In the same change, point the storytold egui source at the sibling fork: every egui-family crate (ecolor, emath, epaint, epaint_default_fonts, egui, egui-winit, egui-wgpu, egui_glow, egui_extras, egui_kittest, eframe and the others the workspace names) resolves to its crate under ../egui. If Cargo does not apply a patch to a source reached only through [patch.crates-io], the [patch.crates-io] egui lines are the only storytold lines that change, to the same ../egui paths. A new xtask egui-fork checks that Cargo.lock takes every egui package from ../egui.",
+   "accept": [
+    "cargo metadata --format-version 1 lists every craft-libs package with a path source under ../craft-libs and every egui-family package under ../egui",
+    "cargo tree -d shows no second copy of any craft-libs or egui-family crate",
+    "lcargo check -p figcraft-ui-egui passes",
+    "git diff shows no edited storytold/craft-libs dependency line; commit carries [skip ci]"
+   ],
+   "notes": "Foundation (b) and (c) for this repo: wave 1, ahead of every task in the repo.",
+   "area": "cmd",
+   "status": "todo"
+  },
+  {
+   "id": "T-cmd-F6-patch-craft-launcher",
+   "title": "craft-launcher: [patch] storytold craft-libs and egui to the sibling checkouts",
+   "repo": "craft-launcher",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-COM-egui-fork",
+    "DEC-COM-d-v",
+    "DEC-COM-repo-layout-branches",
+    "DEC-COM-commit-rules"
+   ],
+   "deps": [
+    "T-cmd-F1-craft-libs-pin-merge",
+    "T-uigpu-01-egui-fork"
+   ],
+   "size": "S",
+   "goal": "Add a [patch.\"https://github.com/storytold/craft-libs\"] section to craft-launcher's root Cargo.toml that maps every craft-libs crate the workspace resolves, directly or through other craft-libs crates, to its path under ../craft-libs (plugin-beta, which after T-cmd-F1 contains every pinned revision), so new and existing craft-libs crates resolve to one local copy with no duplicate-crate mismatch. The storytold craft-libs URLs and revs in the dependency tables are never edited. In the same change, point the storytold egui source at the sibling fork: every egui-family crate (ecolor, emath, epaint, epaint_default_fonts, egui, egui-winit, egui-wgpu, egui_glow, egui_extras, egui_kittest, eframe and the others the workspace names) resolves to its crate under ../egui. If Cargo does not apply a patch to a source reached only through [patch.crates-io], the [patch.crates-io] egui lines are the only storytold lines that change, to the same ../egui paths.",
+   "accept": [
+    "cargo metadata --format-version 1 lists every craft-libs package with a path source under ../craft-libs and every egui-family package under ../egui",
+    "cargo tree -d shows no second copy of any craft-libs or egui-family crate",
+    "lcargo check -p artcraft-launcher-ui-egui passes",
+    "git diff shows no edited storytold/craft-libs dependency line; commit carries [skip ci]"
+   ],
+   "notes": "Foundation (b) and (c) for this repo: wave 1, ahead of every task in the repo.",
+   "area": "cmd",
+   "status": "todo"
+  },
+  {
+   "id": "T-cmd-F7-unsafe-exemptions",
+   "title": "unsafe_code=forbid with per-crate FFI exemptions listed in one checked unsafe.toml",
+   "repo": "craft-extensions",
+   "paths": [
+    "unsafe.toml",
+    "xtask/src/unsafe_policy.rs",
+    "xtask/src/main.rs"
+   ],
+   "refs": [
+    "DEC-COM-no-comments-deterministic-tests"
+   ],
+   "size": "S",
+   "goal": "craft-extensions and craft-libs keep workspace unsafe_code = \"forbid\"; the crates that need FFI get explicit exemptions listed in one checked file, unsafe.toml at the craft-extensions root. Each row names the crate, its repo (craft-extensions or ../craft-libs), the only modules allowed to hold unsafe, the crate's lint level (deny, with allow only on those modules) and its C14 fuzz or Miri target (Unbuilt until C14 lands). Initial rows: ext-shm (segments, arenas, guest_mem), craft-command sink::fs (hardened open, Windows final path, macOS bookmarks), craft-gpu src/native and interop (wgpu-hal, IOSurface), ext-surface src/platform (IOSurface, DXGI, dmabuf), ext-web and craft-plugin-web (CEF), craft-sandbox-launch src/os, the native hosts ext-pshost, ext-aehost, craft-ofx-bridge, ext-uxpaddon, craft-native gl and craft-plugin-bridge (their ffi modules only), ext-wfp and craft-helper-svc. cargo xtask unsafe-policy fails when a crate overrides unsafe_code without a row, when a row's modules hold no unsafe, or when unsafe appears outside a row's modules. The task that creates each listed crate sets its [lints] to match the row; a new FFI crate adds its row in the task that creates it. The C12 gate of T-cmd-21 reads this file.",
+   "accept": [
+    "cargo run -p xtask -- unsafe-policy passes on the current tree",
+    "red fixtures fail: override_without_row, unsafe_outside_row_modules",
+    "unsafe.toml lists every row named in the goal with repo, modules, level and target",
+    "lcargo test -p xtask unsafe_policy"
+   ],
+   "notes": "Foundation (d), wave 0.",
+   "area": "cmd",
+   "status": "todo",
+   "cmp": [],
+   "tst": [],
+   "deps": []
+  },
+  {
+   "id": "T-cmd-01-command-crate-schema",
+   "title": "craft-command crate with ParamSchema moved in from VectorCraft apischema",
+   "area": "cmd",
+   "repo": "craft-libs",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/craft-command/Cargo.toml",
+    "crates/craft-command/src/lib.rs",
+    "crates/craft-command/src/schema/**",
+    "crates/craft-command/tests/schema.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-craft-command-types",
+    "CON-COM-param-name-rule@1",
+    "DEC-COM-craft-libs-patch-table",
+    "DEC-COM-no-comments-deterministic-tests"
+   ],
+   "deps": [
+    "T-cmd-00-ws0-briefing-r30",
+    "T-uigpu-02-craft-libs-framework-base"
+   ],
+   "size": "L",
+   "goal": "Create craft-libs/crates/craft-command (package craft-command) and move vectorcraft/crates/apischema (lib.rs 945, conformance.rs 174, tests.rs 566 lines) into src/schema with its validator, params text writer, JSON Schema 2020-12 output and hash. Extend the type set to the full ParamSchema of CON-COM-param-name-rule@1 (Bool, Int, Num{unit}, Str{max, public}, Enum, Id, Ids, Target, Targets, Point, Rect, Matrix, Color, Time, Range, Object, Array, Path(Read|Write|Folder), Url{remote}, Endpoint, Secret, Script, Image, Bytes, Font, Handle(kind)). Doc comments from apischema are dropped in favour of test names; Secret and Endpoint carry a redaction flag used later by events and MCP output.",
+   "accept": [
+    "all 566 lines of apischema tests ported as craft-command tests and passing",
+    "new tests: schema_secret_and_endpoint_are_redacted_in_shown_values, schema_font_accepts_family_face_handle_and_doc_ref, schema_path_folder_rejects_file_handle, schema_hash_stable_across_param_order",
+    "craft-command = { path = \"crates/craft-command\" } added to [workspace.dependencies]",
+    "lcargo test -p craft-command (run in craft-libs)",
+    "lcargo clippy -p craft-command -- -D warnings",
+    "0 code comments in crates/craft-command"
+   ]
+  },
+  {
+   "id": "T-cmd-02-meta-cost",
+   "title": "Meta, effect enums, Meta::UNDECLARED and the cost model",
+   "area": "cmd",
+   "repo": "craft-libs",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/craft-command/Cargo.toml",
+    "crates/craft-command/src/lib.rs",
+    "crates/craft-command/src/meta.rs",
+    "crates/craft-command/src/cost.rs",
+    "crates/craft-command/src/cost/**",
+    "crates/craft-command/tests/meta.rs",
+    "crates/craft-command/tests/cost.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-command-meta@1",
+    "CON-COM-cost-model@1",
+    "CON-COM-craft-command-types",
+    "CON-SEC-exposure-rules@2"
+   ],
+   "deps": [
+    "T-cmd-01-command-crate-schema"
+   ],
+   "size": "M",
+   "goal": "Add Meta with every field of CON-COM-command-meta@1 (effects, scope, undo, run, cost, mem, mem_spill, destructive, params, result, interaction, pref_group, pref_kind, canonical, dispatch, interceptable, overridable, pure, since, deprecated) and the enums Effect (DocRead..RemoteRefWrite, Net-free set plus the excluded network effects), PathSource, LifecycleKind, HistoryKind, Scope, Undo, RunMode, Cost, TermKind, Destructive, Interaction, Dispatch, PrefKind. Meta::check() is the one authority for the static invariants (interceptable/overridable bans, pure commands declare no Session/UI/sink/job effects, non-Const cost implies Runner::Doc, Session runner is Const). cost.rs owns Cost, DocSize, estimate_ns, heavy() and the least-squares calibrate fitter plus the meta_cost.rs writer used by app xtasks.",
+   "accept": [
+    "tests: meta_undeclared_is_the_only_placeholder, interceptable_refused_on_view_selection_nudge_tool, overridable_refused_on_lifecycle_save_close_and_stop_all, pure_meta_with_session_effect_fails_check, non_const_cost_requires_doc_runner",
+    "tests: per_pixel_scales_by_bytes_per_pixel_over_4, heavy_uses_max_of_estimate_and_ema, scaled_terms_linear_square_output_pixels, calibrate_recovers_k_within_1_percent_on_synthetic_samples, meta_cost_writer_output_is_stable",
+    "lcargo test -p craft-command (run in craft-libs)",
+    "lcargo clippy -p craft-command -- -D warnings"
+   ]
+  },
+  {
+   "id": "T-cmd-03-never-origin-authorization",
+   "title": "Never N1..N7, Origin and Authorization carried by value",
+   "area": "cmd",
+   "repo": "craft-libs",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/craft-command/Cargo.toml",
+    "crates/craft-command/src/lib.rs",
+    "crates/craft-command/src/never.rs",
+    "crates/craft-command/src/origin.rs",
+    "crates/craft-command/src/spawn.rs",
+    "crates/craft-command/src/sink/mod.rs",
+    "crates/craft-command/tests/origin.rs",
+    "crates/craft-command/tests/never.rs"
+   ],
+   "cmp": [
+    "CMP-SEC-craft-command-never",
+    "CMP-SEC-craft-command-origin"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-SEC-never-list@1",
+    "CON-SEC-origin-model@1",
+    "CON-SEC-authorization@1",
+    "CON-COM-origin-sink@1",
+    "OP-COM-session-execute-with",
+    "PERM-COM-authorization",
+    "PERM-SEC-n1",
+    "PERM-SEC-n2",
+    "PERM-SEC-n3",
+    "PERM-SEC-n4",
+    "PERM-SEC-n5",
+    "PERM-SEC-n6",
+    "PERM-SEC-n7"
+   ],
+   "deps": [
+    "T-cmd-02-meta-cost"
+   ],
+   "size": "M",
+   "goal": "never.rs holds Never { N1..N7 } with exactly one reason() and one instead() per variant. origin.rs defines Origin (User, Agent, Cli, Plugin, Peer, Host), Input (Hardware, Automation(origin)), PluginCall, Via, EventCause, Context and Authorization (origin, EffectMask, ScopeToken, FileAuthority) as a cheap Clone value (Arc inner, no allocation on clone); Authorization::user(input) and ::agent(id) are public, the plugin constructor and Input::Hardware are behind the 'mint' and 'input' cargo features that only ext-runtime::gate and the input layer enable (checked later by C13). spawn.rs provides spawn_with_origin and a rayon-scope helper that move the Authorization into the closure; sink/mod.rs declares the sink trait surface only. This is the type that replaces PhotoCraft's RENDER_AUTHORIZATION thread-local (engine/src/jobs.rs:43-83), EffectCraft plugins/src/contract.rs:21 and runtime.rs:159 thread-locals and FigCraft's Session.origin/mask; the app areas delete those.",
+   "accept": [
+    "tests: every_never_has_one_reason_and_one_instead, plugin_authorization_cannot_widen_mask, authorization_clone_allocates_zero_bytes (counting global allocator), nested_execute_carry_under_50ns (criterion-free timing test, reference machine, ignored on CI debug), spawn_with_origin_keeps_plugin_origin_on_worker_thread, via_chain_records_plugin_hops",
+    "compile check: craft-command without feature 'mint' exposes no plugin Authorization constructor (tests/origin.rs uses cfg-gated test)",
+    "lcargo test -p craft-command (run in craft-libs)",
+    "lcargo clippy -p craft-command --all-features -- -D warnings"
+   ]
+  },
+  {
+   "id": "T-cmd-04-registry-cmd-macro",
+   "title": "Registry trait, CommandSpec, Runner and cmd! macro",
+   "area": "cmd",
+   "repo": "craft-libs",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/craft-command/Cargo.toml",
+    "crates/craft-command/src/lib.rs",
+    "crates/craft-command/src/registry.rs",
+    "crates/craft-command/src/macros.rs",
+    "crates/craft-command/tests/registry.rs",
+    "crates/craft-command/tests/ui/**"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-command-meta@1",
+    "CON-COM-craft-command-types",
+    "OP-COM-session-execute-with",
+    "DEC-COM-undeclared-commands-zero"
+   ],
+   "deps": [
+    "T-cmd-03-never-origin-authorization"
+   ],
+   "size": "M",
+   "goal": "Add the generic CommandSpec<S, D> (id, label, menu, shortcuts, enabled, Meta, Runner::Doc(fn) or Runner::Session(fn)) and the Registry trait (iter, get, meta, execute_with(&Authorization, id, params)) that CraftApp::registry returns. One cmd! macro (and query! form) replaces the per-app macros in effectcraft/crates/engine/src/cmd.rs:124-160, photocraft/crates/engine/src/cmd.rs:51 and filters_ext.rs:699 and figcraft's CommandSpec; it refuses to compile without a Meta argument, Meta::UNDECLARED being the only placeholder. Registry::problems() runs Meta::check over every command and reports duplicate ids.",
+   "accept": [
+    "trybuild compile-fail tests under tests/ui: cmd_without_meta_fails, query_without_meta_fails",
+    "tests: registry_problems_reports_duplicate_ids_and_meta_violations, execute_with_passes_authorization_by_value, undeclared_count_matches_census_fixture",
+    "lcargo test -p craft-command (run in craft-libs)"
+   ]
+  },
+  {
+   "id": "T-cmd-05-exposure",
+   "title": "exposure(): the 14-rule first-match table",
+   "area": "cmd",
+   "repo": "craft-libs",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/craft-command/Cargo.toml",
+    "crates/craft-command/src/lib.rs",
+    "crates/craft-command/src/exposure.rs",
+    "crates/craft-command/src/exposure/**",
+    "crates/craft-command/tests/exposure_props.rs",
+    "crates/craft-command/tests/exposure_rules.rs"
+   ],
+   "cmp": [
+    "CMP-SEC-craft-command-meta"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-SEC-exposure-rules@2",
+    "CON-COM-command-meta@1",
+    "PERM-SEC-n1",
+    "PERM-SEC-n6",
+    "QAS-SEC-no-network-path",
+    "CON-PC-print-sink"
+   ],
+   "deps": [
+    "T-cmd-04-registry-cmd-macro"
+   ],
+   "size": "M",
+   "goal": "exposure(meta) is a pure function returning Exposure::{Exposed(Derived), AgentOnly, Excluded(Network), Never(N#)} through the 14 ordered rules of exposure-rules@2; it is never stored. Derived is a typed permission key (family, verb, qualifier) whose string form is parsed by ext-core's vocabulary in C20, so craft-command does not own a second vocabulary. This replaces PhotoCraft authorize_engine_command (automation/src/workspace.rs:625) and EffectCraft's 954-line hand list in automation/src/confine.rs; the PC and EC areas delete those once their commands carry Meta.",
+   "accept": [
+    "one test per rule: rule_01_undeclared_agent_only .. rule_14_otherwise_exposed, each with a command that matches only that rule",
+    "C6 property test exposure_first_match_over_all_effect_combinations (proptest, fixed seed) asserting: Net/NetConfig/RemoteRefWrite/Endpoint never Exposed, N1 for PluginMgmt grants/trust/AgentControl/protected PrefsWrite, mailto/http/https Url derives ui.open_url only",
+    "test: print_params_named_server_endpoint_uri_are_excluded_minus_9",
+    "lcargo test -p craft-command (run in craft-libs)"
+   ]
+  },
+  {
+   "id": "T-cmd-06-lock-mcp-generators",
+   "title": "api.lock.json, widening log, compatibility diff and MCP schema generators",
+   "area": "cmd",
+   "repo": "craft-libs",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/craft-command/Cargo.toml",
+    "crates/craft-command/src/lib.rs",
+    "crates/craft-command/src/lock/**",
+    "crates/craft-command/src/mcp.rs",
+    "crates/craft-command/tests/lock.rs",
+    "crates/craft-command/tests/mcp.rs",
+    "crates/craft-command/tests/fixtures/locks/**"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-lock-files@1",
+    "CON-COM-param-name-rule@1",
+    "CON-SEC-exposure-rules@2",
+    "CON-COM-craft-command-types"
+   ],
+   "deps": [
+    "T-cmd-05-exposure"
+   ],
+   "size": "L",
+   "goal": "lock/ generates api.lock.json from any Registry (id, canonical op, schema hashes, derived permissions, exposure, pure, interceptable, since, deprecated), with lock::verify for C1 drift, lock::widenings(base, head) plus api-widening.log parsing for C2, lock::compat for C7 (schema change needs an API-level bump, removal needs two deprecation levels) and a CODEOWNERS reader. lock/param_names.rs is the only home of the parameter-name rule (segments token, secret, password, key, url, host, server, port, socket, endpoint split at _ - . and camel boundaries). mcp.rs emits MCP tool definitions from ParamSchema and Meta (readOnly from pure, destructive hint, Secret writeOnly), replacing EffectCraft engine/src/cmd/schema.rs params_schema (119 lines), VectorCraft engine/src/cmd/apiref.rs schema output and the FigCraft equivalent, which those areas delete.",
+   "accept": [
+    "tests: lock_is_byte_stable_across_registry_order, verify_fails_on_exposure_drift, widening_without_log_line_fails, weaker_permission_counts_as_widening, compat_schema_change_without_level_bump_fails, compat_remove_without_two_deprecations_fails, param_name_rule_flags_api_key_and_serverUrl_str, param_name_rule_ignores_non_str, codeowners_names_owner_for_lock_paths",
+    "test: mcp_tools_validate_with_craft_mcp_server_schema (dev-dependency craft-mcp-server)",
+    "lcargo test -p craft-command (run in craft-libs)"
+   ]
+  },
+  {
+   "id": "T-cmd-07-meta-draft",
+   "title": "Census-driven Meta draft generator and craft-command CLI",
+   "area": "cmd",
+   "repo": "craft-libs",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/craft-command/Cargo.toml",
+    "crates/craft-command/src/lib.rs",
+    "crates/craft-command/src/draft/**",
+    "crates/craft-command/src/bin/**",
+    "crates/craft-command/tests/draft.rs",
+    "crates/craft-command/tests/drafts/**",
+    "crates/craft-command/tests/fixtures/census/**"
+   ],
+   "cmp": [
+    "CMP-COM-craft-command",
+    "CMP-PC-craft-command-backfill"
+   ],
+   "tst": [
+    "TST-COM-ws1-meta-draft"
+   ],
+   "refs": [
+    "CON-COM-command-meta@1",
+    "CON-COM-param-name-rule@1",
+    "DEC-COM-undeclared-commands-zero"
+   ],
+   "deps": [
+    "T-cmd-06-lock-mcp-generators"
+   ],
+   "size": "M",
+   "goal": "draft/ reads census/<app>.csv (columns app,id,namespace,...,cls,flags,source,ctor from architecture-2026-11-18/census) and the params doc strings and writes Meta drafts as Rust source per module, typing secret-ish parameters as Secret/Endpoint/Url so the lock generator accepts them. The craft-command binary exposes meta-draft, lock (generate/verify), clippy-config and cost-calibrate subcommands; PhotoCraft's 'craft-command backfill' and FigCraft's 'cargo xtask meta-draft' (CMP-PC-craft-command-backfill, CMP-FC-xtask-meta-draft) become thin callers of this library, so there is one drafting authority.",
+   "accept": [
+    "fixture census subsets (40 rows each) for effectcraft, photocraft, figcraft under tests/fixtures/census; generated drafts committed under tests/drafts and compiled as integration tests",
+    "tests: drafts_regenerate_byte_identical, drafts_compile_for_three_apps, draft_types_server_url_token_as_endpoint_url_secret, draft_marks_query_rows_pure",
+    "craft-command meta-draft --app effectcraft --census <full census> runs over all 757 rows with 0 parse errors (lcargo run -p craft-command --bin craft-command -- meta-draft ...)",
+    "lcargo test -p craft-command (run in craft-libs)",
+    "craft-command backfill --apply on a fixture tree rewrites cmd!, spec!, filter_cmd!, section!, key_cmd! invocations and CommandSpec literals idempotently (absorbed from T-pc-02)"
+   ],
+   "notes": "Dedupe: the one drafting and backfill implementation; T-pc-02 removed, T-fc-01 and T-ec-01 call it."
+  },
+  {
+   "id": "T-cmd-08-sink-core-mock",
+   "title": "sink::check, refusals, held post-commit writes and mock sinks",
+   "area": "cmd",
+   "repo": "craft-libs",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/craft-command/Cargo.toml",
+    "crates/craft-command/src/lib.rs",
+    "crates/craft-command/src/sink/mod.rs",
+    "crates/craft-command/src/sink/check.rs",
+    "crates/craft-command/src/sink/mock.rs",
+    "crates/craft-command/tests/sink_core.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-origin-sink@1",
+    "CON-SEC-sink-set@1",
+    "CON-SEC-family-enforcement@1",
+    "CON-SEC-authorization@1"
+   ],
+   "deps": [
+    "T-cmd-07-meta-draft"
+   ],
+   "size": "M",
+   "goal": "sink::check(&Authorization, Effect, target) is the single choke point every sink module calls; it returns typed refusals carrying the platform error codes (-2 needs, -3 scope with output identical to absent, -9 Network, Never(N#)). Post-commit writers take the transaction's Authorization by value, and writes the mask does not cover are held for the next user-originated commit. sink::mock provides recording mock sinks and assert_plugin_origin_refused used by the C3 gate and by app tests.",
+   "accept": [
+    "tests: check_refuses_effect_outside_mask_minus_2, out_of_scope_refusal_is_byte_identical_to_absent, net_effect_refused_minus_9, held_write_flushes_on_next_user_commit, mock_sink_records_origin_and_fails_on_plugin_origin",
+    "lcargo test -p craft-command (run in craft-libs)"
+   ]
+  },
+  {
+   "id": "T-cmd-09-sink-fs-authority",
+   "title": "sink::fs FileAuthority resolution and N3/persist refusal",
+   "area": "cmd",
+   "repo": "craft-libs",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/craft-command/Cargo.toml",
+    "crates/craft-command/src/lib.rs",
+    "crates/craft-command/src/sink/fs/mod.rs",
+    "crates/craft-command/src/sink/fs/authority.rs",
+    "crates/craft-command/src/sink/fs/policy.rs",
+    "crates/craft-command/tests/sink_fs_authority.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-file-access",
+    "CON-SEC-sink-set@1",
+    "PERM-SEC-n3",
+    "CON-SEC-family-enforcement@1"
+   ],
+   "deps": [
+    "T-cmd-08-sink-core-mock"
+   ],
+   "size": "M",
+   "goal": "FileAuthority::allows(path, mode) resolves handles from files.pick, persisted folder handles, root grants files.read|write:<known|home|any> and, with files.paths, path strings. The refused set (N3 host state and persist::paths()) and the BROWSER_LIKE/EXECUTABLE lists are supplied by the gate when it mints the authority from ext-core, so craft-libs never depends on craft-extensions. This becomes the one FileAuthority implementation that FigCraft's file_access roots and EffectCraft's ConfinedServices/ConfinedFootage call instead of their own path checks.",
+   "accept": [
+    "tests: handle_grants_only_that_file, folder_handle_covers_descendants_only, known_home_any_roots_resolve_per_os, persist_paths_refused_for_write_even_with_files_write_any (O5), n3_paths_refused, paths_string_needs_files_paths, f5_paths_redacted_in_refusal",
+    "lcargo test -p craft-command (run in craft-libs)"
+   ]
+  },
+  {
+   "id": "T-cmd-10-sink-fs-hardened-io",
+   "title": "sink::fs hardened open, quarantine stamping and trash",
+   "area": "cmd",
+   "repo": "craft-libs",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/craft-command/Cargo.toml",
+    "crates/craft-command/src/lib.rs",
+    "crates/craft-command/src/sink/fs/mod.rs",
+    "crates/craft-command/src/sink/fs/open.rs",
+    "crates/craft-command/src/sink/fs/open_linux.rs",
+    "crates/craft-command/src/sink/fs/open_macos.rs",
+    "crates/craft-command/src/sink/fs/open_windows.rs",
+    "crates/craft-command/src/sink/fs/quarantine.rs",
+    "crates/craft-command/src/sink/fs/trash.rs",
+    "crates/craft-command/tests/sink_fs_io.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-file-access",
+    "CON-SEC-sink-set@1"
+   ],
+   "deps": [
+    "T-cmd-09-sink-fs-authority",
+    "T-cmd-F7-unsafe-exemptions"
+   ],
+   "size": "L",
+   "goal": "Implement the per-OS path walk: openat2 RESOLVE_BENEATH|RESOLVE_NO_MAGICLINKS on Linux (rustix), O_NOFOLLOW_ANY plus realpath re-check on macOS, FILE_FLAG_OPEN_REPARSE_POINT with final-path check on Windows (windows-sys). Every plugin-created file gets com.apple.quarantine agent 'ArtCraft plugin {id}', Zone.Identifier ZoneId=3 or mode 0644, and no op sets an execute bit; deletes go to the trash by default. craft-libs forbids unsafe_code workspace-wide, so the Windows final-path module carries the only crate-level exemption and is listed for C12.",
+   "accept": [
+    "tests: f1_symlink_escape_refused, f2_rename_race_refused (1000 iterations, seeded), f3_delete_goes_to_trash, quarantine_xattr_written_on_macos, created_file_mode_0644_no_exec_bit",
+    "Mac-only targeted run: lcargo test -p craft-command sink_fs_io; Linux and Windows variants run in the CI task T-cmd-16",
+    "lcargo test -p craft-command (run in craft-libs)"
+   ]
+  },
+  {
+   "id": "T-cmd-11-sink-fs-folder-handles",
+   "title": "Persisted folder handles: security-scoped bookmarks and inode handles",
+   "area": "cmd",
+   "repo": "craft-libs",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/craft-command/Cargo.toml",
+    "crates/craft-command/src/lib.rs",
+    "crates/craft-command/src/sink/fs/mod.rs",
+    "crates/craft-command/src/sink/fs/handles.rs",
+    "crates/craft-command/src/sink/fs/bookmark_macos.rs",
+    "crates/craft-command/tests/sink_fs_handles.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-file-access"
+   ],
+   "deps": [
+    "T-cmd-10-sink-fs-hardened-io"
+   ],
+   "size": "M",
+   "goal": "Folder handles persist as security-scoped bookmarks on macOS (objc2-foundation NSURL bookmark data) and as path plus inode/file-id elsewhere; a handle whose target was replaced resolves to refusal, and revocation kills every derived handle immediately. Handles serialize to the grant store format the runtime keeps.",
+   "accept": [
+    "tests: bookmark_round_trip_after_rename_on_macos, inode_mismatch_refuses_replaced_folder, revoke_kills_open_and_persisted_handles, handle_serialization_is_stable",
+    "lcargo test -p craft-command (run in craft-libs)"
+   ]
+  },
+  {
+   "id": "T-cmd-12-sink-process-clipboard-prefs",
+   "title": "sink::process, sink::clipboard, sink::prefs",
+   "area": "cmd",
+   "repo": "craft-libs",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/craft-command/Cargo.toml",
+    "crates/craft-command/src/lib.rs",
+    "crates/craft-command/src/sink/mod.rs",
+    "crates/craft-command/src/sink/process.rs",
+    "crates/craft-command/src/sink/clipboard.rs",
+    "crates/craft-command/src/sink/clipboard/**",
+    "crates/craft-command/src/sink/prefs.rs",
+    "crates/craft-command/tests/sink_process.rs",
+    "crates/craft-command/tests/sink_clipboard.rs",
+    "crates/craft-command/tests/sink_prefs.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-SEC-sink-set@1",
+    "CON-SEC-exposure-rules@2",
+    "PERM-SEC-n1"
+   ],
+   "deps": [
+    "T-cmd-11-sink-fs-folder-handles"
+   ],
+   "size": "L",
+   "goal": "sink::process admits only declared helpers, identity-pinned by digest, whose confinement equals the declaration, and launches through a Spawner trait the broker implements (craft-sandbox-launch). sink::clipboard applies context and gesture rules for read, write and monitor, any MIME type or UTI, a 256 MiB cap and treats craft/<app>-native as untrusted; the arboard backend sits behind an 'os' feature. sink::prefs requires app.preferences:<group> and refuses decision-8 protected and secret groups with Never(N1).",
+   "accept": [
+    "tests: undeclared_process_refused, digest_mismatch_refused, confinement_wider_than_declaration_refused, clipboard_read_without_gesture_refused_in_timer_context, clipboard_256mib_cap, any_uti_round_trips_through_mock_backend, protected_pref_group_never_n1",
+    "lcargo test -p craft-command (run in craft-libs)"
+   ]
+  },
+  {
+   "id": "T-cmd-13-sink-host-surfaces",
+   "title": "sink::history, plugins, ui, url, devices, capture, fonts, print, models",
+   "area": "cmd",
+   "repo": "craft-libs",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/craft-command/Cargo.toml",
+    "crates/craft-command/src/lib.rs",
+    "crates/craft-command/src/sink/mod.rs",
+    "crates/craft-command/src/sink/history.rs",
+    "crates/craft-command/src/sink/plugins.rs",
+    "crates/craft-command/src/sink/ui.rs",
+    "crates/craft-command/src/sink/url.rs",
+    "crates/craft-command/src/sink/devices.rs",
+    "crates/craft-command/src/sink/capture.rs",
+    "crates/craft-command/src/sink/fonts.rs",
+    "crates/craft-command/src/sink/print.rs",
+    "crates/craft-command/src/sink/models.rs",
+    "crates/craft-command/tests/sink_surfaces.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-SEC-sink-set@1",
+    "CON-SEC-exposure-rules@2",
+    "CON-PC-print-sink",
+    "PERM-SEC-n4",
+    "PERM-SEC-n6",
+    "CON-SEC-media-references@1"
+   ],
+   "deps": [
+    "T-cmd-12-sink-process-clipboard-prefs"
+   ],
+   "size": "L",
+   "goal": "Nine thin sink modules, each one function per effect taking &Authorization: history (history.control:navigate or :snapshot as rule 5 derives), plugins (plugins.*, never grant writes), ui (ui.window:*, app.windows, app.ui.automate, never trust surfaces), url (https/http/mailto to the browser on a gesture with the address sheet; file: only with empty or localhost host), devices (chooser record; CDC-NCM, RNDIS, vendor network adapters and network MIDI -9), capture, fonts (activate/system), print (OS queue id, preset or dialog; server/endpoint/URI params -9; CUPS_SERVER unwritable) and models (install from package or picked file only). App code adapts only its I/O types to these traits.",
+   "accept": [
+    "one refusal and one success test per module (18 tests), plus: url_remote_without_gesture_refused, usb_network_adapter_refused_minus_9_network_usb, print_queue_list_under_50ms_with_mock, cups_server_key_unwritable",
+    "lcargo test -p craft-command (run in craft-libs)"
+   ]
+  },
+  {
+   "id": "T-cmd-14-sink-collab-net",
+   "title": "sink::collab live-write gating and sink::net refusal",
+   "area": "cmd",
+   "repo": "craft-libs",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/craft-command/Cargo.toml",
+    "crates/craft-command/src/lib.rs",
+    "crates/craft-command/src/sink/mod.rs",
+    "crates/craft-command/src/sink/collab.rs",
+    "crates/craft-command/src/sink/net.rs",
+    "crates/craft-command/tests/sink_collab_net.rs"
+   ],
+   "cmp": [
+    "CMP-COM-craft-command-sinks"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-collab-live-write@1",
+    "QAS-SEC-no-network-path",
+    "PERM-SEC-n6",
+    "CON-SEC-sink-set@1",
+    "CON-COM-origin-sink@1"
+   ],
+   "deps": [
+    "T-cmd-13-sink-host-surfaces"
+   ],
+   "size": "M",
+   "goal": "sink::collab rolls back an ungranted plugin batch on a live document, keeps presence PresenceMode::LocalOnly without collab.presence in a gesture, and accepts widget.state.set/widget.clone only under the declared-permission exemption. sink::net refuses Origin::Plugin and any origin whose Via chain contains a plugin, leaving only host-owned channels (store, catalogue, collab sync, licensing ip-relay). This completes the sink set: every effect family now has exactly one sink module.",
+   "accept": [
+    "tests: ungranted_plugin_batch_rolled_back, presence_local_only_without_permission, widget_state_exemption_lost_with_any_other_permission, net_refuses_plugin_origin, net_refuses_user_origin_with_plugin_in_via_chain, net_allows_host_catalogue_channel",
+    "test sink_set_covers_every_effect: each Effect variant maps to exactly one sink function",
+    "lcargo test -p craft-command (run in craft-libs)"
+   ]
+  },
+  {
+   "id": "T-cmd-15-clippy-sinks-ci",
+   "title": "clippy-sinks.toml, merged clippy config and craft-libs CI for the new crates",
+   "area": "cmd",
+   "repo": "craft-libs",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/craft-command/Cargo.toml",
+    "crates/craft-command/src/lib.rs",
+    "clippy-sinks.toml",
+    "crates/craft-command/src/clippy.rs",
+    "crates/craft-command/tests/clippy_sinks.rs",
+    ".github/workflows/craft-command.yml"
+   ],
+   "cmp": [
+    "CMP-SEC-clippy-sinks"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-SEC-sink-set@1",
+    "DEC-COM-ci-capacity-plan",
+    "DEC-COM-commit-rules"
+   ],
+   "deps": [
+    "T-cmd-14-sink-collab-net",
+    "T-cmd-17-preserve-formats"
+   ],
+   "size": "M",
+   "goal": "clippy-sinks.toml is the one ban list: disallowed-methods for std::fs, std::process::Command, arboard, preference store writers, socket constructors and media URL entry points, plus disallowed-macros thread_local and task_local for engine crates. Clippy has no include directive, so craft_command::clippy merges an app's own clippy.toml with this list into a generated CLIPPY_CONF_DIR (base and engine profiles) used by C13 and by 'craft-command clippy-config'. The craft-command.yml workflow runs fmt, clippy and tests of craft-command and craft-preserve on Ubuntu, Windows and macOS plus a wasm32 check of craft-preserve, path-filtered, so sink::fs per-OS code is exercised in CI.",
+   "accept": [
+    "tests: every_banned_path_has_a_sink_function, merged_config_keeps_app_entries_and_adds_bans, engine_profile_adds_thread_local_and_task_local, only_sink_modules_allow_disallowed_methods (source scan of craft-command)",
+    "lcargo clippy -p craft-command -- -D warnings with CLIPPY_CONF_DIR from 'craft-command clippy-config --repo .' passes",
+    "workflow file parses (python3 -c yaml.safe_load) and uses concurrency per ref with cancel-in-progress",
+    "lcargo test -p craft-command (run in craft-libs)"
+   ]
+  },
+  {
+   "id": "T-cmd-16-preserve-core",
+   "title": "craft-preserve crate: unknown variants and fields kept byte-identically",
+   "area": "cmd",
+   "repo": "craft-libs",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/preserve/**"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-craft-command-types",
+    "DEC-COM-no-comments-deterministic-tests"
+   ],
+   "deps": [
+    "T-cmd-00-ws0-briefing-r30",
+    "T-cmd-14-sink-collab-net"
+   ],
+   "size": "M",
+   "goal": "New crate craft-libs/crates/preserve (package craft-preserve): Open<E> keeps an unknown enum variant as its raw JSON, Rest keeps unknown object fields in original order as raw bytes (serde_json RawValue), and the writer re-emits them byte-identically. It compiles on wasm32 and has no app dependency, so documents written by newer apps or by removed plugins survive a round trip.",
+   "accept": [
+    "tests: unknown_variant_round_trips_byte_identical, unknown_fields_keep_order_and_bytes, known_fields_edit_keeps_unknown_bytes, nested_unknown_inside_array_round_trips, proptest_random_json_objects_round_trip (fixed seed)",
+    "lcargo test -p craft-preserve",
+    "lcargo check -p craft-preserve --target wasm32-unknown-unknown"
+   ],
+   "notes": "Ordered after the craft-command chain (shared craft-libs Cargo.toml and Cargo.lock) instead of before it; nothing in T-cmd-01..14 uses craft-preserve."
+  },
+  {
+   "id": "T-cmd-17-preserve-formats",
+   "title": "Adopt craft-preserve in the EffectCraft, PhotoCraft and FigCraft formats",
+   "area": "cmd",
+   "repo": "craft-libs",
+   "paths": [
+    "Cargo.lock",
+    "crates/ecproj-format/**",
+    "crates/pcraft-format/**",
+    "crates/figcraft-format/**"
+   ],
+   "cmp": [
+    "CMP-COM-craft-preserve"
+   ],
+   "tst": [
+    "TST-COM-ws1-preserve-roundtrip"
+   ],
+   "refs": [
+    "CON-COM-lock-files@1"
+   ],
+   "deps": [
+    "T-cmd-16-preserve-core"
+   ],
+   "size": "M",
+   "goal": "Replace the flattened serde_json Map payloads in ecproj-format (lib.rs:104-107) and figcraft-format (lib.rs:319) with craft_preserve::Rest and make pcraft-format's manifest and layer records keep unknown fields and variants the same way. Fixtures from all three formats containing unknown plugin data, unknown layer kinds and unknown fields round-trip byte-identically, which is the document side of the hard cut of old plugins.",
+   "accept": [
+    "fixtures tests/fixtures/preserve/{ecproj,pcraft,figcraft}_unknown_*.json added in each crate",
+    "tests in each crate: unknown_plugin_data_round_trips_byte_identical, unknown_variant_round_trips_byte_identical",
+    "lcargo test -p craft-ecproj-format; lcargo test -p craft-pcraft-format; lcargo test -p craft-figcraft-format",
+    "lcargo check -p craft-ecproj-format --target wasm32-unknown-unknown"
+   ]
+  },
+  {
+   "id": "T-cmd-18-vectorcraft-apischema-cutover",
+   "title": "VectorCraft uses craft-command schemas; delete crates/apischema",
+   "area": "cmd",
+   "repo": "vectorcraft",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/apischema/**",
+    "crates/engine/Cargo.toml",
+    "crates/engine/src/cmd.rs",
+    "crates/engine/src/cmd/params.rs",
+    "crates/engine/src/cmd/views.rs",
+    "crates/engine/src/cmd/apiref.rs",
+    "crates/engine/src/schemas.rs",
+    "crates/ui-egui/Cargo.toml",
+    "crates/ui-egui/src/i18n/tests.rs",
+    "crates/mcp/Cargo.toml",
+    "crates/mcp/src/tests/conventions.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-COM-craft-libs-patch-table",
+    "DEC-COM-repo-layout-branches",
+    "CON-COM-craft-command-types"
+   ],
+   "deps": [
+    "T-cmd-06-lock-mcp-generators"
+   ],
+   "size": "M",
+   "goal": "On vectorcraft's plugin-beta branch (the checkout is on main today), add the [patch.\"https://github.com/storytold/craft-libs\"] table pointing craft-command at ../craft-libs/crates/craft-command, switch the 17 apischema use sites in engine, ui-egui and mcp to craft_command::schema and the MCP generator, and delete crates/apischema. Behaviour is unchanged because apischema's tests moved into craft-command in T-cmd-01.",
+   "accept": [
+    "rg 'apischema' vectorcraft/crates returns nothing; crates/apischema removed from the workspace",
+    "lcargo test -p vectorcraft-engine schemas; lcargo test -p vectorcraft-mcp conventions",
+    "lcargo clippy -p vectorcraft-engine -- -D warnings"
+   ]
+  },
+  {
+   "id": "T-cmd-19-conformance-scaffold",
+   "title": "ext-conformance crate, gate registry, CLI and meta/lock/comment/licence gates",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "deny.toml",
+    "xtask/Cargo.toml",
+    "xtask/src/main.rs",
+    "crates/ext-conformance/Cargo.toml",
+    "crates/ext-conformance/src/lib.rs",
+    "crates/ext-conformance/src/repos.rs",
+    "crates/ext-conformance/src/bin/**",
+    "crates/ext-conformance/src/gate/**",
+    "crates/ext-conformance/gates.toml",
+    "crates/ext-conformance/fixtures/red/c0/**",
+    "crates/ext-conformance/fixtures/red/c1/**",
+    "crates/ext-conformance/fixtures/red/c2/**",
+    "crates/ext-conformance/fixtures/red/c7/**",
+    "crates/ext-conformance/fixtures/red/c18/**",
+    "crates/ext-conformance/fixtures/red/c19/**",
+    "crates/ext-conformance/baselines/**",
+    "crates/ext-conformance/src/origin_carry.rs",
+    "crates/ext-conformance/src/lint/**"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-gate-c1",
+    "TST-COM-gate-c2",
+    "TST-COM-gate-c18",
+    "TST-COM-gate-c19"
+   ],
+   "refs": [
+    "DEC-COM-gate-order",
+    "CON-COM-lock-files@1",
+    "DEC-COM-mac-scoped-checks-only",
+    "DEC-COM-no-comments-deterministic-tests",
+    "DEC-COM-craft-libs-patch-table"
+   ],
+   "deps": [
+    "T-cmd-00-ws0-briefing-r30",
+    "T-cmd-06-lock-mcp-generators",
+    "T-rt-01-scaffold",
+    "T-iso-10-engine-quickjs"
+   ],
+   "size": "L",
+   "goal": "Create crates/ext-conformance (package craft-ext-conformance, binary craft-conformance) with a gate registry declaring all 25 gates C0-C24 and CUT1-CUT5, their milestone from gates.toml (DEC-COM-gate-order) and a red fixture each; every gate not yet built is a file under src/gate that reports Unbuilt and fails, and src/origin_carry.rs and src/lint/ start the same way, so later gate tasks each own only their own file. repos.rs discovers the fifteen siblings. Implement C0 (Meta ratchet against baselines/c0.json from each app's api.lock.json), C1 lock drift, C2 widening with api-widening.log and CODEOWNERS, C6 (runs the craft-command exposure property test), C7 compatibility, C18 (the comment counter moved out of xtask/src/main.rs, now over every sibling with per-repo baselines; 'cargo xtask comments' delegates) and C19 (cargo deny with deny.toml plus a Wasmtime supported-release check).",
+   "accept": [
+    "craft-conformance list prints 30 gates with milestone and status",
+    "tests: each of c0,c1,c2,c7,c18,c19 passes on a green fixture and fails on fixtures/red/<gate>; c0_ratchet_fails_when_undeclared_count_rises; unbuilt_gate_reports_failure",
+    "cargo xtask comments still passes (lcargo xtask comments)",
+    "lcargo test -p craft-ext-conformance (run in craft-extensions)",
+    "lcargo clippy -p craft-ext-conformance -- -D warnings"
+   ]
+  },
+  {
+   "id": "T-cmd-20-syn-lints-c13",
+   "title": "C13 banned methods, origin_carry and engine_txn syn lints",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-conformance/src/origin_carry.rs",
+    "crates/ext-conformance/src/lint/**",
+    "crates/ext-conformance/src/gate/c13_banned.rs",
+    "crates/ext-conformance/fixtures/red/c13/**",
+    "crates/ext-conformance/fixtures/red/origin_carry/**",
+    "crates/ext-conformance/fixtures/red/engine_txn/**"
+   ],
+   "cmp": [
+    "CMP-SEC-ext-conformance-origin-carry",
+    "CMP-SEC-ext-conformance"
+   ],
+   "tst": [
+    "TST-COM-gate-c13",
+    "TST-COM-no_engine_txn_outside_runtime"
+   ],
+   "refs": [
+    "CON-SEC-authorization@1",
+    "CON-SEC-origin-model@1",
+    "CON-SEC-sink-set@1",
+    "OP-COM-session-execute-with",
+    "PERM-COM-authorization"
+   ],
+   "deps": [
+    "T-cmd-19-conformance-scaffold",
+    "T-cmd-15-clippy-sinks-ci"
+   ],
+   "size": "L",
+   "goal": "origin_carry.rs is a syn walk over each app's engine crates that fails on any static, thread-local, task-local or Session field typed with Authorization, Origin, EffectMask, ScopeToken or FileAuthority, and on closures passed to spawn, rayon, job or UI queues that reach a sink or execute_with without moving an Authorization. lint/engine_txn.rs fails on restore/rollback/open_txn/begin_group/end_group/TxnHandle/plugin_txn items and history push/group/undo calls outside impl DocumentHost in adapter and plugin_host modules. C13 combines them with clippy run under the merged clippy-sinks config (engine profile for engine crates), ShmSlice outside ext-shm, and use of craft-command's 'mint'/'input' features outside ext-runtime and the input layer. This lint is the proof that PhotoCraft's RENDER_AUTHORIZATION and the EffectCraft/FigCraft origin thread-locals are gone; rt's CMP-SEC-ext-conformance names the same file and should reuse this task.",
+   "accept": [
+    "red fixtures fail: thread_local_authorization, static_origin, session_field_effect_mask, rayon_closure_without_move_reaches_sink, engine_txn_rollback_outside_document_host, mint_feature_enabled_by_app_crate, std_fs_outside_sink",
+    "green fixture passes: authorization_moved_into_job_closure",
+    "craft-conformance gate c13 --repo ../photocraft reports the current count (expected red until PC removes jobs.rs RENDER_AUTHORIZATION) without panicking",
+    "lcargo test -p craft-ext-conformance (run in craft-extensions)"
+   ],
+   "notes": "Dedupe: sole owner of ext-conformance origin_carry.rs (CMP-SEC-ext-conformance moved here from T-rt-43)."
+  },
+  {
+   "id": "T-cmd-21-dependency-gates",
+   "title": "C11 isolation, C12 unsafe, C23 sibling check and C24 single script engine",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-conformance/src/gate/c11_isolation.rs",
+    "crates/ext-conformance/src/gate/c12_unsafe.rs",
+    "crates/ext-conformance/src/gate/c23_siblings.rs",
+    "crates/ext-conformance/src/gate/c24_script_engine.rs",
+    "crates/ext-conformance/fixtures/red/c11/**",
+    "crates/ext-conformance/fixtures/red/c12/**",
+    "crates/ext-conformance/fixtures/red/c23/**",
+    "crates/ext-conformance/fixtures/red/c24/**"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-gate-c11",
+    "TST-COM-gate-c12"
+   ],
+   "refs": [
+    "DEC-COM-gate-order",
+    "DEC-COM-mac-scoped-checks-only"
+   ],
+   "deps": [
+    "T-cmd-19-conformance-scaffold",
+    "T-cmd-F7-unsafe-exemptions"
+   ],
+   "size": "M",
+   "goal": "Dependency and source gates over cargo metadata of every sibling: C11 (no cranelift in app crates, no allow-jit on apps, Wasmtime only in ext-engine and ext-worker, no plugin module on a web page main thread), C12 (no unsafe outside unsafe.toml, which lists every FFI component including craft-command's Windows fs module and macOS bookmarks, each naming its C14 fuzz or Miri target), C23 (on a change to a crate name or public path, list and in CI cargo check every path-dependent sibling and the egui fork consumers) and C24 (dependency tree plus engine-construction probe report one script engine per app).",
+   "accept": [
+    "each gate fails on its red fixture: cranelift_in_app_crate, unsafe_block_not_in_unsafe_toml, renamed_public_path_breaks_sibling, two_js_engines_in_app",
+    "craft-conformance gate c23 --dry-run prints the dependent siblings for craft-ext-core",
+    "unsafe.toml entries each name an existing fuzz or Miri target (checked by test unsafe_entries_name_targets once C14 lands; until then listed as Unbuilt)",
+    "lcargo test -p craft-ext-conformance (run in craft-extensions)"
+   ],
+   "notes": "unsafe.toml is created and owned by T-cmd-F7; C12 reads it and adds the block-level check."
+  },
+  {
+   "id": "T-cmd-22-table-gates",
+   "title": "C9 bindings, C10 risk, C14 fuzz table and C15 threat map",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    "threat-map.toml",
+    "fuzz-table.toml",
+    "crates/ext-conformance/src/gate/c9_bindings.rs",
+    "crates/ext-conformance/src/gate/c10_risk.rs",
+    "crates/ext-conformance/src/gate/c14_fuzz.rs",
+    "crates/ext-conformance/src/gate/c15_threats.rs",
+    "crates/ext-conformance/fixtures/red/c9/**",
+    "crates/ext-conformance/fixtures/red/c10/**",
+    "crates/ext-conformance/fixtures/red/c14/**",
+    "crates/ext-conformance/fixtures/red/c15/**"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-gate-c9",
+    "TST-COM-gate-c10",
+    "TST-COM-gate-c14",
+    "TST-COM-gate-c15"
+   ],
+   "refs": [
+    "CON-COM-lock-files@1",
+    "DEC-COM-gate-order"
+   ],
+   "deps": [
+    "T-cmd-21-dependency-gates",
+    "CMP-COM-ext-core",
+    "CMP-COM-ext-bindgen",
+    "CMP-COM-ext-core-limits"
+   ],
+   "size": "M",
+   "goal": "Table-driven gates: C9 runs ext-bindgen --check so generated SDKs equal the locks; C10 checks risk() is exhaustive over permissions and hooks with sentence, level and context mask; C14 checks fuzz-table.toml has a target for every plugin-reachable parser and LIMITS entry and that native parsers run only in helpers; C15 checks every threat id and security rule in threat-map.toml maps to an existing test name. threat-map.toml also carries the sandbox profiles C16 uses, so there is one threat source.",
+   "accept": [
+    "each gate fails on its red fixture: stale_binding, permission_without_risk_sentence, parser_without_fuzz_target, threat_without_test",
+    "test: unsafe_entries_name_targets (C12 cross-check) passes",
+    "lcargo test -p craft-ext-conformance (run in craft-extensions)"
+   ]
+  },
+  {
+   "id": "T-cmd-23-docs-generators-c20",
+   "title": "Never and context table generators and C20 vocabulary lint",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    "xtask/Cargo.toml",
+    "xtask/src/main.rs",
+    "xtask/src/docs.rs",
+    "docs/plugins/generated/**",
+    "scripts/check-plugin-docs.py",
+    "crates/ext-conformance/src/gate/c20_vocab.rs",
+    "crates/ext-conformance/fixtures/red/c20/**"
+   ],
+   "cmp": [
+    "CMP-SEC-craft-ext-docs",
+    "CMP-COM-ws0"
+   ],
+   "tst": [
+    "TST-COM-gate-c20",
+    "TST-COM-c20-minus-n-names",
+    "TST-SEC-q1b"
+   ],
+   "refs": [
+    "CON-SEC-generated-context-tables@1",
+    "CON-SEC-never-list@1",
+    "DEC-COM-no-comments-deterministic-tests"
+   ],
+   "deps": [
+    "T-cmd-19-conformance-scaffold",
+    "T-cmd-03-never-origin-authorization",
+    "CMP-SEC-ext-runtime-context",
+    "CMP-SEC-ext-core-permission",
+    "CMP-SEC-policy-build-defaults",
+    "CMP-EC-api-lock",
+    "T-pc-06-meta-mandatory-api-lock",
+    "T-fc-05-api-lock-costs-never"
+   ],
+   "size": "L",
+   "goal": "cargo xtask docs writes docs/plugins/generated/never.md from craft_command::Never, contexts.md and each app's entry-point mapping from ext-runtime's context table, and never-<app>.md for effectcraft, photocraft and figcraft from their api.lock.json; --check compares byte for byte. C20 lint-docs runs over docs and v2 documents: names parse against platform.lock.json, levels equal risk(), toml fragments parse (fragments starting [[contribution]] or [permissions] wrapped in a schema-3 header), budgets equal generated tables, D-ids known, test ids unique, minus_<n> test names agree with the asserted error, the BUILD_DEFAULTS snapshot equals the decision record, and the generated tables are fresh. The structural checks of scripts/check-plugin-docs.py move into C20 and the script is deleted, so docs have one checker.",
+   "accept": [
+    "cargo xtask docs --check passes; editing one never reason makes it fail",
+    "red fixtures fail: unknown_permission_name, level_differs_from_risk, minus_5_named_test_asserting_scope_violation, duplicate_test_id, unknown_d_id, hand_written_context_table",
+    "tests: toml_fragment_wrapped_in_schema3_header, never_tables_equal_docs_for_three_apps",
+    "lcargo test -p craft-ext-conformance (run in craft-extensions)",
+    "lcargo test -p xtask"
+   ]
+  },
+  {
+   "id": "T-cmd-24-conformance-harness",
+   "title": "conformance::run::<A>(), family registry, fixtures, counters and C8",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-conformance/Cargo.toml",
+    "crates/ext-conformance/src/lib.rs",
+    "crates/ext-conformance/src/run.rs",
+    "crates/ext-conformance/src/family/**",
+    "crates/ext-conformance/src/fixture.rs",
+    "crates/ext-conformance/src/seed.rs",
+    "crates/ext-conformance/src/counters.rs",
+    "crates/ext-conformance/src/document_host.rs",
+    "crates/ext-conformance/src/gate/c8_conformance.rs",
+    "crates/ext-conformance/fixtures/red/c8/**",
+    "crates/ext-conformance/fixtures/shared/**"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-gate-c8"
+   ],
+   "refs": [
+    "CON-COM-craft-command-types",
+    "DEC-COM-gate-order",
+    "DEC-COM-d-t"
+   ],
+   "deps": [
+    "T-cmd-19-conformance-scaffold",
+    "CMP-COM-ext-runtime",
+    "CMP-COM-craft-app-trait",
+    "CMP-COM-document-host",
+    "CMP-COM-mockhost"
+   ],
+   "size": "L",
+   "goal": "run::<A: CraftApp>() drives every conformance family against an adapter and MockHost, with seeded fixtures (100 MP image, 2,000-layer and 100k-node documents, generated deterministically), the PR counters (instructions, readbacks, copies, IPC, guest calls, compiles, allocations, vsync) and document_host::<A>() for DocumentHost semantics. The family registry lists all thirty families; unbuilt ones are files under src/family that fail as Unbuilt so C8 cannot pass early and each family task owns only its own file. Cargo.toml declares every dependency the families use so family tasks touch only their own files.",
+   "accept": [
+    "run::<MockApp>() over built families passes and reports Unbuilt for the rest",
+    "tests: fixtures_are_deterministic_per_seed, counters_compare_flags_any_logical_increase, document_host_suite_runs_on_mock, c8_fails_on_red_fixture",
+    "lcargo test -p craft-ext-conformance (run in craft-extensions)"
+   ]
+  },
+  {
+   "id": "T-cmd-25-family-gate-contexts",
+   "title": "Conformance families: Gate and Contexts",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-conformance/src/family/gate.rs",
+    "crates/ext-conformance/src/family/contexts.rs",
+    "crates/ext-conformance/fixtures/gate/**",
+    "crates/ext-conformance/fixtures/contexts/**"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-conformance-gate",
+    "TST-COM-conformance-contexts"
+   ],
+   "refs": [
+    "CON-COM-craft-command-types",
+    "DEC-COM-mac-scoped-checks-only"
+   ],
+   "deps": [
+    "T-cmd-24-conformance-harness",
+    "T-cmd-20-syn-lints-c13",
+    "CMP-COM-gate",
+    "CMP-SEC-ext-runtime-context"
+   ],
+   "size": "L",
+   "goal": "Gate family: -2 {needs}, -3 byte-identical to absent with unchanged hash, K1 context matrix, K3 gesture-only set refused in timer, event, agent and app.ui.automate contexts, E1 mask minting, E3 dispatch origin, E5 path derivation, E6 origin carry (with the origin_carry check), E7 open_url classification, LC1 relaunch allowlist, U11 zero sink::net calls, heavy commands off owner, pending entries -> AwaitingDecision. Contexts family (v2.3): K1/K3 regenerated from the reduced gesture-only set, K4b timer plugin limits, K1d, SB1, LIC1, VS1, fc_plugin_selection_not_broadcast, param_name_rule_all_locks.",
+   "accept": [
+    "every named case above is a test fn in family/gate.rs or family/contexts.rs and passes on MockApp",
+    "param_name_rule_all_locks runs over the three apps' api.lock.json",
+    "lcargo test -p craft-ext-conformance (run in craft-extensions)"
+   ]
+  },
+  {
+   "id": "T-cmd-26-family-network-plugins-agents-licensing",
+   "title": "Conformance families: Network, Plugins, Agents, Licensing",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-conformance/src/family/network.rs",
+    "crates/ext-conformance/src/family/plugins.rs",
+    "crates/ext-conformance/src/family/agents.rs",
+    "crates/ext-conformance/src/family/licensing.rs",
+    "crates/ext-conformance/fixtures/network/**",
+    "crates/ext-conformance/fixtures/plugins/**",
+    "crates/ext-conformance/fixtures/agents/**",
+    "crates/ext-conformance/fixtures/licensing/**"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-conformance-network",
+    "TST-COM-conformance-plugins",
+    "TST-COM-conformance-agents",
+    "TST-COM-conformance-licensing"
+   ],
+   "refs": [
+    "CON-COM-craft-command-types",
+    "DEC-COM-mac-scoped-checks-only"
+   ],
+   "deps": [
+    "T-cmd-24-conformance-harness",
+    "T-cmd-14-sink-collab-net",
+    "CMP-COM-gate",
+    "CMP-COM-runtime",
+    "CMP-SEC-ext-core-manifest",
+    "CMP-COM-ext-core-trust",
+    "CMP-COM-ext-broker"
+   ],
+   "size": "L",
+   "goal": "Network: C3b Endpoint keys -9, HREF1 zero lookups, X3 event redaction, D-MIDI-NET -9, suite_bus_round_trip zero IP sockets, plugins.requestInstall unknown id -3 with zero requests, no canary bytes in report and crash bundles. Plugins: plugins.run with own scope, PR1 {status} only, non-gesture caller cannot make selection.write succeed, invokable=false refused, undo label 'Target via Caller', VS1, NC1 native RPC zero-copy 4K. Agents: A4 agent.expose fails parse, one 'Let AI agents use' toggle per expose entry. Licensing: host.installId stable across reinstall, differs per vendor, identical across Wasm, JS and native helpers.",
+   "accept": [
+    "each named case is a test fn and passes on MockApp",
+    "network family counts IP sockets via the broker probe: 0",
+    "lcargo test -p craft-ext-conformance (run in craft-extensions)"
+   ]
+  },
+  {
+   "id": "T-cmd-27-family-transactions-documents",
+   "title": "Conformance families: Transactions, Documents, Canonical",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-conformance/src/family/transactions.rs",
+    "crates/ext-conformance/src/family/documents_txn.rs",
+    "crates/ext-conformance/src/family/documents.rs",
+    "crates/ext-conformance/src/family/canonical.rs",
+    "crates/ext-conformance/fixtures/transactions/**",
+    "crates/ext-conformance/fixtures/documents_txn/**",
+    "crates/ext-conformance/fixtures/documents/**",
+    "crates/ext-conformance/fixtures/canonical/**"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-conformance-transactions",
+    "TST-COM-conformance-documents-txn",
+    "TST-COM-conformance-documents",
+    "TST-COM-conformance-canonical"
+   ],
+   "refs": [
+    "CON-COM-craft-command-types",
+    "DEC-COM-mac-scoped-checks-only"
+   ],
+   "deps": [
+    "T-cmd-24-conformance-harness",
+    "T-cmd-17-preserve-formats",
+    "CMP-COM-txn",
+    "CMP-COM-document-host",
+    "CMP-COM-app-extensions"
+   ],
+   "size": "L",
+   "goal": "Transactions: rollback restores hash, commit adds exactly one step, app.batch rollback, user edits survive plugin abort, save during open txn writes committed revision, autosave never partial, rebase on moved head, touched equals structural diff, coalescing, edit_retries_stale_once through batch_completes_minimized. Documents and transactions v2.3: heavy batch commits while the user paints another layer (0 replays) and the overlapping twin (1 replay plus lease), layer flood cannot OOM, job pin spills, whatif previews leave no trace, pkg_open_template_one_step, crash_during_save_seeded, H4. Documents: byte-identical unknown plugin data via craft-preserve, durable output badge, derived determinism. Canonical: each provided op against shared fixtures, unsupported -8, pure ops equal on snapshot and session (also the C5 purity half).",
+   "accept": [
+    "each named case is a test fn and passes on MockApp",
+    "touched_equals_structural_diff runs over 1,000 seeded edits",
+    "lcargo test -p craft-ext-conformance (run in craft-extensions)"
+   ]
+  },
+  {
+   "id": "T-cmd-28-family-events-hooks-modal",
+   "title": "Conformance families: Events, Hooks, Modal",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-conformance/src/family/events.rs",
+    "crates/ext-conformance/src/family/hooks.rs",
+    "crates/ext-conformance/src/family/modal.rs",
+    "crates/ext-conformance/fixtures/events/**",
+    "crates/ext-conformance/fixtures/hooks/**",
+    "crates/ext-conformance/fixtures/modal/**"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-conformance-events",
+    "TST-COM-conformance-hooks",
+    "TST-COM-conformance-modal"
+   ],
+   "refs": [
+    "CON-COM-craft-command-types",
+    "DEC-COM-mac-scoped-checks-only"
+   ],
+   "deps": [
+    "T-cmd-24-conformance-harness",
+    "CMP-COM-events",
+    "CMP-COM-hooks",
+    "CMP-COM-owner-loop",
+    "CMP-SEC-ext-runtime-events"
+   ],
+   "size": "L",
+   "goal": "Events: host-side filter wakes only matching subscribers, truncation at 1,024 with re-read by revision, one event at gesture end, live=true at most 10 Hz, live=frame once per frame, ring overflow gives Resync, follow-up depth 1, provide_wakes_per_edit 0. Hooks: order, bypass items, fail-open, safe mode, before-save off the UI thread, intercepted commands queue and run unchanged at 50 ms, H1-H3, U5b per-point budgets, 10 interceptors delay paste at most 50 ms. Modal: 180 s scripted loop with heartbeat commits one undo step, Stop at 30 s, Cmd+Q rollback within 1 s, event promotion rules, progress frames, view.refresh within one frame.",
+   "accept": [
+    "each named case is a test fn and passes on MockApp with a virtual clock (no wall-clock sleeps)",
+    "lcargo test -p craft-ext-conformance (run in craft-extensions)"
+   ]
+  },
+  {
+   "id": "T-cmd-29-family-rails-scheduling-lifecycle-budgets",
+   "title": "Conformance families: Rails, Scheduling, Lifecycle, Budgets",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-conformance/src/family/rails.rs",
+    "crates/ext-conformance/src/family/scheduling.rs",
+    "crates/ext-conformance/src/family/lifecycle.rs",
+    "crates/ext-conformance/src/family/budgets.rs",
+    "crates/ext-conformance/fixtures/rails/**",
+    "crates/ext-conformance/fixtures/scheduling/**",
+    "crates/ext-conformance/fixtures/lifecycle/**",
+    "crates/ext-conformance/fixtures/budgets/**"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-conformance-rails",
+    "TST-COM-conformance-scheduling",
+    "TST-COM-conformance-lifecycle",
+    "TST-COM-conformance-budgets"
+   ],
+   "refs": [
+    "CON-COM-craft-command-types",
+    "DEC-COM-mac-scoped-checks-only"
+   ],
+   "deps": [
+    "T-cmd-24-conformance-harness",
+    "CMP-COM-rails",
+    "CMP-COM-job-board",
+    "CMP-COM-ext-manager",
+    "CMP-COM-ext-core-limits",
+    "CMP-COM-ext-runtime-gate-mem"
+   ],
+   "size": "L",
+   "goal": "Rails: stop_all_before_filters, crash_loop_starts_safe_mode, CRAFT_SAFE_MODE=1 zero instantiations. Scheduling: render_permit_reclaimed after SIGSTOP/SIGKILL/deadlock, audio_128_frames_under_load, one slow effect among 19 fast degrades only itself. Lifecycle: install, enable, update with widening hold, rollback, quarantine, revocation within 260 ms, uninstall, startup_reads_only_index, cold-start panels and documents, engine-bump recompiles. Budgets: budgets_not_overridden, B2 suite (100 synthetic plugins at maximum within global caps), upscale_6x_50mp_16gb, 100 MP durable output as spillable cache, floors, tiles_overdraw_bounded.",
+   "accept": [
+    "each named case is a test fn; timing cases assert counters on PR and wall clock only in the nightly profile",
+    "lcargo test -p craft-ext-conformance (run in craft-extensions)"
+   ]
+  },
+  {
+   "id": "T-cmd-30-family-files-clipboard-devices-input",
+   "title": "Conformance families: Files, Clipboard, Devices, Input",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-conformance/src/family/files.rs",
+    "crates/ext-conformance/src/family/clipboard.rs",
+    "crates/ext-conformance/src/family/devices.rs",
+    "crates/ext-conformance/src/family/input.rs",
+    "crates/ext-conformance/fixtures/files/**",
+    "crates/ext-conformance/fixtures/clipboard/**",
+    "crates/ext-conformance/fixtures/devices/**",
+    "crates/ext-conformance/fixtures/input/**"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-conformance-files",
+    "TST-COM-conformance-clipboard",
+    "TST-COM-conformance-devices",
+    "TST-COM-conformance-input-v23"
+   ],
+   "refs": [
+    "CON-COM-craft-command-types",
+    "DEC-COM-mac-scoped-checks-only"
+   ],
+   "deps": [
+    "T-cmd-24-conformance-harness",
+    "T-cmd-12-sink-process-clipboard-prefs",
+    "CMP-SEC-ext-runtime-broker",
+    "CMP-SEC-ext-runtime-broker-devices",
+    "CMP-COM-craft-sandbox-launch",
+    "CMP-COM-craft-input-monitor",
+    "T-uigpu-19-ui-fw-input-trust"
+   ],
+   "size": "L",
+   "goal": "Files and processes: F1 symlink escape, F2 rename race, F3 trash default, F4 protected host state under files.write:any, F5 path redaction, P1-P6, O5 persist paths refused to Wasm with files.write:any, O7 executable drag-out refused, packaged ffmpeg confined to one picked input and output. Clipboard: any MIME or UTI round trip, native formats parsed as untrusted, 256 MiB cap. Devices: MIDI CC at 1 kHz without drops, hotkey released on Stop-all, input.monitor needs L4, IM1. Input v2.3: pen pressure/tilt/twist coalesced with provisional stroke, full pointer metadata, wheel/magnify/rotate reach T2/T4/L4(c), pie HUD within one frame, ui.pick TargetRef, trust-UI events never delivered, D-USB-NET -9 NetworkUsb, D-DAEMON.",
+   "accept": [
+    "each named case is a test fn and passes on MockApp; F1/F2 run against the real sink::fs on the Mac",
+    "lcargo test -p craft-ext-conformance (run in craft-extensions)"
+   ]
+  },
+  {
+   "id": "T-cmd-31-family-gpu",
+   "title": "Conformance families: GPU and GPU v2.3",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-conformance/src/family/gpu.rs",
+    "crates/ext-conformance/src/family/gpu_v23.rs",
+    "crates/ext-conformance/fixtures/gpu/**",
+    "crates/ext-conformance/fixtures/gpu_v23/**"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-conformance-gpu",
+    "TST-COM-conformance-gpu-v23"
+   ],
+   "refs": [
+    "CON-COM-craft-command-types",
+    "DEC-COM-mac-scoped-checks-only"
+   ],
+   "deps": [
+    "T-cmd-24-conformance-harness",
+    "CMP-COM-ext-gpu",
+    "CMP-COM-craft-gpu",
+    "CMP-COM-craft-gpu-probe"
+   ],
+   "size": "L",
+   "goal": "GPU goldens on Metal and lavapipe, quotas, ember_10m_particles_declared_quota, gpu_cache_mesh_uploads_once, G3, G7/G7b device destroy recovery within 5 s, G8, G10 16384^2 RGBA16F, D1, plugin_gpu_error_stays_attributed, gpu_lost_delivered, G11 bundle replay, NNR1, wgpu feature declaration. v2.3: G12 resource kinds incl. BLAS/TLAS ray query, gpu_huge_loop_never_stalls_ui, frame_coherence, mixed_chain_3hop_1080p30, probe-compile crash strikes the package, startup_100_plugins compiles at most 32 digests eagerly.",
+   "accept": [
+    "golden images stored under fixtures/gpu with per-backend tolerance",
+    "Mac-only targeted run: lcargo test -p craft-ext-conformance family_gpu (Metal); lavapipe runs in CI",
+    "lcargo test -p craft-ext-conformance (run in craft-extensions)"
+   ]
+  },
+  {
+   "id": "T-cmd-32-family-media-text-engines",
+   "title": "Conformance families: Media, Text, Engines",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-conformance/src/family/media.rs",
+    "crates/ext-conformance/src/family/text.rs",
+    "crates/ext-conformance/src/family/engines.rs",
+    "crates/ext-conformance/fixtures/media/**",
+    "crates/ext-conformance/fixtures/text/**",
+    "crates/ext-conformance/fixtures/engines/**"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-conformance-media",
+    "TST-COM-conformance-text",
+    "TST-COM-conformance-engines"
+   ],
+   "refs": [
+    "CON-COM-craft-command-types",
+    "DEC-COM-mac-scoped-checks-only"
+   ],
+   "deps": [
+    "T-cmd-24-conformance-harness",
+    "CMP-COM-craft-media-decode",
+    "CMP-COM-craft-text",
+    "CMP-COM-ext-js",
+    "CMP-COM-ext-engine",
+    "CMP-COM-craft-nn-helper"
+   ],
+   "size": "L",
+   "goal": "Media: CS1 codec services (hardware decode with 0 readbacks, RAW/PSD/EXR/HEIC in render contexts, encode at least 2x real time, decoder crash contained), VT1 viewer tap 1080p60 with 0 dropped frames, nn_helper_killed_mid_frame, model_4gb_loads_at_defaults. Text: font.shape of Latin, Arabic and Devanagari equals the HarfBuzz reference for three fonts, outlines round-trip to skrifa contours, render context with font digest in cache key, fsType reported. Engines: js_heap_limit_kills_isolate_not_worker, jsxbin_corpus_20, E4X fixtures, V8 JIT in worker on Windows without ACG, JS filters on N isolates in parallel.",
+   "accept": [
+    "each named case is a test fn; reference shaping data checked in under fixtures/text",
+    "lcargo test -p craft-ext-conformance (run in craft-extensions)"
+   ]
+  },
+  {
+   "id": "T-cmd-33-family-ui-c22",
+   "title": "Conformance family: UI and the C22 painter golden gate",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-conformance/src/family/ui.rs",
+    "crates/ext-conformance/fixtures/ui/**",
+    "crates/ext-conformance/src/gate/c22_goldens.rs",
+    "crates/ext-conformance/fixtures/red/c22/**"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-conformance-ui"
+   ],
+   "refs": [
+    "CON-COM-craft-command-types",
+    "DEC-COM-mac-scoped-checks-only"
+   ],
+   "deps": [
+    "T-cmd-24-conformance-harness",
+    "T-uigpu-21-ui-fw-manager",
+    "T-uigpu-23-ui-fw-media-pick-viewer",
+    "CMP-COM-ext-ui-paint",
+    "CMP-COM-ext-surface",
+    "CMP-COM-egui-fork"
+   ],
+   "size": "L",
+   "goal": "UI family: renderer makes zero guest calls per frame, 100-node patch at most 0.3 ms, missing-panel placeholder, trust layer freezes plugin input, access-tree check, contrast fallback, 2,000-card virtual grid, pie menu within one frame, user binding survives restart, app.shortcuts rule, surface.command routes Cmd+Z, U4/U4b/U8/U9/U10, W1-W5, 64 MiB ArrayBuffer zero copies, reaped_panel_restores_state. The C22 gate runs the painter goldens (every node kind, style state, T3 editor at 3 sizes, RTL, high contrast, every theme) and input-stream equality from fixtures/ui.",
+   "accept": [
+    "each named case is a test fn",
+    "craft-conformance gate c22 fails on fixtures/red/c22 (one-pixel golden drift beyond tolerance)",
+    "lcargo test -p craft-ext-conformance (run in craft-extensions)"
+   ]
+  },
+  {
+   "id": "T-cmd-34-family-ui-web-web",
+   "title": "Conformance families: UI and web v2.3, Web",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-conformance/src/family/ui_web.rs",
+    "crates/ext-conformance/src/family/web.rs",
+    "crates/ext-conformance/fixtures/ui_web/**",
+    "crates/ext-conformance/fixtures/web/**"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-conformance-ui-web",
+    "TST-COM-conformance-web"
+   ],
+   "refs": [
+    "CON-COM-craft-command-types",
+    "DEC-COM-mac-scoped-checks-only"
+   ],
+   "deps": [
+    "T-cmd-24-conformance-harness",
+    "T-cmd-33-family-ui-c22",
+    "CMP-COM-ext-web",
+    "CMP-COM-cef-window",
+    "CMP-COM-craft-plugin-web"
+   ],
+   "size": "L",
+   "goal": "UI and web: C22 for web surfaces, overlay_timed_scrub_zero_guest_calls, overlay_request_coalesced, post_install_invalidation_async, first_frame_zero_layout, W6, W7, O6-web, fc_20_compat_ui_plugins, ui.web.open under the same CSP, 10 MB Uint8Array moves as handle, surface.resized before next frame, media node follows scrub, HDR viewer headroom, ui.notify os:true, row.action TargetRef. Web: web_build_worker_runs_conformance_subset in all three apps, W8, W9, T6 window above canvas, O6 per app, hung guest leaves page frame time at most 1 vsync p99, O8 fetch/importScripts/WebSocket/new Worker(url) blocked with zero requests.",
+   "accept": [
+    "each named case is a test fn; O8 asserts zero requests via the broker probe",
+    "lcargo test -p craft-ext-conformance (run in craft-extensions)"
+   ],
+   "notes": "Dedupe: sole author of the UI and web conformance families; T-uigpu-43 runs them per app."
+  },
+  {
+   "id": "T-cmd-35-chaos-c21",
+   "title": "Chaos family and C21 UI-thread-never-waits gate",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-conformance/src/chaos/**",
+    "crates/ext-conformance/src/family/chaos.rs",
+    "crates/ext-conformance/src/gate/c21_ui_thread.rs",
+    "crates/ext-conformance/fixtures/chaos/**",
+    "crates/ext-conformance/fixtures/red/c21/**"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-chaos",
+    "TST-COM-gate-c21"
+   ],
+   "refs": [
+    "DEC-COM-ci-capacity-plan",
+    "CON-COM-ci-time-budget",
+    "DEC-COM-mac-scoped-checks-only"
+   ],
+   "deps": [
+    "T-cmd-24-conformance-harness",
+    "T-cmd-27-family-transactions-documents",
+    "CMP-COM-ext-worker",
+    "CMP-COM-ext-broker",
+    "CMP-COM-contain",
+    "CMP-COM-ext-ipc",
+    "CMP-COM-ext-shm"
+   ],
+   "size": "L",
+   "goal": "chaos/ injects the faults at a seeded call index (SIGKILL, SIGSTOP 10 s, IPC garbage, arena truncate, GPU device destroy, broker OOM, engine panic, NaN or wrong-size output, 10^5 events or undo steps per second, helper and 8bf SIGKILL, handoff hang, UXP/CEP page hang, missing effect plugin, quit during save with an open modal) for each contribution kind mid-transaction, -modal, -gesture, -hook, -export, -save and -quit, asserting app alive, document hash equals last committed revision, frames_over_2x_vsync 0, UI p99 within one vsync and a strike recorded. C21 runs ui_thread_block_probe and the SIGSTOPped-worker case on the 100 MP, 2,000-layer and 100k-node fixtures at 60 and 120 Hz. Shards are seeded with one same-seed retry for nightly runs.",
+   "accept": [
+    "chaos matrix enumerates kinds x faults x phases deterministically from a seed; craft-conformance chaos --list prints the shard plan",
+    "Mac targeted run: lcargo test -p craft-ext-conformance chaos_sigkill_mid_transaction (MockApp) passes",
+    "c21 fails on fixtures/red/c21 (a probe that blocks the UI thread)",
+    "lcargo test -p craft-ext-conformance (run in craft-extensions)"
+   ]
+  },
+  {
+   "id": "T-cmd-36-gates-c3-c4-c5",
+   "title": "C3 Never and Excluded, C4 scope and C5 undo generated gates",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-conformance/src/gate/c3_never.rs",
+    "crates/ext-conformance/src/gate/c4_scope.rs",
+    "crates/ext-conformance/src/gate/c5_undo.rs",
+    "crates/ext-conformance/src/generated/**",
+    "crates/ext-conformance/fixtures/red/c3/**",
+    "crates/ext-conformance/fixtures/red/c4/**",
+    "crates/ext-conformance/fixtures/red/c5/**"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-gate-c3",
+    "TST-COM-gate-c4",
+    "TST-COM-gate-c5",
+    "TST-COM-ws1-sinks"
+   ],
+   "refs": [
+    "CON-SEC-exposure-rules@2",
+    "CON-SEC-never-list@1",
+    "CON-SEC-sink-set@1",
+    "CON-COM-origin-sink@1"
+   ],
+   "deps": [
+    "T-cmd-24-conformance-harness",
+    "T-cmd-14-sink-collab-net",
+    "CMP-COM-gate"
+   ],
+   "size": "L",
+   "goal": "Generated per-command gates over any A: C3 executes every exposed command with a plugin Authorization against craft-command's mock sinks and fails if a Never or Excluded effect is reachable or a sink accepts a plugin origin; C4 runs each exposed command with an out-of-scope id and requires -2/-3 with the document hash unchanged; C5 checks that inside a plugin transaction rollback restores the hash and commit adds exactly one undo step and no journal entries, and that pure commands are equal on snapshot and session.",
+   "accept": [
+    "red fixtures fail: exposed_command_reaching_net_sink, out_of_scope_edit_changes_hash, commit_adds_two_undo_steps",
+    "gates run over MockApp's registry generated from the effectcraft census fixture",
+    "lcargo test -p craft-ext-conformance (run in craft-extensions)"
+   ]
+  },
+  {
+   "id": "T-cmd-37-gates-c16-c17",
+   "title": "C16 sandbox profile gate and C17 performance counter gate",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-conformance/src/gate/c16_sandbox.rs",
+    "crates/ext-conformance/src/gate/c17_perf.rs",
+    "crates/ext-conformance/src/probe/**",
+    "crates/ext-conformance/fixtures/red/c16/**",
+    "crates/ext-conformance/fixtures/red/c17/**"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-gate-c16",
+    "TST-COM-gate-c17"
+   ],
+   "refs": [
+    "DEC-COM-d-t",
+    "DEC-COM-mac-scoped-checks-only",
+    "CON-COM-ci-time-budget"
+   ],
+   "deps": [
+    "T-cmd-22-table-gates",
+    "T-cmd-24-conformance-harness",
+    "CMP-COM-ext-worker",
+    "CMP-COM-ext-broker",
+    "CMP-COM-craft-sandbox-launch"
+   ],
+   "size": "L",
+   "goal": "C16 launches a probe helper under each threat-map.toml profile on the running OS and counts files, sockets, processes, IP sockets and DNS queries it can open (restricted and +gpu: 0; +ui: window and vendor-licensing channels only; full: user files and processes outside persist::paths(); 0 IP and DNS in all; O5 writes fail). C17 compares PR counters against the last green record (more than 2% instructions or any logical counter increase fails) and, in the nightly profile, the median of 5 at 20% over last green blocks release; hardware rows wait for D-T runners, Mac targeted rows run now.",
+   "accept": [
+    "c16 Mac run: lcargo test -p craft-ext-conformance c16_restricted_profile_opens_nothing passes on macOS",
+    "c17 fails on fixtures/red/c17 (3% instruction rise) and passes on equal counters",
+    "lcargo test -p craft-ext-conformance (run in craft-extensions)"
+   ]
+  },
+  {
+   "id": "T-cmd-38-ci-workflows",
+   "title": "PR, reusable gate, nightly and macOS queue workflows",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    ".github/workflows/**",
+    "scripts/ci/**"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-COM-ci-capacity-plan",
+    "CON-COM-ci-cache-policy",
+    "CON-COM-ci-time-budget",
+    "DEC-COM-gate-order",
+    "DEC-COM-mac-scoped-checks-only",
+    "DEC-COM-commit-rules",
+    "DEC-COM-repo-layout-branches",
+    "DEC-COM-d-t"
+   ],
+   "deps": [
+    "T-cmd-21-dependency-gates",
+    "T-cmd-22-table-gates",
+    "T-cmd-23-docs-generators-c20",
+    "T-cmd-20-syn-lints-c13"
+   ],
+   "size": "M",
+   "goal": "Replace .github/workflows/plugin-beta.yml with gates.yml (workflow_call: checks out the siblings on the plugin-beta ref, runs the milestone-active gates via craft-conformance), pr.yml (per ref concurrency with cancel-in-progress), nightly.yml (orchestrator running every repo's shards: 8 Ubuntu, 6 Windows, 3 macOS within 4 h, seeded chaos/fuzz/threat shards with one same-seed retry) and macos-queue.yml (repository_dispatch queue with at most 2 running). Cache keys follow ci-cache-policy (Cargo.lock + toolchain + target, CEF/ONNX/models by sha256, debug caches over 7 days evicted first); scripts/ci/shards.py plans shards and checks the 30 min PR and 4 h nightly budgets from the gate table. Runs only on the owner's forks, never storytold; nothing is dispatched by this task.",
+   "accept": [
+    "all workflow files parse; actionlint clean (run locally if installed, else in CI)",
+    "python3 scripts/ci/shards.py --check prints PR <= 30 min estimate, macOS PR jobs <= 2, nightly macOS <= 3",
+    "rg 'storytold' .github/workflows returns only checkout of upstream-free paths or nothing; every job uses OWNER=arnav-hiwarkar"
+   ]
+  },
+  {
+   "id": "T-cmd-39-cut-gates",
+   "title": "CUT1-CUT5 required hosted checks",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    ".github/workflows/cut.yml",
+    "crates/ext-conformance/src/gate/cut.rs",
+    "crates/ext-conformance/fixtures/red/cut/**",
+    "crates/ext-conformance/cut/**"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-cut1",
+    "TST-COM-cut2",
+    "TST-COM-cut3",
+    "TST-COM-cut4",
+    "TST-COM-cut5"
+   ],
+   "refs": [
+    "DEC-COM-cut-gates-required-jobs",
+    "DEC-COM-ci-capacity-plan"
+   ],
+   "deps": [
+    "T-cmd-38-ci-workflows",
+    "T-cmd-37-gates-c16-c17",
+    "T-cmd-25-family-gate-contexts",
+    "T-cmd-26-family-network-plugins-agents-licensing",
+    "T-cmd-27-family-transactions-documents",
+    "T-cmd-28-family-events-hooks-modal",
+    "T-cmd-29-family-rails-scheduling-lifecycle-budgets",
+    "T-cmd-30-family-files-clipboard-devices-input",
+    "T-cmd-31-family-gpu",
+    "T-cmd-32-family-media-text-engines",
+    "T-cmd-33-family-ui-c22",
+    "T-cmd-34-family-ui-web-web",
+    "T-cmd-35-chaos-c21"
+   ],
+   "size": "M",
+   "goal": "Each CUT gate is data under cut/ (kept-behaviour test names, corpus with recorded hashes, families, runners) run by gate/cut.rs and the cut.yml workflow on Ubuntu and Windows plus a step of the macOS sandbox job, including the C17 counter step (new path no worse than the old runtime per call). CUT1 FigCraft run::<FigCraft>() plus ported runtime tests and dock round trip; CUT2 EffectCraft plus touched_equals_structural_diff; CUT3 PhotoCraft's eight kept behaviours, document_host suite and ported plugin_beta/plugin_examples; CUT4 no app names craft-ext-host, ext-host/src/tests.rs behaviours ported, NC1, C11, C23; CUT5 EC-T17 corpus parity against boa hashes, EC-T45, EC-T52, jsxbin_corpus_20, E4X, C24. The deletion tasks of the app and runtime areas depend on these gates.",
+   "accept": [
+    "craft-conformance cut cut1..cut5 --list prints the test set; a missing kept-behaviour test makes the gate red (fixtures/red/cut)",
+    "cut.yml parses and is wired as a required check name list in cut/required-checks.txt",
+    "lcargo test -p craft-ext-conformance (run in craft-extensions)"
+   ]
+  },
+  {
+   "id": "T-cmd-40-ci-caller-effectcraft",
+   "title": "PR gate caller workflow for effectcraft",
+   "area": "cmd",
+   "repo": "effectcraft",
+   "paths": [
+    ".github/workflows/plugin-gates.yml"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-COM-ci-capacity-plan",
+    "DEC-COM-repo-layout-branches",
+    "DEC-COM-commit-rules"
+   ],
+   "deps": [
+    "T-cmd-38-ci-workflows",
+    "CMP-EC-api-lock"
+   ],
+   "size": "S",
+   "goal": "Add a pull-request and push workflow on the plugin-beta branch that calls craft-extensions' reusable gates.yml for this repo (C0, C1, C2, C7, C13, C18 at M0 and the rest as gates.toml activates them) and dispatches macOS jobs to the orchestrator queue. EffectCraft has no .github/workflows today; CODEOWNERS stays with the EC area (CMP-EC-api-lock).",
+   "accept": [
+    "workflow parses; uses arnav-hiwarkar forks only and explicit --repo where gh is used",
+    "no run dispatched by this task; commit with [skip ci]"
+   ]
+  },
+  {
+   "id": "T-cmd-41-ci-caller-photocraft",
+   "title": "PR gate caller workflow for photocraft",
+   "area": "cmd",
+   "repo": "photocraft",
+   "paths": [
+    ".github/workflows/plugin-gates.yml"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-COM-ci-capacity-plan",
+    "DEC-COM-repo-layout-branches",
+    "DEC-COM-commit-rules"
+   ],
+   "deps": [
+    "T-cmd-38-ci-workflows",
+    "CMP-SEC-pc-security-adapter"
+   ],
+   "size": "S",
+   "goal": "Add a pull-request and push workflow on the plugin-beta branch that calls craft-extensions' reusable gates.yml for this repo (C0, C1, C2, C7, C13, C18 at M0 and the rest as gates.toml activates them) and dispatches macOS jobs to the orchestrator queue. PhotoCraft's lock and CODEOWNERS come from the PC area.",
+   "accept": [
+    "workflow parses; uses arnav-hiwarkar forks only and explicit --repo where gh is used",
+    "no run dispatched by this task; commit with [skip ci]"
+   ]
+  },
+  {
+   "id": "T-cmd-42-ci-caller-figcraft",
+   "title": "PR gate caller workflow for figcraft",
+   "area": "cmd",
+   "repo": "figcraft",
+   "paths": [
+    ".github/workflows/plugin-gates.yml"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-COM-ci-capacity-plan",
+    "DEC-COM-repo-layout-branches",
+    "DEC-COM-commit-rules"
+   ],
+   "deps": [
+    "T-cmd-38-ci-workflows",
+    "CMP-SEC-fc-security-adapter"
+   ],
+   "size": "S",
+   "goal": "Add a pull-request and push workflow on the plugin-beta branch that calls craft-extensions' reusable gates.yml for this repo (C0, C1, C2, C7, C13, C18 at M0 and the rest as gates.toml activates them) and dispatches macOS jobs to the orchestrator queue. FigCraft's lock and CODEOWNERS come from the FC area.",
+   "accept": [
+    "workflow parses; uses arnav-hiwarkar forks only and explicit --repo where gh is used",
+    "no run dispatched by this task; commit with [skip ci]"
+   ]
+  },
+  {
+   "id": "T-cmd-43-ws1-close-c0-full",
+   "title": "WS1 close: C0 full mode, zero UNDECLARED and locks in the three apps",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-conformance/gates.toml",
+    "crates/ext-conformance/baselines/**",
+    "crates/ext-conformance/tests/ws1_close.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ws1"
+   ],
+   "tst": [
+    "TST-COM-gate-c0",
+    "TST-COM-ws1-c0-undeclared",
+    "TST-COM-ws1-locks"
+   ],
+   "refs": [
+    "DEC-COM-undeclared-commands-zero",
+    "DEC-COM-gate-order",
+    "CON-COM-lock-files@1",
+    "OP-COM-session-execute-with"
+   ],
+   "deps": [
+    "T-cmd-19-conformance-scaffold",
+    "T-cmd-20-syn-lints-c13",
+    "T-cmd-18-vectorcraft-apischema-cutover",
+    "T-cmd-40-ci-caller-effectcraft",
+    "T-cmd-41-ci-caller-photocraft",
+    "T-cmd-42-ci-caller-figcraft",
+    "CMP-EC-engine-cmd-modules",
+    "CMP-EC-api-lock",
+    "CMP-EC-session-authorization",
+    "CMP-PC-engine-command-spec",
+    "CMP-SEC-pc-security-adapter",
+    "CMP-FC-commandspec",
+    "CMP-SEC-fc-security-adapter"
+   ],
+   "size": "S",
+   "goal": "Switch C0 from ratchet to full mode for effectcraft, photocraft and figcraft in gates.toml (M1) and delete their ratchet baselines, after the app areas have backfilled Meta and generated their locks. ws1_close.rs asserts zero UNDECLARED over 757 EffectCraft, 954+146 PhotoCraft and 630 FigCraft commands, C1, C2 and C7 green over each api.lock.json, api-widening.log and CODEOWNERS naming the owner, and C13 reporting zero origin thread-locals.",
+   "accept": [
+    "craft-conformance gate c0 --repos effectcraft,photocraft,figcraft reports 0 UNDECLARED and 2,487 commands with Meta",
+    "craft-conformance gate c1/c2/c7/c13 green over the three apps (scoped per app, Mac)",
+    "lcargo test -p craft-ext-conformance (run in craft-extensions)"
+   ]
+  },
+  {
+   "id": "T-cmd-44-ws14-close",
+   "title": "WS14 close: every gate active with a failing red fixture",
+   "area": "cmd",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-conformance/gates.toml",
+    "crates/ext-conformance/tests/red_fixtures.rs",
+    "crates/ext-conformance/src/gate/mod.rs",
+    "crates/ext-conformance/src/family/mod.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-conformance",
+    "CMP-COM-ws14"
+   ],
+   "tst": [
+    "TST-COM-ws14-red-fixture"
+   ],
+   "refs": [
+    "DEC-COM-gate-order",
+    "DEC-COM-ci-capacity-plan",
+    "DEC-COM-d-t"
+   ],
+   "deps": [
+    "T-cmd-43-ws1-close-c0-full",
+    "T-cmd-39-cut-gates",
+    "T-cmd-36-gates-c3-c4-c5",
+    "T-cmd-23-docs-generators-c20"
+   ],
+   "size": "S",
+   "goal": "Delete the now-empty gate and family stub modules, activate every gate at its DEC-COM-gate-order milestone in gates.toml, and add red_fixtures.rs asserting that each of C0-C24 and CUT1-CUT5 is registered, built and fails on its red fixture. Hardware C17 rows stay tied to the D-T runners per the owner's 2026-11-19 decision; the final cross-platform CI run is requested from the owner, not dispatched here.",
+   "accept": [
+    "test every_gate_fails_on_its_red_fixture passes for 30 gates",
+    "rg 'Unbuilt' crates/ext-conformance/src returns nothing",
+    "lcargo test -p craft-ext-conformance (run in craft-extensions)"
+   ]
+  },
+  {
+   "id": "T-cmd-46-final-ci-full",
+   "title": "Final phase: full CI builds and test runs on the forks",
+   "repo": "craft-extensions",
+   "paths": [
+    "docs/plugins/beta-only/ci-final-report.md"
+   ],
+   "refs": [
+    "DEC-COM-d-t",
+    "DEC-COM-ci-capacity-plan",
+    "DEC-COM-mac-scoped-checks-only"
+   ],
+   "size": "M",
+   "goal": "After every area is built and verified on the Mac, request owner approval and dispatch the full CI on the arnav-hiwarkar forks only: craft-extensions gates.yml, pr.yml, nightly.yml, cut.yml, iso.yml and sdk-trust.yml, craft-libs craft-command.yml, the effectcraft, photocraft and figcraft plugin-gates.yml callers and photocraft plugins.yml, plus the egui fork's C23 workflow, with release builds for packaged plugin modules and helpers and debug builds for tests. Record each run, fix nothing here: a red job becomes a ledger blocker for the owning task.",
+   "accept": [
+    "every workflow above has an owner-approved run on the forks; none targets storytold",
+    "iso.yml: 0 Miri UB, 0 fuzz crashes, 100% probe denial, 0 DNS queries and 0 packets machine-wide for the default build",
+    "nightly and cut.yml green on Ubuntu, Windows and macOS hosted runners; FigCraft CI chaos 0 host crashes",
+    "docs/plugins/beta-only/ci-final-report.md lists each run id and result"
+   ],
+   "notes": "Final task. Depends on every task that has no other dependant, so all Mac verification precedes it.",
+   "area": "cmd",
+   "status": "todo",
+   "cmp": [],
+   "tst": [],
+   "deps": [
+    "T-cmd-44-ws14-close",
+    "T-ec-30-adapter-finish",
+    "T-ec-x10-pshost-acquire-uxpaddon",
+    "T-fc-06-common-figcraft-contracts",
+    "T-fc-45-conformance-final-perf",
+    "T-iso-31-broker-os-clipboard",
+    "T-iso-33-broker-device-streams",
+    "T-iso-35-suite-broker",
+    "T-iso-36-input-monitor",
+    "T-iso-39-bridge-formats",
+    "T-iso-43-probes-ci",
+    "T-pc-54-ws10-verification",
+    "T-rt-40-codec-ops",
+    "T-rt-42-ext-audio-host",
+    "T-sdktrust-32-craft-graph",
+    "T-sdktrust-33-mesh-buffers-plugin-windows",
+    "T-sdktrust-35-media-video-platform",
+    "T-sdktrust-37-ext-text",
+    "T-sdktrust-40-catalogue-repo-tuf",
+    "T-sdktrust-43-extendscript-parity-effectcraft",
+    "T-sdktrust-44-jsx-parity-photocraft",
+    "T-sdktrust-46-ws4-closeout-ci",
+    "T-uigpu-45-ci-hardware-closeout"
+   ]
+  },
+  {
+   "id": "T-cmd-47-final-ci-windows-linux-hardware",
+   "title": "Final phase: Windows and Linux hardware rows",
+   "repo": "craft-extensions",
+   "paths": [
+    "docs/plugins/beta-only/ci-final-report.md"
+   ],
+   "refs": [
+    "DEC-COM-d-t",
+    "DEC-COM-ci-capacity-plan"
+   ],
+   "deps": [
+    "T-cmd-46-final-ci-full"
+   ],
+   "size": "M",
+   "goal": "Run the hardware rows that the build kept off the Mac, on the owner's Windows and Linux runners after approval: uigpu-hardware.yml (S-G1 and mixed_chain_3hop_1080p30 on D3D12 and Vulkan, craft-gpu-probe, ext-surface DXGI and dmabuf imports, S-WEB1, O6 and WEB1-4), the EffectCraft GPU chain and OFX GPU rows on D3D12 and Vulkan, the Windows LPAC, WFP1, S-WFP and installer policy legs, the Linux Landlock and seccomp probe legs, and the sdk-trust 10-minute audio stall and hot-contract benches on Windows and Linux.",
+   "accept": [
+    "each named row has a recorded run and result in docs/plugins/beta-only/ci-final-report.md",
+    "no row ran before T-cmd-46 completed"
+   ],
+   "notes": "Final task, after T-cmd-46.",
+   "area": "cmd",
+   "status": "todo",
+   "cmp": [],
+   "tst": []
+  }
+ ]
+}

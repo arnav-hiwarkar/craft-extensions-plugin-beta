@@ -1,0 +1,1832 @@
+{
+ "area": "rt",
+ "tasks": [
+  {
+   "id": "T-rt-01-scaffold",
+   "title": "ext-runtime crate scaffold, module map and error table",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "Cargo.toml",
+    "crates/ext-runtime/Cargo.toml",
+    "crates/ext-runtime/src/lib.rs",
+    "crates/ext-runtime/src/error.rs",
+    "crates/ext-runtime/src/ids.rs",
+    "crates/ext-runtime/src/ops/mod.rs",
+    "crates/ext-audio/Cargo.toml",
+    "crates/ext-audio/src/lib.rs",
+    "crates/craft-nn-helper/Cargo.toml",
+    "crates/craft-nn-helper/src/main.rs",
+    "crates/craft-media-decode/Cargo.toml",
+    "crates/craft-media-decode/src/main.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-error-table@1",
+    "CON-COM-craftapp-traits",
+    "CON-COM-call-surfaces@1",
+    "DEC-COM-ext-host-deleted",
+    "DEC-COM-fixed-names"
+   ],
+   "deps": [
+    "CMP-COM-craft-command",
+    "T-uigpu-11-ext-scaffold"
+   ],
+   "size": "M",
+   "goal": "Create crates/ext-runtime (package craft-ext-runtime) with path dependencies on craft-command, craft-ext-core, craft-text and craft-atomic, and register it plus the ext-audio, craft-nn-helper and craft-media-decode crates as workspace members. lib.rs declares the full module map (app, testkit, lock, budget, policy, context, account, audit, canonical, gate, scope, writeset, cost, txn, owner, contain, quarantine, revocation, runtime, lifecycle, events, jobs, timers, hooks, storage, save, services, bus, scratch, fx, render, tiles, gpu_cache, output, native, codec, nn, fonts, broker, rails, pick, ui_budget, ops) with each module file created empty so every later task owns only its own files. error.rs is the single error table: Code -1 Invalid to -12 Locked and every detail.kind of CON-COM-error-table@1 as closed enums; ops/mod.rs defines PlatformOp and assembles the per-family OPS slices.",
+   "accept": [
+    "craft-ext-runtime declares a testkit feature exposing MockApp to integration tests",
+    "lcargo check -p craft-ext-runtime, -p craft-ext-audio, -p craft-nn-helper and -p craft-media-decode pass",
+    "test error::tests::codes_and_detail_kinds_equal_error_table covers -1..-12 and every listed detail.kind",
+    "test error::tests::op_error_json_roundtrip",
+    "ops::table() returns an empty table and ops/<family>.rs exists for app, host, data, storage, settings, events, job, timer, txn, view, doc, render, cache, viewer, native, codec, nn, file, os, clipboard, media, devices, font, input, dnd, plugins, services, audio",
+    "lcargo clippy -p craft-ext-runtime -- -D warnings clean; no code comments"
+   ]
+  },
+  {
+   "id": "T-rt-02-ext-core-filetypes-persist",
+   "title": "ext-core filetypes (admit_path) and persist path list",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-core/src/filetypes.rs",
+    "crates/ext-core/src/persist.rs",
+    "crates/ext-core/src/lib.rs"
+   ],
+   "cmp": [
+    "CMP-SEC-ext-core-filetypes",
+    "CMP-SEC-ext-core-persist"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-file-access",
+    "CON-COM-error-table@1",
+    "PERM-COM-files.known",
+    "PERM-COM-os.open"
+   ],
+   "deps": [
+    "T-iso-01b-ext-core-limits"
+   ],
+   "size": "M",
+   "goal": "Add filetypes.rs with admit_path (one table lookup, no I/O) and the BROWSER_LIKE, EXECUTABLE and OFFLINE_OPEN lists, returning -9 Excluded{NetworkPath} for network locations other than user-picked roots on mounted volumes. Add persist.rs with persist::paths(os, home), the single list of persistence locations that the macOS profile, Landlock builder, Windows checks and fs broker all read.",
+   "accept": [
+    "lcargo test -p craft-ext-core filetypes",
+    "lcargo test -p craft-ext-core persist",
+    "test filetypes::tests::unc_smb_afp_webdav_and_url_forms_return_network_path covers at least 12 hostile path forms per OS",
+    "test persist::tests::launch_agents_autostart_shell_rc_and_registry_run_keys_listed_per_os",
+    "test filetypes::tests::admit_path_does_no_io (fs access counter 0)"
+   ],
+   "notes": "Owner of ext-core filetypes.rs and persist.rs; the trust area never touches them."
+  },
+  {
+   "id": "T-rt-03-app-traits-testkit",
+   "title": "CraftApp, DocumentHost, AppExtensions and host traits with MockApp testkit",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/app/**",
+    "crates/ext-runtime/src/testkit/**"
+   ],
+   "cmp": [
+    "CMP-COM-craft-app-trait",
+    "CMP-COM-document-host",
+    "CMP-COM-app-extensions",
+    "CMP-COM-viewer-pick-hostui"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-craftapp-traits",
+    "CON-COM-touchset-merge",
+    "CON-COM-show-working",
+    "DEC-COM-doc-access-snapshots",
+    "DEC-COM-execution-chosen-by-meta",
+    "CON-COM-event-families"
+   ],
+   "deps": [
+    "T-rt-01-scaffold"
+   ],
+   "size": "L",
+   "goal": "Define the frozen adapter interface: CraftApp (info, registry, canonical map, documents, changes, plugin_data, pixels, gpu_view, hooks, context_keys, surfaces, host_ui, gpu, audio, memory_headroom, scratch_headroom, doc_limits, extensions), DocumentHost (snapshot, committed, exec_detached, on_owner, begin/install/commit/abort, touched, touched_between, graft, validate, scratch, size, live, show_working, revision, busy), AppExtensions (adapter ops with Meta, paint, formats, timeline and audio hosts, native host kinds, drop and row targets, viewers, picker, event families) and ViewerHost, PickHost and HostUi. A feature-gated testkit MockApp implements every trait over an in-memory node tree with O(1) Arc snapshots, a mandatory touch recorder, graft and validate, live-document and viewer mocks, so every later runtime task tests against one fixture. This replaces ext-host AppApi/Invocation/Grants and the per-app begin_group-as-snapshot seams, which adapters drop.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit app::",
+    "tests/traits_mock.rs: mock_snapshot_is_o1_and_lock_free (10k snapshots across 8 threads), mock_committed_never_contains_open_txn, mock_install_returns_rebase_on_revision_change, mock_touched_is_o_edit",
+    "no alternative snapshot/restore or begin_group method exists on any trait (grep check in test)",
+    "AdapterOp carries craft_command::Meta exactly like a registry command"
+   ]
+  },
+  {
+   "id": "T-rt-04-platform-lock-budgets",
+   "title": "platform.lock.json schema, BUDGETS table and generated kinds/points/families tables",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/lock/**",
+    "crates/ext-runtime/src/budget.rs",
+    "platform.lock.json"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-budgets_not_overridden",
+    "TST-COM-c20-op-names-and-errors"
+   ],
+   "refs": [
+    "CON-COM-platform-lock-schema",
+    "CON-COM-lock-tables-generation",
+    "CON-COM-lock-files@1",
+    "CON-COM-error-table@1",
+    "CON-COM-callclass-owner-frame",
+    "CON-COM-callclass-host-call",
+    "CON-COM-callclass-automatic-event",
+    "CON-COM-callclass-job",
+    "CON-COM-callclass-cancel-poll",
+    "CON-COM-permission-status-switches",
+    "OP-COM-budget-resolve"
+   ],
+   "deps": [
+    "T-rt-03-app-traits-testkit"
+   ],
+   "size": "M",
+   "goal": "Define the platform.lock.json schema (op schemas, contract levels, permission vocabulary and status, contexts, errors, budgets, hook kinds, points and event families) with a serde model and a generator that writes it from ext-runtime tables plus each CraftApp's hooks and event_families. budget.rs holds every BUDGETS call-class row as data loaded from the lock and budget::resolve(class, display) -> Duration; no budget literal exists elsewhere.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime lock::",
+    "test lock::tests::generated_lock_equals_checked_in_platform_lock_json",
+    "test budget::tests::every_call_class_row_resolves and resolve <= 100 instructions (counted bench, #[ignore] reference)",
+    "tests/no_budget_literals.rs scans src/** for Duration literals outside budget.rs: 0",
+    "test lock::tests::op_names_lower_camel_and_errors_in_table (C20)"
+   ]
+  },
+  {
+   "id": "T-rt-05-policy-context",
+   "title": "policy Switches, BUILD_DEFAULTS and the context table",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/policy.rs",
+    "crates/ext-runtime/src/context.rs",
+    "docs/plugins/generated/context-tables.md"
+   ],
+   "cmp": [
+    "CMP-SEC-ext-runtime-policy",
+    "CMP-SEC-ext-runtime-context"
+   ],
+   "tst": [
+    "TST-SEC-k1",
+    "TST-SEC-k2",
+    "TST-SEC-k3",
+    "TST-COM-k1-context-matrix",
+    "TST-COM-k3-gesture-set",
+    "TST-SEC-bd1",
+    "TST-COM-bd1",
+    "TST-SEC-pol1",
+    "TST-SEC-switches-single-reader"
+   ],
+   "refs": [
+    "CON-COM-build-defaults",
+    "CON-COM-context-matrix",
+    "CON-COM-gesture-only-set",
+    "CON-SEC-generated-context-tables@1",
+    "CON-COM-web-message-context",
+    "CON-COM-replay-gesture",
+    "CON-COM-web-mode"
+   ],
+   "deps": [
+    "T-rt-01-scaffold",
+    "CMP-COM-ext-core-trust"
+   ],
+   "size": "M",
+   "goal": "policy.rs parses organisation Policy into ext_core::policy::{Switches, BUILD_DEFAULTS} (defined once, by T-sdktrust-03) and is the only reader of the effective switches through switches() and availability(), which delegates to ext_core::policy::availability; policy only narrows. context.rs is the context table as data: GESTURE_ONLY, holds(ctx, via, p, sw) -> Hold, the Invoked rules for hardware input, replay and web activation, and a renderer that writes the docs tables so the documentation is generated from it.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime context:: policy::",
+    "test policy::tests::every_switch_on_and_off_matches_build_defaults_snapshot (BD1)",
+    "test policy::tests::each_policy_key_narrows_never_widens (POL1)",
+    "test context::tests::generated_tables_equal_docs_byte_for_byte (K1)",
+    "test context::tests::gesture_only_member_returns_minus_11_outside_gesture (K3)",
+    "test context::tests::peer_caused_writes_denied_until_hardware_input (K2)",
+    "tests/switches_single_reader.rs: 0 Switches field reads outside switches()"
+   ],
+   "notes": "Dedupe: BUILD_DEFAULTS and Switches are defined only in ext-core (T-sdktrust-03); this task applies organisation policy and owns the context table."
+  },
+  {
+   "id": "T-rt-06-account-audit",
+   "title": "per-plugin accounts, global budgets, suite ledger and host-only audit log",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/account.rs",
+    "crates/ext-runtime/src/audit.rs",
+    "crates/ext-runtime/tests/account.rs"
+   ],
+   "cmp": [
+    "CMP-COM-account-audit",
+    "CMP-SEC-ext-runtime-audit"
+   ],
+   "tst": [
+    "TST-SEC-a1",
+    "TST-SEC-a3",
+    "TST-COM-b2-suite"
+   ],
+   "refs": [
+    "CON-COM-plugin-account",
+    "CON-COM-global-plugin-budgets@1",
+    "CON-COM-plugin-storage-quotas",
+    "OP-COM-account-charge",
+    "CON-COM-suite-reach"
+   ],
+   "deps": [
+    "T-rt-04-platform-lock-budgets"
+   ],
+   "size": "M",
+   "goal": "account.rs keeps one account per plugin for CPU, memory, GPU, disk, undo slots and prompts with account::charge(plugin, kind, bytes) -> Guard (<= 200 instructions), the global caps (CPU min(25% RAM, headroom), GPU min 40%, 512 MiB per plugin, 64 MiB floor, user-adjustable) and the suite ledger shared by apps through a file-backed ledger with rung order spill, caches, instances, GPU targets, checkpoints, -6. audit.rs is the host-only writer of the per-plugin activity log under <store>/audit/<app>/<plugin>/ with a security-record class that plugin activity never evicts and bundle export excluded unless opted in.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --test account",
+    "a1_hundred_thousand_edits_evict_zero_security_records",
+    "a3_plugin_activity_absent_from_bundles_unless_opted_in",
+    "b2_three_apps_hundred_plugins_stay_under_suite_cap_and_rungs_fire_in_order",
+    "charge_guard_releases_on_drop and charge counted <= 200 instructions (#[ignore] bench)"
+   ]
+  },
+  {
+   "id": "T-rt-07-canonical-ops",
+   "title": "craft.canonical@1 op table, shared types and CanonicalMap",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/canonical/**",
+    "crates/ext-runtime/tests/canonical.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-bench-canonical-ops"
+   ],
+   "refs": [
+    "CON-COM-canonical-ops@1",
+    "CON-COM-call-surfaces@1",
+    "OP-COM-node.get",
+    "OP-COM-node.set",
+    "OP-COM-node.tree",
+    "OP-COM-node.find",
+    "OP-COM-raster.read",
+    "OP-COM-raster.write",
+    "OP-COM-key.add",
+    "OP-COM-path.get",
+    "OP-COM-text.style.set",
+    "OP-COM-doc.get",
+    "OP-COM-selection.set",
+    "OP-COM-transform.set",
+    "OP-COM-effect.apply",
+    "OP-COM-export.render",
+    "OP-COM-asset.import",
+    "OP-COM-history.label",
+    "OP-COM-time.set",
+    "OP-COM-view.zoom"
+   ],
+   "deps": [
+    "T-rt-03-app-traits-testkit",
+    "T-rt-04-platform-lock-budgets"
+   ],
+   "size": "L",
+   "goal": "Implement the 87 canonical ops as data: schemas, shared types (Ref, Targets, Time, Paint, Stroke, PathColumns, columnar row forms, Handle kinds), Meta per op and the CanonicalMap type adapters fill, with -8 Unsupported for concepts an app lacks. Dispatch maps a canonical call to the adapter's registry command or AdapterOp so the gate admits it like any command. MockApp's canonical map covers the node, selection, transform, style, text, history and doc families.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test canonical",
+    "canonical_table_has_87_ops_with_lower_camel_names",
+    "unmapped_op_returns_minus_8_unsupported",
+    "columnar_node_set_and_row_form_agree",
+    "bench (#[ignore], reference machine): dependent reads p99 <= 100 us, node.find <= 8 ms, node.tree <= 60 ms, 10k columnar writes <= 20 ms on the mock 100k-node fixture"
+   ]
+  },
+  {
+   "id": "T-rt-08-txn-core",
+   "title": "transactions: TxnLog, detached execution, install, touch-set graft and replay",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/txn/mod.rs",
+    "crates/ext-runtime/src/txn/log.rs",
+    "crates/ext-runtime/src/txn/install.rs",
+    "crates/ext-runtime/src/txn/graft.rs",
+    "crates/ext-runtime/src/txn/group.rs",
+    "crates/ext-runtime/src/txn/coalesce.rs",
+    "crates/ext-runtime/tests/txn.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-undo-atomicity",
+    "TST-COM-graft-never-dangles",
+    "TST-COM-foreign-commit-never-strands",
+    "TST-COM-bench-txn",
+    "TST-SEC-b1"
+   ],
+   "refs": [
+    "CON-COM-touchset-merge",
+    "CON-COM-authorization-cancel",
+    "DEC-COM-doc-access-snapshots",
+    "DEC-COM-execution-chosen-by-meta",
+    "CON-COM-callclass-rebase"
+   ],
+   "deps": [
+    "T-rt-03-app-traits-testkit",
+    "T-rt-06-account-audit"
+   ],
+   "size": "L",
+   "goal": "One plugin event is one transaction and one undo step: pure and heavy commands run through DocumentHost::exec_detached on a private copy-on-write snapshot appending to a TxnLog with read-your-writes, and commit is one owner hop that installs when the revision is unchanged or returns Rebase. Rebase runs off the owner: graft when (reads U writes) and head.writes are disjoint, else replay, with validate before every install and -4 Stale after a failed replay. Groups, coalescing and undo-slot charging (automatic steps never evict user steps) live here.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test txn",
+    "one_event_one_undo_step_and_rollback_restores_hash",
+    "graft_never_dangles_seeded_fuzz (10k seeds locally, nightly more)",
+    "partial_plugin_writes_never_absorbed_into_foreign_step",
+    "b1_thousand_automatic_txns_keep_fifty_user_steps",
+    "bench (#[ignore]): install <= 0.5 ms, graft <= 2 ms on 2,000 mock layers, detached start <= 20 us"
+   ]
+  },
+  {
+   "id": "T-rt-09-gate-admit",
+   "title": "gate::admit steps 0-7, 9, 10 budget and 12: resolve, schema, admit_path, exposure, derive, permission, policy, shape",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/gate/mod.rs",
+    "crates/ext-runtime/src/gate/admit.rs",
+    "crates/ext-runtime/src/gate/derive.rs",
+    "crates/ext-runtime/src/gate/shape.rs",
+    "crates/ext-runtime/src/gate/authority.rs",
+    "crates/ext-runtime/tests/gate.rs",
+    "crates/ext-runtime/tests/compile_fail/**"
+   ],
+   "cmp": [
+    "CMP-COM-gate"
+   ],
+   "tst": [
+    "TST-SEC-e1",
+    "TST-SEC-e2",
+    "TST-SEC-e3",
+    "TST-SEC-e5",
+    "TST-SEC-bench-gate",
+    "TST-COM-perm-free-reads-only",
+    "TST-COM-perm-vocab-parse"
+   ],
+   "refs": [
+    "OP-COM-gate-admit",
+    "CON-SEC-gate-authorize@1",
+    "CON-COM-authorization-cancel",
+    "CON-COM-file-access",
+    "CON-COM-batch-step-refs@1",
+    "CON-COM-call-surfaces@1",
+    "DEC-EC-one-gate",
+    "DEC-COM-fixed-names",
+    "PERM-COM-free",
+    "PERM-COM-document.read",
+    "PERM-COM-document.edit"
+   ],
+   "deps": [
+    "T-rt-07-canonical-ops",
+    "T-rt-05-policy-context",
+    "T-rt-06-account-audit",
+    "T-rt-02-ext-core-filetypes-persist",
+    "CMP-COM-craft-command-sinks",
+    "CMP-COM-ext-core-limits"
+   ],
+   "size": "L",
+   "goal": "gate::admit(call, cx) is the single admission path and the only minter of plugin Authorization, EffectMask and FileAuthority (pub(crate) constructors). It runs in order: batch step refs, resolve canonical/platform/adapter op or app.<appId>.<id> bridge, bounded schema check, admit_path on every Path argument, exposure from the lock, derive (static permission plus files.*, document.lifecycle, device kind), declared-and-granted permission with context and gesture rules, policy and kill list, shape against LIMITS and DocLimits, per-call Charge, execute nested under the minted Authorization. Nested re-entry runs each inner command on its own Meta with the outer Origin. Replaces ext-host api.rs authorize, authorize_preflight, check_args and schema.rs.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test gate",
+    "e1: compile_fail test that EffectMask::new and FileAuthority::new are unreachable outside gate",
+    "e2_random_masks_sink_reach_subset_of_mask",
+    "e3_nested_dispatch_gates_inner_meta_with_outer_origin",
+    "e5_narrowest_files_root_derived",
+    "free_permission_ops_have_no_write_effects",
+    "out_of_scope_and_absent_targets_return_identical_minus_3_bytes",
+    "bench (#[ignore], 1M mixed calls): admit p99 <= 5 us excluding execute, 0 heap allocations counted by a test allocator"
+   ]
+  },
+  {
+   "id": "T-rt-10-scope-writeset-livewrite",
+   "title": "scope rewrite, writeset post-check and gate::live_write",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/scope.rs",
+    "crates/ext-runtime/src/writeset.rs",
+    "crates/ext-runtime/src/gate/live_write.rs",
+    "crates/ext-runtime/src/gate/admit.rs",
+    "crates/ext-runtime/tests/scope.rs"
+   ],
+   "cmp": [
+    "CMP-SEC-ext-runtime-writeset"
+   ],
+   "tst": [
+    "TST-COM-scope-conformance",
+    "TST-SEC-bench-writeset",
+    "TST-SEC-s3",
+    "TST-SEC-s4",
+    "TST-COM-fc-plugin-selection-not-broadcast"
+   ],
+   "refs": [
+    "CON-COM-scope-out-of-scope-notfound",
+    "CON-COM-collab-live-write@1",
+    "PERM-COM-collab.write",
+    "PERM-COM-collab.presence",
+    "PERM-COM-selection.write",
+    "PERM-COM-document.edit"
+   ],
+   "deps": [
+    "T-rt-09-gate-admit",
+    "T-rt-08-txn-core"
+   ],
+   "size": "M",
+   "goal": "Add gate step 8 (scope captured at event start, ids rewritten into TouchSet.reads, out-of-scope targets byte-identical -3) and step 13 (writeset::check over the step's ChangeSet for every scope narrower than all, repeated at commit, with rollback on escape). gate::live_write derives collab.write for plugin-origin DocWrite on live documents and gates presence, follow and plugin selection broadcast on collab.presence, as the sole home of exemptions, follow-ups and runner eligibility.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test scope",
+    "out_of_scope_responses_byte_identical_for_every_rule",
+    "params_layer_writing_sibling_minus_3_identical_to_unallocated_id",
+    "s3_navigate_or_snapshot_with_selection_scope_fails_install",
+    "s4_plugin_selection_never_widens_scope",
+    "live_doc_write_without_collab_write_minus_2_hash_unchanged",
+    "plugin_selection_without_presence_sends_zero_peer_messages",
+    "bench (#[ignore]): 1 subset check per step and at commit"
+   ]
+  },
+  {
+   "id": "T-rt-11-gate-mem-cost-routing",
+   "title": "gate::mem growth checks, cost EMA and heavy routing",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/gate/mem.rs",
+    "crates/ext-runtime/src/gate/route.rs",
+    "crates/ext-runtime/src/cost.rs",
+    "crates/ext-runtime/src/gate/admit.rs",
+    "crates/ext-runtime/tests/mem_cost.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-runtime-gate-mem",
+    "CMP-COM-ext-runtime-cost"
+   ],
+   "tst": [
+    "TST-COM-plugin-layer-flood-cannot-oom",
+    "TST-COM-heavy-commands-run-off-owner",
+    "TST-COM-cancel-poll-interval"
+   ],
+   "refs": [
+    "CON-COM-doc-growth-budget@1",
+    "CON-COM-cost-model@1",
+    "DEC-COM-execution-chosen-by-meta",
+    "CON-COM-callclass-cancel-poll",
+    "QAS-COM-plugin-flood-survival"
+   ],
+   "deps": [
+    "T-rt-10-scope-writeset-livewrite",
+    "T-rt-08-txn-core"
+   ],
+   "size": "M",
+   "goal": "gate::mem checks Meta.mem estimate_bytes plus transaction growth against memory_headroom and scratch_headroom before any plugin-origin step and fails -6 GlobalCap with rollback. cost.rs keeps an EMA of measured ns per {command, DocSize bucket, parameter bucket} feeding Cost::heavy. Step 11 routes heavy calls to exec_detached plus install with off-owner rebase, and RunMode::Long inside an open transaction or modal into that TxnLog with progress after 250 ms and cancel.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test mem_cost",
+    "looped_duplicate_and_resize_return_global_cap_and_rss_stays_under_headroom",
+    "ema_converges_within_10_samples_and_flips_heavy",
+    "non_const_cost_commands_route_off_owner",
+    "cancelled_heavy_command_stops_frees_slot_and_rolls_back_within_cancel_poll"
+   ]
+  },
+  {
+   "id": "T-rt-12-txn-leases-modal-history",
+   "title": "live-writer and commit leases, txn.modal, show_working, history control and view.refresh",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/txn/mod.rs",
+    "crates/ext-runtime/src/txn/lease.rs",
+    "crates/ext-runtime/src/txn/modal.rs",
+    "crates/ext-runtime/src/txn/history.rs",
+    "crates/ext-runtime/src/ops/txn.rs",
+    "crates/ext-runtime/src/ops/view.rs",
+    "crates/ext-runtime/tests/modal.rs"
+   ],
+   "cmp": [
+    "CMP-COM-txn"
+   ],
+   "tst": [
+    "TST-COM-modal-shows-progress",
+    "TST-COM-history-savepoint",
+    "TST-COM-peer-apply-preempts-modal",
+    "TST-COM-heavy-batch-commits-while-user-paints",
+    "TST-COM-live-followups-track-drag"
+   ],
+   "refs": [
+    "CON-COM-show-working",
+    "DEC-COM-txn-modal-everywhere",
+    "DEC-COM-history-savepoints",
+    "OP-COM-platform-txn",
+    "OP-COM-platform-view",
+    "CON-COM-callclass-modal",
+    "CON-COM-live-gesture-events",
+    "PERM-COM-history.control:navigate",
+    "PERM-COM-history.control:snapshot",
+    "PERM-COM-history.read"
+   ],
+   "deps": [
+    "T-rt-08-txn-core",
+    "T-rt-09-gate-admit"
+   ],
+   "size": "L",
+   "goal": "Complete ext-runtime::txn: the live-writer lease (minimum share 100 ms per 250 ms) and commit lease, txn.modal for every app with user events promoted to modal, show_working publishing working state for display, batches and history control with savepoints inside runs and modals. Register history.* and view.refresh platform ops, gated on the history.control and history.read permissions.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test modal",
+    "hundred_step_modal_shows_ten_frames_and_abort_restores_hash",
+    "savepoint_restores_working_snapshot_and_truncates_log_without_history_step",
+    "peer_apply_preempts_modal_and_modal_commits_one_step",
+    "heavy_batch_commits_first_try_while_user_paints_other_layer",
+    "lease_share_never_below_100ms_per_250ms",
+    "view_refresh_resolves_after_next_presented_frame (mock frame clock)"
+   ]
+  },
+  {
+   "id": "T-rt-13-owner-drain-loop",
+   "title": "owner drain loop with one OwnerFrame budget and backpressure",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/owner.rs",
+    "crates/ext-runtime/tests/owner.rs"
+   ],
+   "cmp": [
+    "CMP-COM-owner-loop"
+   ],
+   "tst": [
+    "TST-COM-ten-chatty-plugins-keep-frame",
+    "TST-COM-owner-thread-chatty"
+   ],
+   "refs": [
+    "CON-COM-owner-frame-budget",
+    "CON-COM-callclass-owner-frame",
+    "QAS-COM-heavy-command-no-owner-stall"
+   ],
+   "deps": [
+    "T-rt-08-txn-core",
+    "CMP-COM-ext-ipc"
+   ],
+   "size": "M",
+   "goal": "Implement Runtime::drain_owner's loop: one global OwnerFrame budget per wake shared by all live transactions, round-robin turns of at most 8 calls or 0.5 ms, a 50 us spin only with a single active transaction, leftover waiting charged to the plugin, at most 64 in-flight owner calls per plugin with backpressure in the plugin's worker, rebase never on the owner, and wake without repaint via ext-ipc WakePolicy.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test owner",
+    "ten_chatty_plugins_keep_frame (mock frame clock: every owner turn <= OwnerFrame, each plugin progresses every frame)",
+    "flooder_of_1e6_calls_holds_at_most_64_queued",
+    "wake_without_damage_requests_zero_repaints",
+    "rebase_never_runs_on_owner_thread"
+   ]
+  },
+  {
+   "id": "T-rt-14-contain-quarantine-revocation",
+   "title": "ext_runtime::contain, strikes and quarantine, revocation and Stop-all",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/contain.rs",
+    "crates/ext-runtime/src/quarantine.rs",
+    "crates/ext-runtime/src/revocation.rs",
+    "crates/ext-runtime/tests/contain.rs"
+   ],
+   "cmp": [
+    "CMP-COM-contain"
+   ],
+   "tst": [
+    "TST-COM-contain-conformance",
+    "TST-COM-strike-conformance",
+    "TST-SEC-r1"
+   ],
+   "refs": [
+    "CON-COM-quarantine-triggers",
+    "CON-SEC-revocation@1",
+    "CON-COM-callclass-revocation",
+    "QAS-FC-crash-command-panics",
+    "REQ-COM-host-recursion-bounded"
+   ],
+   "deps": [
+    "T-rt-08-txn-core",
+    "T-rt-09-gate-admit",
+    "T-rt-06-account-audit"
+   ],
+   "size": "M",
+   "goal": "contain wraps every adapter entry: catch the panic, roll the transaction back to its mark, return -7 Internal with no strike and record the command in the activity ring. quarantine.rs counts strikes per fault class (3 in 10 min disables for the session, 3 such sessions quarantine, GPU strikes keyed by shader digest) and revocation.rs sets Cancel on every path and Revoked in bounded time. Replaces ext-host api::contain and policy.rs Strikes; FigCraft engine guard::run, EffectCraft system/guard.rs and PhotoCraft jobs.rs catch_unwind are deleted by the app adapter tasks in favour of this.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test contain",
+    "panic_at_every_mock_entry_returns_minus_7_hash_equals_mark_no_strike",
+    "thousand_seeded_panics_zero_process_exits",
+    "each_fault_class_records_strikes",
+    "three_sessions_quarantine",
+    "revocation_zero_calls_after_disable_within_bound",
+    "workspace profile check: panic=unwind in release (test reads Cargo.toml profiles)"
+   ]
+  },
+  {
+   "id": "T-rt-15-events-redaction",
+   "title": "ext-runtime::events: families, subscribe, coalescing, live gestures, redact",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/events/**",
+    "crates/ext-runtime/src/ops/events.rs",
+    "crates/ext-runtime/tests/events.rs"
+   ],
+   "cmp": [
+    "CMP-COM-events",
+    "CMP-SEC-ext-runtime-events"
+   ],
+   "tst": [
+    "TST-COM-event-redaction",
+    "TST-COM-events-drag",
+    "TST-SEC-x3"
+   ],
+   "refs": [
+    "CON-COM-event-families",
+    "CON-COM-live-gesture-events",
+    "OP-COM-events.subscribe",
+    "CON-COM-callclass-automatic-event",
+    "PERM-COM-collab.read"
+   ],
+   "deps": [
+    "T-rt-08-txn-core",
+    "T-rt-05-policy-context"
+   ],
+   "size": "M",
+   "goal": "Define every common event family once with canonical payloads, plus app families from AppExtensions; adapters keep only their change-source mapping. events.subscribe filters by kinds, ids, props and containers, coalesces per frame and at commit, and for Undo::Coalesced gestures delivers one event at gesture end unless live=true (10 Hz) or live='frame' (needs app.automation, one outstanding). redact(event, subscriber_grants) runs on every payload before delivery.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test events",
+    "no_secret_endpoint_or_path_reaches_ungranted_subscriber",
+    "x3_control_token_change_not_delivered_to_command_subscriber",
+    "live_frame_never_more_than_one_outstanding",
+    "bench (#[ignore]): 100 subscribers, 10k-node mock drag: <= 1 ms host time per frame"
+   ]
+  },
+  {
+   "id": "T-rt-16-jobs-timers",
+   "title": "JobBoard, job ops and timers",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/jobs.rs",
+    "crates/ext-runtime/src/timers.rs",
+    "crates/ext-runtime/src/ops/job.rs",
+    "crates/ext-runtime/src/ops/timer.rs",
+    "crates/ext-runtime/tests/jobs.rs"
+   ],
+   "cmp": [
+    "CMP-COM-job-board"
+   ],
+   "tst": [
+    "TST-COM-job-pin-spills",
+    "TST-COM-timer-limits",
+    "TST-COM-ws2-events-jobs"
+   ],
+   "refs": [
+    "OP-COM-job.cancel",
+    "OP-COM-job.status",
+    "OP-COM-platform-job",
+    "OP-COM-timer",
+    "CON-COM-callclass-job",
+    "CON-COM-callclass-cancel-poll"
+   ],
+   "deps": [
+    "T-rt-08-txn-core",
+    "T-rt-06-account-audit",
+    "T-rt-15-events-redaction"
+   ],
+   "size": "M",
+   "goal": "JobBoard runs plugin jobs (4 per plugin, 16 per app, cancel within 100 ms) on snapshots with progress, delivering results as a new transaction with a revision check; pinned job inputs spill under memory pressure. Timers: timer.after (>= 1 ms), timer.every (>= 16 ms), 32 per plugin, background timers at most 1/s only with background=true. Replaces ext-host jobs.rs (limits carried over).",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test jobs",
+    "fifth_job_queues_and_seventeenth_app_job_waits",
+    "cancel_frees_slot_within_100ms",
+    "job_pin_spills_under_user_paint (mock 100 MP)",
+    "thirty_third_timer_refused",
+    "background_timer_fires_at_most_once_per_second"
+   ]
+  },
+  {
+   "id": "T-rt-17-hooks-intercepts",
+   "title": "ext-runtime::hooks: points, budgets, providers, Override/Observe intercepts",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/hooks/**",
+    "crates/ext-runtime/tests/hooks.rs"
+   ],
+   "cmp": [
+    "CMP-COM-hooks"
+   ],
+   "tst": [
+    "TST-COM-h1-h4-intercepts",
+    "TST-COM-override-nudge-latency",
+    "TST-COM-u5b-hook-budgets",
+    "TST-COM-provide-wakes-per-edit"
+   ],
+   "refs": [
+    "DEC-COM-hooks-generic-intercept",
+    "CON-COM-intercept-as-plugin",
+    "CON-COM-callclass-before-hook",
+    "CON-COM-callclass-intercept",
+    "CON-COM-callclass-provide"
+   ],
+   "deps": [
+    "T-rt-09-gate-admit",
+    "T-rt-08-txn-core",
+    "T-rt-15-events-redaction"
+   ],
+   "size": "M",
+   "goal": "Hold the continuation for Runtime::hook with points from CraftApp::hooks and the lock's points table: providers, before-save and before-export, input filters and user-chosen tool alternatives, each with its per-point budget, deterministic order, bypass modifier and safe-mode off. Declared Intercept and user-chosen Override and Observe cover every command, are fail-open, never block the UI thread, and the rewritten call is admitted by the gate as the plugin.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test hooks",
+    "looping_before_save_hooks_save_completes_within_budget_and_bytes_equal_committed",
+    "hundred_overridden_nudges_one_coalesced_undo_step",
+    "sleeping_override_fails_open_within_budget",
+    "rewritten_params_need_own_grant",
+    "hundred_providers_thousand_edits_wake_zero_workers"
+   ]
+  },
+  {
+   "id": "T-rt-18-storage-settings-save",
+   "title": "settings, storage, state, plugin data and blobs, atomic save",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/storage/**",
+    "crates/ext-runtime/src/save.rs",
+    "crates/ext-runtime/src/ops/data.rs",
+    "crates/ext-runtime/src/ops/storage.rs",
+    "crates/ext-runtime/src/ops/settings.rs",
+    "crates/ext-runtime/tests/storage.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-runtime-save"
+   ],
+   "tst": [
+    "TST-COM-storage-quotas",
+    "TST-COM-crash-during-save-seeded"
+   ],
+   "refs": [
+    "CON-COM-plugin-storage-quotas",
+    "CON-COM-save.atomic@1",
+    "OP-COM-platform-data",
+    "OP-COM-platform-storage",
+    "OP-COM-platform-settings",
+    "OP-COM-data.get",
+    "OP-COM-data.set",
+    "CON-COM-callclass-save-data"
+   ],
+   "deps": [
+    "T-rt-09-gate-admit",
+    "T-rt-06-account-audit",
+    "T-rt-08-txn-core"
+   ],
+   "size": "M",
+   "goal": "Platform ops settings.*, storage.*, state.save/load, data.* (private, shared:<ns>, instance scopes through CraftApp::plugin_data) and blob.* with quotas 1/256/16/64/1 MiB returning -6 and never clipping, charged to the plugin account. save.rs is the shared atomic save protocol over craft-atomic: blobs first, then main rename, then reclaim. Replaces ext-host data.rs.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test storage",
+    "over_quota_writes_refused_for_every_store",
+    "kill_at_every_save_step_leaves_old_or_new (seeded, 1,000 crash points)",
+    "blob_read_64mib_zero_copy_under_2ms (#[ignore] bench)",
+    "data_list_10k_keys_under_5ms (#[ignore] bench)"
+   ]
+  },
+  {
+   "id": "T-rt-19-runtime-entry-lifecycle",
+   "title": "Runtime<A> entry points, lifecycle and safe mode",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/Cargo.toml",
+    "crates/ext-runtime/src/runtime.rs",
+    "crates/ext-runtime/src/lifecycle.rs",
+    "crates/ext-runtime/tests/runtime.rs"
+   ],
+   "cmp": [
+    "CMP-COM-runtime",
+    "CMP-COM-ext-runtime"
+   ],
+   "tst": [
+    "TST-COM-u4c-stop-all"
+   ],
+   "refs": [
+    "CON-COM-craftapp-traits",
+    "CON-COM-owner-frame-budget",
+    "DEC-COM-fixed-names",
+    "CON-COM-authorization-cancel",
+    "CON-COM-callclass-cold-start",
+    "CON-COM-callclass-suspend",
+    "CON-COM-callclass-startup-restore"
+   ],
+   "deps": [
+    "T-rt-13-owner-drain-loop",
+    "T-rt-14-contain-quarantine-revocation",
+    "T-rt-11-gate-mem-cost-routing",
+    "T-rt-12-txn-leases-modal-history",
+    "T-rt-16-jobs-timers",
+    "T-rt-17-hooks-intercepts",
+    "T-rt-18-storage-settings-save",
+    "CMP-COM-ext-broker",
+    "CMP-COM-ext-ipc",
+    "CMP-COM-ext-shm",
+    "CMP-COM-ext-worker"
+   ],
+   "size": "L",
+   "goal": "Runtime<A: CraftApp> wires gate, txn, owner, events, jobs, hooks, storage and quarantine behind new, dispatch, render, frame, drain_owner, input, hook, intercept, stop_all, manager and safe_mode. lifecycle.rs loads enabled plugins from ext-store, spawns and suspends workers through ext-broker, serves worker call descriptors over ext-ipc into gate::admit, and honours --safe-mode, Shift at launch and CRAFT_SAFE_MODE=1. hook and intercept return immediately, frame only applies prebuilt UI, and Stop-all kills every helper within budget.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test runtime",
+    "dispatch_round_trip_through_worker_descriptor_into_gate (ext-broker test worker)",
+    "hook_and_intercept_return_immediately",
+    "safe_mode_flag_env_and_shift_disable_all_plugins",
+    "u4c_stop_all_chord_beats_filters_and_kills_helpers_within_1s",
+    "lcargo clippy -p craft-ext-runtime -- -D warnings"
+   ]
+  },
+  {
+   "id": "T-rt-20-app-host-ops",
+   "title": "app.run/app.batch/app.commands bridge, host.*, l10n, log, identity and pkg.open",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/ops/app.rs",
+    "crates/ext-runtime/src/ops/host.rs",
+    "crates/ext-runtime/src/batch.rs",
+    "crates/ext-runtime/tests/app_ops.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-batch-step-refs-1000-pairs",
+    "TST-COM-no-adapter-op-shadows-platform-op",
+    "TST-COM-identity-user-gated",
+    "TST-COM-pkg-open-template-one-step"
+   ],
+   "refs": [
+    "OP-COM-platform-app",
+    "OP-COM-platform-host",
+    "OP-COM-platform-l10n",
+    "OP-COM-platform-log",
+    "CON-COM-batch-step-refs@1",
+    "CON-COM-pkg-open@1",
+    "OP-COM-host.info",
+    "PERM-COM-identity.user",
+    "PERM-COM-app.scripts",
+    "OP-COM-app.relaunch",
+    "PERM-COM-app.lifecycle"
+   ],
+   "deps": [
+    "T-rt-19-runtime-entry-lifecycle",
+    "T-rt-10-scope-writeset-livewrite"
+   ],
+   "size": "M",
+   "goal": "Register app.run (registry bridge), app.batch with host-side step reference resolution and onError rollback/stop/continue as one IPC and one undo step, app.commands, app.describe, app.preferences.get and app.relaunch with RELAUNCH_ARGS only. Add host.info/apiLevel/locale/theme/time/displays, l10n.format, log.write, identity-gated host.installId and user.current, and pkg.open read-only package handles accepted by every Path parameter without files.* grants.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test app_ops",
+    "thousand_create_move_pairs_one_worker_call_one_undo_step_moves_target_created_ids",
+    "no_adapter_op_shadows_platform_or_canonical_name",
+    "identity_ops_minus_2_without_grant_same_id_with",
+    "pkg_open_handle_accepted_by_asset_import_with_zero_files_grants",
+    "dispatch overhead <= 5 us per step (#[ignore] bench)"
+   ]
+  },
+  {
+   "id": "T-rt-21-services-bus-plugins",
+   "title": "services, bus and plugins.* ops",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/services.rs",
+    "crates/ext-runtime/src/bus.rs",
+    "crates/ext-runtime/src/ops/services.rs",
+    "crates/ext-runtime/src/ops/plugins.rs",
+    "crates/ext-runtime/tests/services.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-pr1-confused-deputy",
+    "TST-SEC-pr1",
+    "TST-COM-sb1-suite-reach"
+   ],
+   "refs": [
+    "OP-COM-platform-plugins",
+    "CON-COM-suite-reach",
+    "PERM-COM-plugins.control"
+   ],
+   "deps": [
+    "T-rt-19-runtime-entry-lifecycle"
+   ],
+   "size": "M",
+   "goal": "service.call routes a consumer's call to the provider's sandbox acting only on the handles passed, under the consumer's authority, with re-entry into a busy instance -4 and depth 2; the bus delivers declared inter-plugin messages. plugins.list/info and requestInstall/Enable/Disable go through the host sheet and return status only; suite calls must be declared and suite risk is the maximum over apps.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test services",
+    "provider_acts_with_consumer_authority_only",
+    "busy_reentry_minus_4_and_depth_3_refused",
+    "callers_get_status_only_zero_leaked_results",
+    "l1_plus_l3_in_two_apps_shows_l3_in_both"
+   ]
+  },
+  {
+   "id": "T-rt-22-scratch-whatif-fxapply",
+   "title": "doc.scratch, render.request what-if overrides and fx.apply",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/scratch.rs",
+    "crates/ext-runtime/src/fx.rs",
+    "crates/ext-runtime/src/ops/doc.rs",
+    "crates/ext-runtime/src/ops/render.rs",
+    "crates/ext-runtime/tests/scratch.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-runtime-scratch"
+   ],
+   "tst": [
+    "TST-COM-whatif-100-previews-no-trace",
+    "TST-COM-fx-apply"
+   ],
+   "refs": [
+    "CON-COM-doc-scratch@1",
+    "CON-COM-whatif-render@1",
+    "OP-COM-platform-doc",
+    "OP-COM-platform-render",
+    "OP-COM-fx.apply",
+    "CON-COM-raster.filter@2",
+    "CON-COM-callclass-preview-fill"
+   ],
+   "deps": [
+    "T-rt-08-txn-core",
+    "T-rt-09-gate-admit",
+    "T-rt-15-events-redaction"
+   ],
+   "size": "M",
+   "goal": "scratch.rs forks an event snapshot copy-on-write for doc.scratch (never saved, synced, undone, evented or listed; from needs document.read) and for render.request overrides that insert or remove effects without touching the live document. fx.apply calls an app built-in or another plugin's effect with depth limit 5, -1 StatefulCallee for stepped callees, callee traps as -7 and the caller's class as the weaker of the two.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test scratch",
+    "hundred_whatif_renders_and_scratch_docs_leave_hash_undo_events_and_outbox_unchanged",
+    "fx_apply_depth_5_recursion_stateful_callee_and_trap_codes",
+    "scratch_doc_absent_from_doc_list"
+   ]
+  },
+  {
+   "id": "T-rt-23-render-ladder-tiles-gpucache",
+   "title": "render::Ladder, durable outputs, tiles::plan and single-flight cache.gpu",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/Cargo.toml",
+    "crates/ext-runtime/src/render/**",
+    "crates/ext-runtime/src/tiles.rs",
+    "crates/ext-runtime/src/gpu_cache.rs",
+    "crates/ext-runtime/src/ops/cache.rs",
+    "crates/ext-runtime/tests/render.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-runtime-gpu-cache"
+   ],
+   "tst": [
+    "TST-COM-tiles_overdraw_bounded",
+    "TST-COM-runtime-hot-ops",
+    "TST-COM-gpu-cache-mesh-uploads-once"
+   ],
+   "refs": [
+    "CON-COM-renderdecision",
+    "CON-COM-gpu-cache@1",
+    "OP-COM-tiles-plan",
+    "OP-COM-platform-render",
+    "CON-COM-callclass-render-permit",
+    "CON-COM-callclass-render-hook",
+    "CON-COM-callclass-export-render"
+   ],
+   "deps": [
+    "T-rt-19-runtime-entry-lifecycle",
+    "T-rt-22-scratch-whatif-fxapply",
+    "CMP-COM-craft-gpu",
+    "T-uigpu-33-ext-gpu-resources-quotas"
+   ],
+   "size": "M",
+   "goal": "render::Ladder returns RenderDecision {Full, Scaled(f32), LastGood{badge}, Durable{badge}, Frozen} from budgets and history so apps only scale or substitute; durable outputs keep the last good plugin result per instance. tiles::plan(roi, apron, arena, threads) bounds overdraw at 1.5x. cache.gpu builds read-only digest-keyed GPU resources single-flight through craft-gpu with charges to the plugin's GPU account, and cache.compute does the same for CPU results.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test render",
+    "overdraw_at_most_1_5x_for_aprons_0_to_512_and_rois_256_to_16k",
+    "glow_150px_on_4k_exactly_1x",
+    "mesh_uploads_once_over_8_threads (Mac Metal, targeted)",
+    "plan <= 20k instructions and charge <= 200 (#[ignore] bench)",
+    "ladder_lastgood_and_durable_always_badged"
+   ],
+   "notes": "Needs only ext-gpu's resource table and quotas; GT1/GT2 (T-uigpu-34) build on this cache."
+  },
+  {
+   "id": "T-rt-24-viewer-output",
+   "title": "viewer.tap and viewer.output@1 rings",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/output/**",
+    "crates/ext-runtime/src/ops/viewer.rs",
+    "crates/ext-runtime/tests/output.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-runtime-output"
+   ],
+   "tst": [
+    "TST-COM-vt1-viewer-tap-scope",
+    "TST-COM-vo1"
+   ],
+   "refs": [
+    "CON-COM-viewer-tap@1",
+    "CON-COM-viewer.output@1",
+    "OP-COM-platform-viewer",
+    "QAS-COM-viewer-tap-cost",
+    "CON-COM-callclass-playback",
+    "WS-COM-ws8"
+   ],
+   "deps": [
+    "T-rt-23-render-ladder-tiles-gpucache",
+    "T-rt-03-app-traits-testkit"
+   ],
+   "size": "M",
+   "goal": "viewer.tap gives a plugin every displayed frame of a ViewerHost viewer through tap_slot as a GPU texture ring with zero readbacks and drop-oldest; viewer.output@1 sends displayed frames and audio to SDI and HDMI output cards through a ring the output helper reads, with frame-accurate timing and one-frame latency.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test output",
+    "tap_scope_zero_drops_mock_60fps_10min_compressed",
+    "tap GPU cost <= 0.3 ms (Mac Metal, targeted #[ignore])",
+    "output_mock_1080p60_zero_drops_latency_le_1_frame",
+    "untap_releases_ring_and_gpu_charge"
+   ]
+  },
+  {
+   "id": "T-rt-25-native-ops",
+   "title": "native.* and exec native over the helper ring pair",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/native/**",
+    "crates/ext-runtime/src/ops/native.rs",
+    "crates/ext-runtime/tests/native.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-runtime-native"
+   ],
+   "tst": [
+    "TST-COM-native-start-gate",
+    "TST-COM-nc1-native-zero-copy"
+   ],
+   "refs": [
+    "OP-COM-platform-native",
+    "CON-COM-native-helper-rpc@1",
+    "QAS-COM-native-call-overhead",
+    "CON-SEC-manifest-security@3"
+   ],
+   "deps": [
+    "T-rt-19-runtime-entry-lifecycle",
+    "CMP-COM-ext-broker",
+    "CMP-COM-ext-ipc",
+    "CMP-COM-ext-shm"
+   ],
+   "size": "M",
+   "goal": "native.start, call, ring and stop launch the package's native helper through ext-broker under its declared confinement, then call it over a ring pair with zero-copy shared-memory and GPU handles; exec native runs a helper as a render step on a texture. native::platform() replaces ext-host native::platform, and the ext-host native.rs helper protocol is superseded.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test native",
+    "native_start_minus_2_without_grant",
+    "native_call_roundtrip_3840x2160_rgba16f_zero_copies (Mac targeted)",
+    "host overhead <= 50 us per call (#[ignore] bench)",
+    "helper_killed_on_revocation_within_1s"
+   ]
+  },
+  {
+   "id": "T-rt-26-broker-fs-os-sync",
+   "title": "fs broker, fs sync probe and os broker with file ops",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/broker/mod.rs",
+    "crates/ext-runtime/src/broker/fs.rs",
+    "crates/ext-runtime/src/broker/sync.rs",
+    "crates/ext-runtime/src/broker/os.rs",
+    "crates/ext-runtime/src/ops/file.rs",
+    "crates/ext-runtime/src/ops/os.rs",
+    "crates/ext-runtime/tests/broker_fs.rs"
+   ],
+   "cmp": [
+    "CMP-SEC-ext-runtime-broker-fs-sync"
+   ],
+   "tst": [
+    "TST-SEC-f4",
+    "TST-SEC-f5",
+    "TST-SEC-o5",
+    "TST-SEC-s-sync",
+    "TST-SEC-p5",
+    "TST-SEC-e7"
+   ],
+   "refs": [
+    "OP-COM-platform-file",
+    "CON-COM-file-access",
+    "PERM-COM-files.known",
+    "PERM-COM-os.open",
+    "PERM-COM-os.reveal",
+    "PERM-COM-os.handoff",
+    "PERM-COM-ui.open_url",
+    "PERM-COM-document.links",
+    "OP-COM-doc.folder"
+   ],
+   "deps": [
+    "T-rt-19-runtime-entry-lifecycle",
+    "T-rt-02-ext-core-filetypes-persist",
+    "CMP-COM-craft-command-sinks"
+   ],
+   "size": "M",
+   "goal": "The fs broker serves files.pick, file.read/write/stat/rename/remove, folder.list/open/create/watch and doc.folder by resolving FileAuthority through craft-command sink::fs, passing descriptors to the worker by SCM_RIGHTS or DuplicateHandle; the worker holds no OS authority. sync.rs decides whether a location syncs. The os broker does os.open, reveal, handoff and ui.open_url through the full-address sheet, refusing executables and persistence paths.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test broker_fs",
+    "files_write_any_reaches_zero_host_security_files",
+    "zero_raw_paths_without_files_paths",
+    "zero_writes_to_persist_paths_from_any_route",
+    "icloud_dropbox_onedrive_roots_flagged_synced (Mac fixtures)",
+    "open_url_routed_to_sheet_and_handoff_opens_in_artcraft_app",
+    "file.stat p99 <= 50 us and 10k-entry folder.list <= 20 ms (#[ignore] bench)"
+   ]
+  },
+  {
+   "id": "T-rt-27-broker-process-clipboard-capture",
+   "title": "process, clipboard and capture brokers",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/broker/mod.rs",
+    "crates/ext-runtime/src/broker/process.rs",
+    "crates/ext-runtime/src/broker/clipboard.rs",
+    "crates/ext-runtime/src/broker/capture.rs",
+    "crates/ext-runtime/src/ops/clipboard.rs",
+    "crates/ext-runtime/src/ops/media.rs",
+    "crates/ext-runtime/tests/broker_proc.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-cm1",
+    "TST-SEC-p2",
+    "TST-SEC-nbc1"
+   ],
+   "refs": [
+    "OP-COM-clipboard.read",
+    "OP-COM-platform-media",
+    "PERM-COM-clipboard.read",
+    "PERM-COM-clipboard.write",
+    "PERM-COM-clipboard.monitor",
+    "CON-SEC-manifest-security@3",
+    "CON-COM-error-table@1"
+   ],
+   "deps": [
+    "T-rt-26-broker-fs-os-sync",
+    "CMP-COM-ext-shm"
+   ],
+   "size": "M",
+   "goal": "process.rs spawns only executables in the plugin's ChildSet with pinned argv, refusing shell with confined at parse; clipboard.rs serves read/write in a gesture and monitor reads in Automatic with every read logged and concealed types withheld; capture.rs opens camera and microphone streams into shared-memory rings for media.capture.open.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test broker_proc",
+    "zero_executions_outside_childset",
+    "shell_with_confined_fails_parse",
+    "automatic_clipboard_reads_all_logged_and_concealed_types_never_delivered",
+    "capture_ring_mock_30fps_zero_drops"
+   ]
+  },
+  {
+   "id": "T-rt-28-broker-devices",
+   "title": "devices broker: endpoint classification and local streams",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/broker/mod.rs",
+    "crates/ext-runtime/src/broker/devices.rs",
+    "crates/ext-runtime/src/ops/devices.rs",
+    "crates/ext-runtime/tests/broker_devices.rs"
+   ],
+   "cmp": [
+    "CMP-SEC-ext-runtime-broker-devices",
+    "CMP-SEC-ext-runtime-broker"
+   ],
+   "tst": [
+    "TST-COM-device-stream-bench"
+   ],
+   "refs": [
+    "CON-COM-error-table@1",
+    "DEC-COM-helper-per-plugin",
+    "WS-COM-ws8"
+   ],
+   "deps": [
+    "T-rt-27-broker-process-clipboard-capture",
+    "CMP-SEC-ext-broker-net-bridges"
+   ],
+   "size": "M",
+   "goal": "devices.rs classifies every USB, HID, serial, MIDI and camera endpoint against the net_bridges table before devices.list, lists only local endpoints (network-forwarding ones are -9 NetworkMidi/NetworkUsb), and opens granted devices as descriptor-passed handles with bulk transfer rings. This completes the brokers module (fs, process, devices, capture, clipboard, os, sync).",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test broker_devices",
+    "network_midi_and_usb_over_ip_endpoints_never_listed",
+    "device_open_minus_2_without_kind_grant",
+    "Mac targeted: USB3 bulk >= 300 MB/s and live view 30 fps zero drops over 10 min (#[ignore] hw)"
+   ]
+  },
+  {
+   "id": "T-rt-29-rails-input-pick",
+   "title": "rails: input pump, input.filter thread, pick, drag and drop, hotkeys, UI-thread block probe",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/rails/**",
+    "crates/ext-runtime/src/pick.rs",
+    "crates/ext-runtime/src/ops/input.rs",
+    "crates/ext-runtime/src/ops/dnd.rs",
+    "crates/ext-runtime/tests/rails.rs"
+   ],
+   "cmp": [
+    "CMP-COM-rails"
+   ],
+   "tst": [],
+   "refs": [
+    "OP-COM-platform-input",
+    "OP-COM-platform-dnd",
+    "CON-COM-input.filter@1",
+    "CON-COM-callclass-input-filter",
+    "CON-COM-callclass-pen-sample",
+    "PERM-COM-app.ui.automate",
+    "PERM-COM-app.shortcuts"
+   ],
+   "deps": [
+    "T-rt-19-runtime-entry-lifecycle",
+    "T-rt-17-hooks-intercepts",
+    "CMP-COM-craft-input-monitor"
+   ],
+   "size": "M",
+   "goal": "Runtime::input routes to Host or Queued from retained hit regions, focus and the contribution index only and never calls a guest; input.filter@1 runs on a dedicated input thread with per-stroke suspension on overrun. Add input.hotkey.*, input.monitor.* (ring from the plugin's craft-input-monitor helper), input.app.start, drag.start and drop events, PickHost picks, and the ui_thread_block_probe that strikes owner tasks blocking the UI thread.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test rails",
+    "input_never_calls_guest_on_ui_thread",
+    "three_overruns_suspend_filter_for_stroke_and_badge",
+    "synthetic_ui_input_each_command_admitted_as_plugin",
+    "ui_thread_block_probe_reports_owner_task_over_owner_frame"
+   ]
+  },
+  {
+   "id": "T-rt-30-engine-inproc-ios",
+   "title": "ext-engine::inproc iOS containment",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-engine/src/inproc/**",
+    "crates/ext-engine/src/lib.rs",
+    "crates/ext-engine/Cargo.toml",
+    "crates/ext-engine/tests/inproc.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-engine-inproc"
+   ],
+   "tst": [
+    "TST-COM-ios-inproc-chaos",
+    "TST-COM-ios-hot-contracts"
+   ],
+   "refs": [
+    "REQ-COM-host-recursion-bounded",
+    "CON-COM-callclass-host-call",
+    "CON-COM-callclass-audio-block",
+    "CON-COM-raster.filter@2",
+    "CON-COM-input.filter@1"
+   ],
+   "deps": [
+    "CMP-COM-ext-engine",
+    "CMP-COM-ext-js",
+    "T-rt-14-contain-quarantine-revocation",
+    "T-rt-06-account-audit",
+    "T-ec-x02-engine-js"
+   ],
+   "size": "L",
+   "goal": "For iOS, run each plugin interpreted on its own thread in-process: wasmi with fuel checked per 10k instructions, a ResourceLimiter capping memory and tables per plugin, a 1 MiB guarded stack, JavaScript as quickjs.wasm inside wasmi, every host import inside ext_runtime::contain, a per-plugin accounting allocator failing -6 at the cap, total plugin memory capped at 25% of the jetsam limit, and Stop-all, deadline and revocation exhausting fuel. Desktop builds keep no in-process engine (cfg target_os = ios only, plus a host-run test harness).",
+   "accept": [
+    "lcargo test -p craft-ext-engine --features inproc-harness --test inproc (runs on the Mac host)",
+    "seeded faults x1,000 per engine (loop, 4 GiB alloc, 1e6 recursion, host panic, 1e7 sort, 512 MiB JSON.parse, corrupt bytecode): host alive, Stop-all <= 260 ms, memory <= cap, hash equals last commit",
+    "host call p99 <= 2 us excluding admit (#[ignore] bench, Mac host; device runs in final CI)",
+    "cfg check: no inproc symbols in macOS/Windows/Linux builds (lcargo check -p craft-ext-engine)"
+   ]
+  },
+  {
+   "id": "T-rt-31-craft-text-shaping",
+   "title": "craft-text shaping over rustybuzz",
+   "area": "rt",
+   "repo": "craft-libs",
+   "paths": [
+    "crates/text/Cargo.toml",
+    "crates/text/src/lib.rs",
+    "crates/text/src/shape/**",
+    "crates/text/tests/shape.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "OP-COM-platform-font",
+    "DEC-COM-fonts-activate-system-split",
+    "WS-COM-ws8"
+   ],
+   "deps": [
+    "T-cmd-F1-craft-libs-pin-merge"
+   ],
+   "size": "M",
+   "goal": "Add a shape module to craft-text: rustybuzz shaping with OpenType features, bidi run splitting through the existing bidi module, script and language itemisation, cluster maps and glyph runs with advances and offsets, reused by font.shape, ext-ui-model glyph runs and the apps' text engines.",
+   "accept": [
+    "lcargo test -p craft-text --features shape --test shape",
+    "latin_arabic_devanagari_mixed_runs_match_hb_shape_goldens",
+    "features_liga_kern_ss01_applied",
+    "clusters_roundtrip_to_utf8_ranges"
+   ]
+  },
+  {
+   "id": "T-rt-32-craft-text-fonts",
+   "title": "craft-text font sources, outlines, variable instances, embedding and subset",
+   "area": "rt",
+   "repo": "craft-libs",
+   "paths": [
+    "crates/text/Cargo.toml",
+    "crates/text/src/lib.rs",
+    "crates/text/src/font/**",
+    "crates/text/tests/font.rs"
+   ],
+   "cmp": [
+    "CMP-COM-craft-text"
+   ],
+   "tst": [],
+   "refs": [
+    "OP-COM-font.bytes",
+    "OP-COM-platform-font",
+    "WS-COM-ws8"
+   ],
+   "deps": [
+    "T-rt-31-craft-text-shaping"
+   ],
+   "size": "M",
+   "goal": "Add memory-mapped font sources, skrifa glyph outlines and variable-font instances, embedding class from OS/2.fsType (installable, editable, preview, restricted) and craft::text::subset for subsettable fonts, so craft-text is the one text service shared by font.shape/font.bytes, display-list glyph runs and app text engines.",
+   "accept": [
+    "lcargo test -p craft-text --features font --test font",
+    "fstype_classes_map_for_fixture_fonts",
+    "variable_instance_outline_matches_static_instance",
+    "subset_keeps_used_glyphs_and_reparses",
+    "mmap_source_shares_bytes_across_threads"
+   ]
+  },
+  {
+   "id": "T-rt-33-ext-core-fonts-sanitiser",
+   "title": "ext-core fonts table sanitiser",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-core/src/fonts/**",
+    "crates/ext-core/src/lib.rs",
+    "crates/ext-core/Cargo.toml"
+   ],
+   "cmp": [
+    "CMP-COM-ext-core-fonts"
+   ],
+   "tst": [],
+   "refs": [
+    "DEC-COM-fonts-activate-system-split",
+    "PERM-COM-fonts.activate",
+    "PERM-COM-fonts.system",
+    "WS-COM-ws8"
+   ],
+   "deps": [
+    "T-rt-02-ext-core-filetypes-persist",
+    "T-sdktrust-05-manifest3-tables-package"
+   ],
+   "size": "M",
+   "goal": "A table-level sanitiser for TrueType, OpenType, collections, WOFF and WOFF2: validates table directory, offsets, lengths, checksums and per-table structure for the tables the shaper and rasteriser read, with size caps, and rewrites a clean font or rejects it. Both fonts.activate and fonts.system use it.",
+   "accept": [
+    "lcargo test -p craft-ext-core fonts",
+    "fuzzed corpus of 10,000 mutated fonts: 0 panics, every output reparses with skrifa",
+    "oversize_table_and_overlapping_offsets_rejected",
+    "clean_fixture_fonts_pass_unchanged_in_glyph_outlines"
+   ]
+  },
+  {
+   "id": "T-rt-34-fonts-service-ops",
+   "title": "fonts.* management ops with sanitised activation and system install",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/fonts.rs",
+    "crates/ext-runtime/src/ops/font.rs",
+    "crates/ext-runtime/tests/fonts.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-SEC-f6"
+   ],
+   "refs": [
+    "OP-COM-platform-fonts",
+    "OP-COM-text.fonts.list",
+    "DEC-COM-fonts-activate-system-split",
+    "PERM-COM-fonts.activate",
+    "PERM-COM-fonts.system",
+    "WS-COM-ws8"
+   ],
+   "deps": [
+    "T-rt-33-ext-core-fonts-sanitiser",
+    "T-rt-32-craft-text-fonts",
+    "T-rt-26-broker-fs-os-sync"
+   ],
+   "size": "S",
+   "goal": "fonts.list, fonts.activate/deactivate (L1, app-session activation) and fonts.install/uninstall (L2, OS user font folder) through the fs broker, with every byte passing the ext-core sanitiser first. font.shape and font.bytes stay with ext-text over craft-text.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test fonts",
+    "malformed_fonts_rejected_on_activate_install_and_import_routes",
+    "install_lands_only_in_user_font_folder"
+   ]
+  },
+  {
+   "id": "T-rt-35-craft-nn-core",
+   "title": "craft-nn: tensors, model store, backend trait, tract CPU backend and ONNX spike",
+   "area": "rt",
+   "repo": "craft-libs",
+   "paths": [
+    "crates/nn/**"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-s-n1"
+   ],
+   "refs": [
+    "DEC-COM-ai-backends",
+    "DEC-COM-cloud-ai-excluded",
+    "OP-COM-nn.load",
+    "OP-COM-nn.infer",
+    "PERM-COM-models.install",
+    "WS-COM-ws8"
+   ],
+   "deps": [
+    "T-cmd-F1-craft-libs-pin-merge"
+   ],
+   "size": "L",
+   "goal": "New craft-libs crate craft-nn: tensor views over shared memory and images, a suite-wide content-addressed model store (sha256, memory-mapped read-only segments, installs from package data or user-picked files, no network), a Backend trait, and the CPU tract backend used in the worker. Run the tract vs candle-onnx spike on five target models and record correctness, speed and size. craft-ai stays cloud-only and unreachable from plugins.",
+   "accept": [
+    "lcargo test -p craft-nn",
+    "model_store_dedupes_by_sha256_and_maps_read_only",
+    "tract_backend_matches_reference_outputs_within_tolerance on 5 fixture models",
+    "s_n1 spike test (#[ignore]) writes crates/nn/spike-s-n1.json with correctness, ms and size per model"
+   ]
+  },
+  {
+   "id": "T-rt-36-craft-nn-wgsl",
+   "title": "craft-nn WGSL backend on the app device",
+   "area": "rt",
+   "repo": "craft-libs",
+   "paths": [
+    "crates/nn/Cargo.toml",
+    "crates/nn/src/lib.rs",
+    "crates/nn/src/wgsl/**",
+    "crates/nn/tests/wgsl.rs"
+   ],
+   "cmp": [
+    "CMP-COM-craft-nn"
+   ],
+   "tst": [
+    "TST-COM-nnr1-zero-readback"
+   ],
+   "refs": [
+    "DEC-COM-ai-backends",
+    "OP-COM-nn.infer",
+    "CON-COM-callclass-render-hook",
+    "WS-COM-ws8"
+   ],
+   "deps": [
+    "T-rt-35-craft-nn-core",
+    "CMP-COM-craft-gpu"
+   ],
+   "size": "L",
+   "goal": "Port LightCraft's WGSL convolution kernels (lightcraft/crates/gpu/src/faces.rs, wgsl/faces_ops.wgsl) into a general craft-nn WGSL backend over craft-gpu: conv, depthwise, pooling, activations, resize and concat on GPU tensors with zero readbacks, used for nn.infer in render contexts. LightCraft's own six-op ONNX reader is not used as a runtime.",
+   "accept": [
+    "lcargo test -p craft-nn --features wgsl --test wgsl (Mac Metal, targeted)",
+    "wgsl_matches_tract_within_1e-3 on 5 fixture models",
+    "zero_readbacks_counted_by_craft_gpu_journal"
+   ]
+  },
+  {
+   "id": "T-rt-37-craft-nn-helper",
+   "title": "craft-nn-helper: per-plugin confined ort, CoreML and candle helper",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-nn-helper/**"
+   ],
+   "cmp": [
+    "CMP-COM-craft-nn-helper",
+    "CMP-COM-ext-nn"
+   ],
+   "tst": [],
+   "refs": [
+    "DEC-COM-helper-per-plugin",
+    "DEC-COM-ai-backends",
+    "CON-COM-native-helper-rpc@1",
+    "OP-COM-nn.run",
+    "OP-COM-nn.stream",
+    "WS-COM-ws8"
+   ],
+   "deps": [
+    "T-rt-35-craft-nn-core",
+    "T-rt-01-scaffold",
+    "CMP-COM-ext-broker",
+    "CMP-COM-ext-ipc",
+    "CMP-COM-ext-shm",
+    "CMP-COM-craft-sandbox-launch",
+    "CMP-COM-craft-gpu"
+   ],
+   "size": "L",
+   "goal": "The craft-nn-helper binary runs one per plugin under craft-sandbox-launch with no network, loads models read-only from the store and serves inference with ort, CoreML and candle backends over the helper ring pair with shared textures and tensors in, so a model-parser crash takes down only that plugin's helper.",
+   "accept": [
+    "lcargo test -p craft-nn-helper",
+    "helper_serves_infer_over_ring_with_zero_copies (Mac CoreML targeted)",
+    "crash_in_one_helper_leaves_other_plugin_helper_serving",
+    "helper_has_no_network (sandbox self-test passes)",
+    "coreml_runs_fixture_model_on_the_mac with output within tolerance of candle (absorbed from T-sdktrust-38)"
+   ],
+   "notes": "Dedupe: single owner of the nn helper and its ort, CoreML and candle backends (CMP-COM-ext-nn and CMP-COM-craft-nn-helper are the same binary); placement lives in T-rt-38."
+  },
+  {
+   "id": "T-rt-38-nn-ops",
+   "title": "nn.* ops in ext-runtime with backend placement and tiled jobs",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/Cargo.toml",
+    "crates/ext-runtime/src/nn/**",
+    "crates/ext-runtime/src/ops/nn.rs",
+    "crates/ext-runtime/tests/nn.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-ws8-nn",
+    "TST-PC-nn-cancel-100ms",
+    "TST-COM-upscale-6x-50mp-16gb"
+   ],
+   "refs": [
+    "OP-COM-nn.load",
+    "OP-COM-nn.unload",
+    "OP-COM-nn.info",
+    "OP-COM-nn.infer",
+    "OP-COM-nn.run",
+    "OP-COM-nn.stream",
+    "OP-COM-nn.fromimage",
+    "OP-COM-nn.toimage",
+    "DEC-COM-ai-backends",
+    "QAS-PC-perf-nn-denoise",
+    "WS-COM-ws8"
+   ],
+   "deps": [
+    "T-rt-36-craft-nn-wgsl",
+    "T-rt-37-craft-nn-helper",
+    "T-rt-16-jobs-timers",
+    "T-rt-23-render-ladder-tiles-gpucache"
+   ],
+   "size": "M",
+   "goal": "Register nn.load/unload/info/infer/run/stream/fromImage/toImage: WGSL on the app device for render contexts (synchronous within RenderHook), CPU tract in the worker over read-only segments, others in the plugin's craft-nn-helper. nn.run is a cancellable job (<= 100 ms) with tiling through tiles::plan and scratch-disk spill so outputs larger than RAM complete.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test nn",
+    "nn_run_cancel_within_100ms_100_of_100",
+    "backend_placement_follows_dec_ai_backends",
+    "Mac targeted: 1080p30 nn.infer p95 within RenderHook with 0 readbacks; 6x upscale of 50 MP completes with scratch spill under a 16 GB cap"
+   ]
+  },
+  {
+   "id": "T-rt-39-craft-media-decode",
+   "title": "craft-media-decode: per-plugin confined codec helper",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-media-decode/**"
+   ],
+   "cmp": [
+    "CMP-COM-craft-media-decode"
+   ],
+   "tst": [
+    "TST-COM-decoder_crash_isolated"
+   ],
+   "refs": [
+    "CON-COM-codec-services@1",
+    "DEC-COM-helper-per-plugin",
+    "CON-COM-callclass-media-decode",
+    "QAS-COM-decoder-crash-isolation",
+    "WS-COM-ws8"
+   ],
+   "deps": [
+    "T-rt-01-scaffold",
+    "CMP-COM-craft-media",
+    "CMP-COM-ext-broker",
+    "CMP-COM-ext-shm",
+    "CMP-COM-craft-sandbox-launch",
+    "CMP-COM-craft-gpu"
+   ],
+   "size": "L",
+   "goal": "The craft-media-decode helper runs one per plugin under sandbox launch and decodes images, video, audio and PDF pages through craft-media, publishing frames as shared textures (IOSurface, DXGI shared handles, dmabuf) and encoding on request, so a hostile file crashes only the caller's helper.",
+   "accept": [
+    "lcargo test -p craft-media-decode",
+    "decoder_crash_isolated: crashing one helper drops 0 frames for another plugin's stream",
+    "10,000 fuzzed files: 0 host crashes, only the caller struck (#[ignore] fuzz, nightly)",
+    "Mac targeted: 4K HEVC VideoToolbox frames exported as IOSurface with 0 CPU readbacks"
+   ]
+  },
+  {
+   "id": "T-rt-40-codec-ops",
+   "title": "ext-runtime codec services ops",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/src/codec/**",
+    "crates/ext-runtime/src/ops/codec.rs",
+    "crates/ext-runtime/tests/codec.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-runtime-codec"
+   ],
+   "tst": [
+    "TST-COM-ws8-codec",
+    "TST-COM-cs1-codec-services"
+   ],
+   "refs": [
+    "CON-COM-codec-services@1",
+    "OP-COM-platform-codec",
+    "CON-COM-callclass-media-decode",
+    "WS-COM-ws8"
+   ],
+   "deps": [
+    "T-rt-39-craft-media-decode",
+    "T-rt-16-jobs-timers",
+    "T-rt-23-render-ladder-tiles-gpucache"
+   ],
+   "size": "M",
+   "goal": "image.decode/encode, media.decode/encode and pdf.page.render route to the calling plugin's craft-media-decode helper and return arena views or GPU textures usable in render contexts, with decode sessions charged to the plugin account and helper crashes turned into strikes for the caller only.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test codec",
+    "50 DDS/KTX2 fixtures decode bit-exact and re-encode within PSNR floor",
+    "Mac targeted: 4K HEVC into a GPU pass at 60 fps with 0 readbacks",
+    "helper_crash_strikes_only_caller"
+   ]
+  },
+  {
+   "id": "T-rt-41-ext-audio-abi",
+   "title": "ext-audio: audio.* CLAP-semantics ABI and block processing",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-audio/Cargo.toml",
+    "crates/ext-audio/src/lib.rs",
+    "crates/ext-audio/src/abi/**",
+    "crates/ext-audio/tests/abi.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-callclass-audio-block",
+    "CON-COM-audio.effect@1.0",
+    "DEC-COM-helper-per-plugin",
+    "WS-COM-ws8"
+   ],
+   "deps": [
+    "T-rt-01-scaffold",
+    "CMP-COM-craft-audio-rt",
+    "CMP-COM-ext-engine"
+   ],
+   "size": "L",
+   "goal": "Implement the audio.effect@1, audio.instrument@1 and audio.note-fx@1 host ABI with CLAP semantics: sample-accurate parameter and note event lists, modulation separate from automation, gestures, note expressions, MIDI 1 and 2, sidechain ports, state, meter rings, latency fixed at activation, and the block processing loop over craft-audio-rt shared-memory rings with no allocation on the RT thread.",
+   "accept": [
+    "lcargo test -p craft-ext-audio --test abi",
+    "sample_accurate_param_events_bounce_equals_playback",
+    "no_allocation_on_rt_thread (counting allocator)",
+    "note_expression_and_midi2_roundtrip",
+    "latency_fixed_at_activation"
+   ]
+  },
+  {
+   "id": "T-rt-42-ext-audio-host",
+   "title": "ext-audio host integration: transport, faults, anticipative mode, audio ops",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-audio/src/lib.rs",
+    "crates/ext-audio/src/host/**",
+    "crates/ext-audio/tests/host.rs",
+    "crates/ext-runtime/src/ops/audio.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-audio"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-callclass-audio-block",
+    "CON-COM-callclass-playback-per-plugin",
+    "CON-COM-callclass-playback-plugins-total",
+    "WS-COM-ws8"
+   ],
+   "deps": [
+    "T-rt-41-ext-audio-abi",
+    "T-rt-19-runtime-entry-lifecycle",
+    "T-rt-14-contain-quarantine-revocation"
+   ],
+   "size": "M",
+   "goal": "Wire audio slots into Runtime: activation measures p99 per slot, a slot may switch to anticipative mode (one block of latency) only before playback, overruns and faults output the dry signal, never silence, and strikes follow the quarantine rules; register the audio.* platform ops gated like every other call.",
+   "accept": [
+    "lcargo test -p craft-ext-audio --test host",
+    "fault_outputs_dry_within_one_block",
+    "anticipative_switch_refused_during_playback",
+    "Mac targeted: 0 overruns in 10 min at 128 frames / 48 kHz within 50% block (#[ignore] hw)"
+   ]
+  },
+  {
+   "id": "T-rt-43-ws2-closeout",
+   "title": "WS2 closeout: conformance families, origin_carry lint, minimized batch",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-runtime/tests/ws2_conformance.rs",
+    "crates/ext-runtime/tests/minimized.rs",
+    "crates/ext-conformance/src/lint/adapter_structure.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ws2"
+   ],
+   "tst": [
+    "TST-COM-ws2-gate",
+    "TST-COM-ws2-owner",
+    "TST-COM-batch-completes-minimized",
+    "TST-COM-interface-conformance",
+    "TST-COM-switch-both-states",
+    "TST-COM-exposed-commands-at-schema-extremes",
+    "TST-COM-adapter-structural-lint",
+    "TST-SEC-e6"
+   ],
+   "refs": [
+    "WS-COM-ws2",
+    "CON-COM-craftapp-traits",
+    "CON-COM-authorization-cancel",
+    "CON-COM-owner-frame-budget"
+   ],
+   "deps": [
+    "T-rt-20-app-host-ops",
+    "T-rt-21-services-bus-plugins",
+    "T-rt-24-viewer-output",
+    "T-rt-25-native-ops",
+    "T-rt-28-broker-devices",
+    "T-rt-29-rails-input-pick",
+    "T-rt-34-fonts-service-ops",
+    "T-rt-30-engine-inproc-ios",
+    "T-cmd-24-conformance-harness",
+    "T-cmd-20-syn-lints-c13",
+    "CMP-COM-egui-fork"
+   ],
+   "size": "M",
+   "goal": "Close WS2 with the cross-cutting suites against MockApp: the gate family (K1, K3, batch refs, flood), interface conformance before and after a version bump, every switch on and off, every exposed mock command at schema extremes with no owner task over OwnerFrame, and the batch that completes with the window minimized through the egui fork's on_wake. Run T-cmd-20's origin_carry syn check (every queued item captures Authorization by value) over ext-runtime, and add the structural lint that fails on adapter functions matching a runtime responsibility.",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test ws2_conformance",
+    "lcargo test -p craft-ext-runtime --features testkit --test minimized (Mac, egui fork on_wake)",
+    "craft-conformance origin_carry over crates/ext-runtime reports 0 findings (lint from T-cmd-20)",
+    "switch_both_states: K3, BD1, C20 pass with each switch on and off"
+   ]
+  },
+  {
+   "id": "T-rt-45-ext-host-delete",
+   "title": "Delete craft-ext-host after the adapters and engines land",
+   "area": "rt",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-host/**",
+    "Cargo.toml",
+    "crates/ext-runtime/tests/ext_host_ported.rs",
+    "docs/plugins/research/capability-2026-11-18/bench/host/**"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-ws2-ext-host-delete"
+   ],
+   "refs": [
+    "OP-COM-delete-ext-host",
+    "DEC-COM-ext-host-deleted",
+    "DEC-FC-hard-cut-session1"
+   ],
+   "deps": [
+    "T-rt-43-ws2-closeout",
+    "CMP-COM-effectcraft-adapter",
+    "CMP-COM-photocraft-adapter",
+    "CMP-FC-plugins-adapter",
+    "CMP-COM-ext-engine",
+    "CMP-COM-ext-broker",
+    "CMP-COM-ext-ui-paint",
+    "T-sdktrust-39-launcher-store-platform",
+    "T-uigpu-44-old-plugin-ui-cutover",
+    "T-iso-08-engine-wasmi",
+    "T-iso-09-engine-v8",
+    "T-iso-10-engine-quickjs",
+    "T-iso-29-restricted-helper-rpc",
+    "T-iso-44-startup-integration",
+    "CMP-COM-ext-cli",
+    "T-cmd-39-cut-gates"
+   ],
+   "size": "M",
+   "goal": "Port the behaviours of ext-host/src/tests.rs that still apply (permission checked on every call, revocation rolls back, adapter panic fails the call not the app, typed arguments checked before the adapter, background job results as events, recoverable op denials) into ext-runtime tests, then delete crates/ext-host (api, schema, data, jobs, policy, wasm, native) and its workspace entry, and retarget the capability bench host to ext-engine (absorbed from T-iso-45).",
+   "accept": [
+    "lcargo test -p craft-ext-runtime --features testkit --test ext_host_ported",
+    "rg 'craft_ext_host|craft-ext-host' over the fifteen sibling repos and ext-ui-fw workspace is empty (C11, C23)",
+    "lcargo check -p craft-ext-runtime and -p craft-ext-core after deletion"
+   ],
+   "notes": "Dedupe: sole owner of crates/ext-host deletion (T-iso-45 and T-rt-44 removed; the launcher cutover is T-sdktrust-39)."
+  }
+ ]
+}

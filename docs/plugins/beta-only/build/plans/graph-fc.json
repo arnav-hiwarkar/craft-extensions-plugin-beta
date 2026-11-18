@@ -1,0 +1,1828 @@
+{
+ "area": "fc",
+ "tasks": [
+  {
+   "id": "T-fc-01-meta-constructors-draft",
+   "title": "Meta constructors and cargo xtask meta-draft",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "Cargo.toml",
+    "crates/engine/Cargo.toml",
+    "crates/engine/src/cmd/meta.rs",
+    "xtask/Cargo.toml",
+    "xtask/src/main.rs",
+    "xtask/src/meta_draft.rs"
+   ],
+   "cmp": [
+    "CMP-FC-meta-clipboard",
+    "CMP-FC-meta-dispatch",
+    "CMP-FC-meta-edit",
+    "CMP-FC-meta-edit-selection",
+    "CMP-FC-meta-file-io",
+    "CMP-FC-meta-history",
+    "CMP-FC-meta-lifecycle",
+    "CMP-FC-meta-net",
+    "CMP-FC-meta-open-url",
+    "CMP-FC-meta-pref",
+    "CMP-FC-meta-presence",
+    "CMP-FC-meta-query",
+    "CMP-FC-meta-select",
+    "CMP-FC-meta-session",
+    "CMP-FC-meta-view",
+    "CMP-FC-meta-window",
+    "CMP-FC-xtask-meta-draft"
+   ],
+   "tst": [],
+   "refs": [
+    "WS-FC-f1",
+    "WS-FC-command-metadata",
+    "DEC-FC-full-meta-coverage",
+    "DEC-FC-cost-from-calibration",
+    "CON-SEC-never-list@1"
+   ],
+   "deps": [
+    "CMP-COM-craft-command",
+    "T-cmd-F5-patch-figcraft"
+   ],
+   "size": "M",
+   "goal": "Add craft-command to the engine and write crates/engine/src/cmd/meta.rs: one constructor per command family (edit, edit_selection, query, select, view, window, session, pref, history, lifecycle, file_read/file_write, clipboard_write/clipboard_read_edit, presence/collab_read, net, open_url, dispatch), each setting effects, scope, undo, cost, runner and pure together. Add cargo xtask meta-draft, which reads craft-extensions/docs/plugins/architecture-2026-11-18/census/figcraft.csv and the existing params doc strings (via cmd::doc_param_names) and emits one ParamSchema plus constructor call per command into crates/engine/src/cmd/meta/<module>.rs; parameters named server, url, link or token become Endpoint, Url{remote} or Secret.",
+   "accept": [
+    "lcargo test -p figcraft-engine cmd::meta passes with tests meta_edit_is_docwrite_step_doc_runner, meta_view_is_session_const, meta_query_is_pure, meta_file_io_takes_path_param, every_constructor_sets_all_six_fields",
+    "lcargo test -p xtask meta_draft passes: meta_draft_types_endpoint_url_secret_params and meta_draft_is_deterministic (two runs, 0 byte differences)",
+    "cargo xtask meta-draft --check over the census reports 630 commands and 0 unparsed params docs",
+    "lcargo clippy -p figcraft-engine -p xtask clean; no code comments added"
+   ],
+   "notes": "cargo xtask meta-draft is a thin caller of craft_command::draft (T-cmd-07); it holds no drafting logic."
+  },
+  {
+   "id": "T-fc-02-commandspec-meta-cutover",
+   "title": "CommandSpec carries Meta; history derived; drafts for all 630 commands",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/engine/src/cmd.rs",
+    "crates/engine/src/cmd/**",
+    "crates/engine/src/canvas/vectoredit.rs",
+    "crates/engine/src/canvas/vectoredit/**",
+    "crates/engine/src/canvas/shapebuilder.rs",
+    "crates/engine/src/canvas/distance.rs",
+    "crates/engine/src/boards/**",
+    "crates/engine/src/sharing/**",
+    "crates/engine/src/dev/**",
+    "crates/engine/src/fonts.rs",
+    "crates/engine/src/fonts/**",
+    "crates/engine/src/content/**",
+    "crates/engine/src/selection/selection_colors.rs",
+    "crates/engine/src/assets/playground.rs",
+    "crates/engine/src/unknown_params_tests.rs",
+    "crates/engine/src/id_params_behaviour_tests.rs"
+   ],
+   "cmp": [
+    "CMP-FC-commandspec",
+    "CMP-FC-old-cmd-history"
+   ],
+   "tst": [],
+   "refs": [
+    "WS-FC-f1",
+    "DEC-FC-full-meta-coverage",
+    "CON-SEC-never-list@1"
+   ],
+   "deps": [
+    "T-fc-01-meta-constructors-draft"
+   ],
+   "size": "L",
+   "goal": "Run meta-draft to generate crates/engine/src/cmd/meta/<module>.rs for every command module, then change CommandSpec to {id,label,meta,run}: the history bool and params doc string go, history() is derived (undo is Step or Coalesced), and param_names, needs_params and refuse_unknown_params read Meta.params instead of parsing doc strings. Rewrite every spec! site (631 across cmd/*, canvas, boards, sharing, dev, fonts, content, selection, assets) to the new macro; the registry joins each spec with its Meta and refuses a command without one.",
+   "accept": [
+    "rg -n 'history:' crates/engine/src/cmd.rs returns no CommandSpec field; rg 'doc_param_names|doc_needs_params' crates/engine/src returns 0 outside xtask-facing draft code",
+    "lcargo test -p figcraft-engine passes, including new every_command_has_meta (630 of 630) and history_derived_from_undo, and the existing unknown_params_tests and id_params_behaviour_tests unchanged in behaviour",
+    "Non-Const-cost commands are Runner::Doc and dialog, workspace and view commands are Runner::Session and Const: test runner_follows_cost_and_family",
+    "lcargo clippy -p figcraft-engine clean"
+   ]
+  },
+  {
+   "id": "T-fc-03-meta-review-session-file-collab",
+   "title": "Reviewed Meta: view, page, file, library, comment, sharing, fonts, dev, templates",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/engine/src/cmd/meta/view.rs",
+    "crates/engine/src/cmd/meta/page.rs",
+    "crates/engine/src/cmd/meta/file.rs",
+    "crates/engine/src/cmd/meta/library.rs",
+    "crates/engine/src/cmd/meta/comment.rs",
+    "crates/engine/src/cmd/meta/sharing.rs",
+    "crates/engine/src/cmd/meta/fonts.rs",
+    "crates/engine/src/cmd/meta/dev.rs",
+    "crates/engine/src/cmd/meta/content.rs",
+    "crates/engine/src/cmd/meta/facilitate.rs",
+    "crates/engine/src/cmd/meta/variables_io.rs",
+    "crates/engine/src/meta_review_session_tests.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-FC-full-meta-coverage",
+    "CON-FC-n6-exclusion-list",
+    "CON-FC-open-url-exempt",
+    "CON-FC-error-details",
+    "CON-SEC-never-list@1"
+   ],
+   "deps": [
+    "T-fc-02-commandspec-meta-cutover"
+   ],
+   "size": "L",
+   "goal": "Replace the drafted Meta of about 300 session-side commands (view 101, file 36, library 20, comment 15, page 14, live/branches/online/invite, fonts, dev, templates, datafill, textfit, facilitate, variables_io) with reviewed real schemas, effects, scopes, costs and runners. Server, share and publish commands carry Net so they map to N6 (-9 Excluded), ui.open_url-style commands carry OpenUrl only, file commands take typed Path params, and dialogs are UiDialog.",
+   "accept": [
+    "Test no_draft_meta_left_in_session_modules: 0 ParamSchema::Any or draft markers in the listed meta files",
+    "Test n6_excluded_commands_return_minus_9 covers every Net command in sharing.rs",
+    "Test only_open_url_commands_reach_open_url",
+    "lcargo test -p figcraft-engine passes"
+   ]
+  },
+  {
+   "id": "T-fc-04-meta-review-document-edit",
+   "title": "Reviewed Meta: edit, text, structure, arrange, components, styles, variables, proto, canvas, boards",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/engine/src/cmd/meta/edit.rs",
+    "crates/engine/src/cmd/meta/text.rs",
+    "crates/engine/src/cmd/meta/structure.rs",
+    "crates/engine/src/cmd/meta/arrange.rs",
+    "crates/engine/src/cmd/meta/component.rs",
+    "crates/engine/src/cmd/meta/create.rs",
+    "crates/engine/src/cmd/meta/styles.rs",
+    "crates/engine/src/cmd/meta/variables.rs",
+    "crates/engine/src/cmd/meta/proto.rs",
+    "crates/engine/src/cmd/meta/proto_actions.rs",
+    "crates/engine/src/cmd/meta/section.rs",
+    "crates/engine/src/cmd/meta/lists.rs",
+    "crates/engine/src/cmd/meta/image.rs",
+    "crates/engine/src/cmd/meta/layout.rs",
+    "crates/engine/src/cmd/meta/selection.rs",
+    "crates/engine/src/cmd/meta/canvas.rs",
+    "crates/engine/src/cmd/meta/boards.rs",
+    "crates/engine/src/meta_review_edit_tests.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-FC-full-meta-coverage",
+    "CON-FC-selection-writeset",
+    "CON-FC-node-field-groups",
+    "CON-FC-vector-field-group"
+   ],
+   "deps": [
+    "T-fc-02-commandspec-meta-cutover"
+   ],
+   "size": "L",
+   "goal": "Review the Meta of about 330 document commands (edit 77, text 59, structure 32, arrange 30, component 29, styles, variables, proto, create, canvas vectoredit and shapebuilder, boards) so each has a real ParamSchema, Scope::Params(\"ids\") or Scope::Selection, PerNode cost family and pure flag. Field names in node.set schemas equal collab Prop names so the field groups of CON-FC-node-field-groups are generated, not hand-listed.",
+   "accept": [
+    "Test no_draft_meta_left_in_document_modules: 0 draft schemas in the listed files",
+    "Test every_edit_command_declares_scope: every DocWrite command has Scope::Params or Scope::Selection",
+    "Test node_set_schema_matches_collab_props: schema field names equal figcraft_collab Prop names",
+    "lcargo test -p figcraft-engine passes"
+   ]
+  },
+  {
+   "id": "T-fc-05-api-lock-costs-never",
+   "title": "api.lock.json, cost calibration, exposure and the N1-N7 map",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "api.lock.json",
+    "crates/engine/src/cmd/meta_cost.rs",
+    "crates/engine/src/cmd/lock.rs",
+    "crates/engine/src/cmd/lock_tests.rs",
+    "xtask/src/cost_calibrate.rs",
+    "xtask/src/fixtures.rs",
+    "xtask/src/main.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-FC-cost-from-calibration",
+    "CON-SEC-never-list@1",
+    "CON-FC-n6-exclusion-list",
+    "CON-FC-bridge",
+    "WS-FC-f1"
+   ],
+   "deps": [
+    "T-fc-03-meta-review-session-file-collab",
+    "T-fc-04-meta-review-document-edit"
+   ],
+   "size": "M",
+   "goal": "Add cargo xtask cost-calibrate --app figcraft, which generates fixtures/1k.figcraft and fixtures/100k.figcraft deterministically in target/, fits k per command family and writes crates/engine/src/cmd/meta_cost.rs (only PerNode, PerPixel and Const). Add the lock generator call that writes api.lock.json from Meta with exposure() and the generated N1-N7 map, refusing Endpoint/Url/Secret params that are not typed.",
+   "accept": [
+    "cargo xtask cost-calibrate --app figcraft --check reports 0 drift against meta_cost.rs",
+    "Test api_lock_is_current: regenerated api.lock.json equals the committed file, 0 differing bytes",
+    "Test exposure_property_over_all_effects (proptest over every effect combination) and never_map_is_generated",
+    "lcargo test -p figcraft-engine cmd::lock passes; lcargo test -p xtask passes"
+   ],
+   "notes": "Lock and exposure come from craft-command (T-cmd-06 lock generator, T-cmd-05 exposure); FigCraft supplies only its inputs."
+  },
+  {
+   "id": "T-fc-06-common-figcraft-contracts",
+   "title": "FigCraft manifest keys and contracts in common",
+   "area": "fc",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-core/src/contract/figcraft.rs",
+    "crates/ext-core/src/manifest/figcraft_keys.rs",
+    "crates/ext-core/src/contract/figcraft_tests.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "WS-FC-f1",
+    "CON-FC-figcraft.session@2",
+    "CON-FC-codegen@1",
+    "CON-FC-widget@1",
+    "CON-FC-document.check@1",
+    "CON-FC-text.review@1",
+    "CON-FC-data.supplier@1",
+    "CON-FC-asset.source@1",
+    "CON-FC-snap.provider@1",
+    "CON-FC-format.import@1",
+    "CON-FC-format.export@1",
+    "CON-FC-vector.effect@1",
+    "CON-FC-raster.filter@2",
+    "CON-FC-plugin-data-scopes",
+    "CON-FC-hook-points"
+   ],
+   "deps": [
+    "CMP-COM-ext-core"
+   ],
+   "size": "M",
+   "goal": "Declare the FigCraft contracts (figcraft.session@2, codegen@1, widget@1, document.check@1, text.review@1, data.supplier@1, asset.source@1, snap.provider@1, input.filter@1, format.import@1, format.export@1, vector.effect@1) and the manifest keys they bring ([share] namespaces, relaunch entries, codegen languages, widget max_state_bytes, parameters) in ext-core, beside the common contracts, so manifests validate in the store and in craft-ext.",
+   "accept": [
+    "lcargo test -p craft-ext-core contract::figcraft passes: figcraft_contracts_parse, relaunch_entries_capped_at_32, widget_state_capped_at_1_mib, share_namespaces_validated",
+    "figcraft.session@1.x manifests report Needs update (test session_1x_needs_update)",
+    "lcargo clippy -p craft-ext-core clean"
+   ]
+  },
+  {
+   "id": "T-fc-07-execute-with-dispatcher",
+   "title": "Session::execute_with(&Authorization), implicit targets and origin-stamped journal",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/engine/src/session.rs",
+    "crates/engine/src/session/exec.rs",
+    "crates/engine/src/session/access.rs",
+    "crates/engine/src/automation/batch.rs",
+    "crates/engine/src/automation/params.rs",
+    "crates/engine/src/events.rs",
+    "crates/engine/src/lib.rs",
+    "crates/engine/src/agent_presence_tests.rs",
+    "crates/engine/src/comment_agent_tests.rs",
+    "crates/engine/src/doc_list_paths_tests.rs",
+    "crates/engine/src/exec_with_tests.rs",
+    "crates/mcp/src/**",
+    "crates/ui-egui/src/control.rs"
+   ],
+   "cmp": [
+    "CMP-FC-engine-exec"
+   ],
+   "tst": [],
+   "refs": [
+    "WS-FC-dispatcher",
+    "WS-FC-f2",
+    "CON-FC-selection-writeset",
+    "CON-FC-error-details",
+    "CON-FC-context-map",
+    "CMP-COM-craft-command"
+   ],
+   "deps": [
+    "T-fc-02-commandspec-meta-cutover",
+    "CMP-SEC-craft-command-origin"
+   ],
+   "size": "L",
+   "goal": "Replace Session::execute_as(agent,..) with Session::execute_with(&Authorization,id,params); Session::execute builds Authorization::user(Input::Hardware) and only the input layer calls it. Implicit targets (selection when ids? is absent) resolve through the ScopeToken so select.all cannot widen a plugin's scope, nested batch steps and replays keep the outer Authorization, and the journal and EventLog record the origin by value; MCP and the control server mint agent Authorizations.",
+   "accept": [
+    "rg -n 'execute_as' crates apps returns 0 matches",
+    "Tests in exec_with_tests.rs: implicit_target_uses_scope_token, select_all_cannot_widen_scope, out_of_scope_id_is_byte_identical_minus_3, batch_steps_keep_outer_authorization, journal_entries_carry_origin",
+    "lcargo test -p figcraft-engine and lcargo test -p figcraft-mcp pass",
+    "Session has no origin or mask field (test session_has_no_origin_state via a compile-time struct check)"
+   ]
+  },
+  {
+   "id": "T-fc-08-sink-fs-file-authority",
+   "title": "sink::fs and FileAuthority replace the file_access thread-local",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/engine/src/automation/file_access.rs",
+    "crates/engine/src/automation/file_access/**",
+    "crates/engine/src/sinks/mod.rs",
+    "crates/engine/src/sinks/fs.rs",
+    "crates/engine/src/sharing/background/tests.rs",
+    "crates/engine/src/import_export_tests.rs",
+    "crates/engine/src/library_beacon_tests.rs",
+    "apps/figcraft-cli/src/main.rs",
+    "apps/figcraft-cli/src/files.rs",
+    "crates/ui-egui/src/windows.rs",
+    "crates/ui-egui/src/control/**"
+   ],
+   "cmp": [
+    "CMP-FC-old-file-access-roots"
+   ],
+   "tst": [],
+   "refs": [
+    "WS-FC-f2",
+    "WS-FC-sinks",
+    "CMP-COM-craft-command-sinks"
+   ],
+   "deps": [
+    "T-fc-07-execute-with-dispatcher",
+    "CMP-COM-craft-command-sinks"
+   ],
+   "size": "M",
+   "goal": "Delete thread_local ROOTS, confined() and current() from file_access.rs: roots travel in the Authorization's FileAuthority and every file open goes through file_access::open, which calls sink::fs::admit_path. Port the CLI --roots, the control server roots and windows.rs to mint a FileAuthority, and rewrite the confinement tests to pass Authorizations instead of wrapping closures.",
+   "accept": [
+    "rg -n 'thread_local|fn confined|fn current' crates/engine/src/automation/file_access.rs returns 0",
+    "Tests: roots_travel_with_authorization_across_threads (spawned thread keeps confinement), path_walk_refuses_symlink_escape, persist_refusal_n3",
+    "lcargo test -p figcraft-engine file_access passes; lcargo test -p figcraft-cli passes; lcargo check -p figcraft-ui-egui"
+   ]
+  },
+  {
+   "id": "T-fc-09-sinks-app-choke-points",
+   "title": "Every FigCraft side effect through craft_command::sink",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/engine/src/sinks/clipboard.rs",
+    "crates/engine/src/sinks/prefs.rs",
+    "crates/engine/src/sinks/history.rs",
+    "crates/engine/src/sinks/url.rs",
+    "crates/engine/src/sinks/ui.rs",
+    "crates/engine/src/sinks/fonts.rs",
+    "crates/engine/src/sinks/process.rs",
+    "crates/engine/src/sinks/print.rs",
+    "crates/engine/src/sinks/collab.rs",
+    "crates/engine/src/sinks/net.rs",
+    "crates/engine/src/sinks/tests.rs",
+    "crates/engine/src/prefs.rs",
+    "crates/engine/src/fonts/download.rs",
+    "crates/engine/src/sharing/background.rs",
+    "crates/engine/src/sharing/background/mod_impl.rs",
+    "crates/ui-egui/src/menus.rs",
+    "crates/ui-egui/src/app/commands.rs",
+    "crates/ui-egui/src/panels/dev_mode.rs",
+    "apps/figcraft/src/services.rs",
+    "apps/figcraft/src/services_tests.rs",
+    "apps/figcraft-web/src/web.rs",
+    "clippy.toml"
+   ],
+   "cmp": [
+    "CMP-FC-sink-fs",
+    "CMP-SEC-fc-security-adapter"
+   ],
+   "tst": [
+    "TST-FC-conformance-sinks"
+   ],
+   "refs": [
+    "WS-FC-sinks",
+    "WS-FC-f2",
+    "CON-FC-open-url-exempt",
+    "CON-FC-n6-exclusion-list",
+    "CMP-COM-craft-command-sinks"
+   ],
+   "deps": [
+    "T-fc-08-sink-fs-file-authority",
+    "CMP-SEC-clippy-sinks"
+   ],
+   "size": "L",
+   "goal": "Implement each remaining sink trait once for FigCraft (clipboard, prefs, history, url, ui, fonts, process, print, collab, net) and route every direct call site through them with the caller's Authorization; background work uses spawn_with_origin so origin flows by value through replays, exports and macOS Services. clippy.toml extends craft-libs/clippy-sinks.toml so a direct std::fs, arboard, open::that or process call outside sinks fails lint; MCP stays opt-in.",
+   "accept": [
+    "lcargo clippy -p figcraft-engine -p figcraft-ui-egui -p figcraft with clippy-sinks.toml: 0 disallowed-method hits",
+    "ext-conformance sinks tranche F1-F5, O5, C3b, N7, U11, E1/E6/E7 pass 100% against FigCraft (lcargo test -p figcraft-engine sinks::tests)",
+    "Test plugin_origin_open_url_needs_sheet and mcp_is_opt_in",
+    "lcargo test -p figcraft passes services_tests"
+   ]
+  },
+  {
+   "id": "T-fc-10-plugin-data-keys",
+   "title": "Typed PluginDataKey in the document model",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/doc/src/plugin_data.rs",
+    "crates/doc/src/plugin_data_tests.rs",
+    "crates/doc/src/lib.rs",
+    "crates/doc/src/node.rs",
+    "crates/format/src/lib.rs",
+    "crates/collab/src/docprops.rs"
+   ],
+   "cmp": [
+    "CMP-FC-doc-plugin-data-key"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-FC-plugin-data-scopes",
+    "CON-FC-plugin-data-quotas",
+    "WS-FC-fc3"
+   ],
+   "deps": [
+    "T-cmd-F5-patch-figcraft"
+   ],
+   "size": "M",
+   "goal": "Replace the String keys of Document.plugin_data and Node.plugin_data with a typed PluginDataKey {App(name), Plugin(id), Shared(ns), Relaunch, Widget(id)} carrying writer stamp and size; app keys are unreachable from plugin paths by type. Loading maps legacy plugin:<id> strings and unknown keys losslessly; collab docprops keeps its wire strings until protocol 4.",
+   "accept": [
+    "lcargo test -p figcraft-doc plugin_data passes: legacy_keys_round_trip, app_keys_not_constructible_from_plugin_path, reserved_relaunch_and_widget_keys",
+    "lcargo test -p figcraft-format passes on existing documents with plugin data",
+    "lcargo check -p figcraft-collab"
+   ]
+  },
+  {
+   "id": "T-fc-11-plugin-host-txn",
+   "title": "engine PluginHost trait and Session txn_begin/txn_finish",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/engine/src/plugin_host.rs",
+    "crates/engine/src/plugin_host_tests.rs",
+    "crates/engine/src/session/txn.rs",
+    "crates/engine/src/ext.rs",
+    "crates/engine/src/session/exec.rs",
+    "crates/engine/src/session.rs",
+    "crates/engine/src/lib.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "WS-FC-dispatcher",
+    "DEC-FC-hard-cut-session-runtime",
+    "CMP-FC-engine-plugin-host"
+   ],
+   "deps": [
+    "T-fc-07-execute-with-dispatcher"
+   ],
+   "size": "M",
+   "goal": "Add crates/engine/src/plugin_host.rs with trait PluginHost: Send+Sync {route(&self,id)->Route; run(&self,s,id,p,&Authorization); drain(&self,now)} and a Session slot for it; execute_with routes plugin-owned ids through route(). Move the group logic into session/txn.rs as Session::txn_begin returning TxnMark{revision,history_len,group} and txn_finish(mark,label,commit), with no doc clones and one HistoryEntry plus one live_edit per commit; ext.rs keeps only thin calls into txn until CUT1 deletes it.",
+   "accept": [
+    "Tests: txn_finish_pushes_one_history_entry_and_one_live_edit, txn_abort_restores_doc_and_keeps_view, route_sends_plugin_ids_to_host, txn_begin_does_not_clone_docs",
+    "lcargo test -p figcraft-engine passes including existing ext_tests unchanged",
+    "lcargo clippy -p figcraft-engine clean"
+   ]
+  },
+  {
+   "id": "T-fc-12-engine-published-snapshots",
+   "title": "Published DocState slots, detached execution and install",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/engine/src/session/detached.rs",
+    "crates/engine/src/session/slot.rs",
+    "crates/engine/src/session/detached_tests.rs",
+    "crates/engine/src/session/txn.rs",
+    "crates/engine/src/doc_state.rs",
+    "crates/engine/src/session.rs",
+    "crates/engine/benches/snapshot.rs",
+    "crates/engine/Cargo.toml"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-FC-snapshot-o1",
+    "TST-FC-rollback-50k"
+   ],
+   "refs": [
+    "CMP-COM-document-host",
+    "CON-COM-owner-frame-budget",
+    "CMP-FC-dochost-exec-detached",
+    "CMP-FC-dochost-install"
+   ],
+   "deps": [
+    "T-fc-10-plugin-data-keys",
+    "T-fc-11-plugin-host-txn"
+   ],
+   "size": "L",
+   "goal": "Publish each document's committed DocState in a lock-free slot (ArcSwap) at commit and install so snapshot() is an O(1) Arc clone from any thread. Add a detached execution context that runs a Runner::Doc command on a private DocState clone with copy-on-write imbl nodes, polling a CancelPoll and recording a TxnLog with its dirty set, with no Session, UI, sink or journal effects; add install(base,next,log) that swaps when the live revision equals base and returns Rebase otherwise, abort by Arc swap, busy() (Gesture, Modal, Job), a cached DocSize and a working-snapshot slot for show_working.",
+   "accept": [
+    "Bench snapshot: <=20 us from a non-owner thread at 100k nodes",
+    "Bench rollback_50k: abort <=2 ms",
+    "Tests: detached_run_has_no_session_effects, install_rebases_on_stale_base, cancel_poll_stops_detached_run, size_cached_at_commit",
+    "lcargo test -p figcraft-engine session:: passes"
+   ]
+  },
+  {
+   "id": "T-fc-13-engine-changes",
+   "title": "engine changes.rs ChangeSet and document.changed for agents",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/engine/src/changes.rs",
+    "crates/engine/src/changes_tests.rs",
+    "crates/engine/src/events.rs",
+    "crates/engine/src/session/undo.rs",
+    "crates/engine/src/sharing/live/sync.rs",
+    "crates/engine/benches/changes.rs"
+   ],
+   "cmp": [
+    "CMP-FC-engine-changes"
+   ],
+   "tst": [],
+   "refs": [
+    "WS-FC-fc2",
+    "WS-FC-f4",
+    "CON-FC-changeset-limits",
+    "CON-FC-document.changed"
+   ],
+   "deps": [
+    "T-fc-12-engine-published-snapshots"
+   ],
+   "size": "M",
+   "goal": "Add ChangeSet{revision,cause,nodes,entries,truncated} with NodeChange Create/Props/Delete and Cause User|Agent|Plugin|Peer|Undo|Redo|Load, built from the commit's Document::take_dirty over node_props! in O(edit), reusing figcraft_collab::diff in live sessions; peer batches convert their incoming Change list and undo/redo diff two snapshots. changes_since(snap,rev) pages ids; EventLog keeps comment.* plus a document.changed kind with ids for MCP agents.",
+   "accept": [
+    "Bench: one-node ChangeSet <=50 us; 10k-node edit <=5 ms off the owner",
+    "Tests: peer_batch_converts_without_diff, undo_change_is_snapshot_diff, cause_is_stamped_from_origin, eventlog_keeps_comments_and_document_changed",
+    "lcargo test -p figcraft-engine changes passes"
+   ]
+  },
+  {
+   "id": "T-fc-14-engine-indexes-import-builder",
+   "title": "Node query indexes and the plugin import builder",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/engine/src/index.rs",
+    "crates/engine/src/index_tests.rs",
+    "crates/engine/src/plugin_import.rs",
+    "crates/engine/src/plugin_import_tests.rs",
+    "crates/engine/src/selection/paint_index.rs",
+    "crates/engine/benches/query.rs"
+   ],
+   "cmp": [
+    "CMP-FC-engine-plugin-import"
+   ],
+   "tst": [],
+   "refs": [
+    "OP-FC-app.figcraft.node.query",
+    "OP-FC-app.figcraft.selection.colors",
+    "OP-FC-app.figcraft.svg.import",
+    "CON-FC-perf-100k-nodes",
+    "CON-FC-asset.source@1",
+    "CON-FC-data.supplier@1"
+   ],
+   "deps": [
+    "T-fc-12-engine-published-snapshots"
+   ],
+   "size": "M",
+   "goal": "Add incremental indexes maintained from the dirty set for every node.query criterion (type, name, text, component, style, variable, data_key, shared_key, widget_id, visible) and expose selection colours from the paint index. Add crates/engine/src/plugin_import.rs, the one typed builder through which all plugin-produced content (svg.import, jsx.create, drops, suppliers, asset sources, importers) is inserted with plugin origin as one undo step at a target.",
+   "accept": [
+    "Bench query: type query <=8 ms at 100k nodes, 0 owner tasks",
+    "Tests: index_tracks_dirty_edits, every_query_criterion_indexed, import_builder_one_undo_step, import_builder_stamps_plugin_origin",
+    "lcargo test -p figcraft-engine index plugin_import passes"
+   ]
+  },
+  {
+   "id": "T-fc-15-adapter-core",
+   "title": "figcraft-plugins adapter on Runtime<A>: CraftApp, data and changes",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "Cargo.toml",
+    "crates/plugins/Cargo.toml",
+    "crates/plugins/src/app.rs",
+    "crates/plugins/src/data.rs",
+    "crates/plugins/src/changes.rs",
+    "crates/plugins/src/figcraft.rs",
+    "crates/plugins/src/lib.rs"
+   ],
+   "cmp": [
+    "CMP-FC-app-rs",
+    "CMP-FC-data-rs",
+    "CMP-FC-changes-rs"
+   ],
+   "tst": [],
+   "refs": [
+    "WS-FC-f3",
+    "DEC-FC-first-adapter",
+    "DEC-FC-three-layers-one-gate",
+    "CON-FC-plugin-data-scopes",
+    "CON-FC-changeset-limits",
+    "CON-FC-events",
+    "CMP-COM-craft-app-trait"
+   ],
+   "deps": [
+    "T-fc-05-api-lock-costs-never",
+    "T-fc-13-engine-changes",
+    "CMP-COM-ext-runtime",
+    "CMP-COM-craft-app-trait",
+    "CMP-COM-events"
+   ],
+   "size": "M",
+   "goal": "Add craft-ext-runtime, craft-command and craft-gpu to figcraft-plugins and write impl CraftApp for FigCraft (Doc=Session, Snapshot=DocState): AppInfo{id figcraft, contracts, ui_level (1,5)}, registry from Meta, plugin_data() mapping PluginDataKey, and changes.rs mapping the engine ChangeSet to the runtime ChangeSet; FigCraft events (selection.changed, page, tool, view, style, variable, comment, board, panel, theme) map into ext-runtime::events. The new figcraft.rs holds the FigCraft struct; the old runtime stays compiled until CUT1.",
+   "accept": [
+    "Structural lint of common sec 2.4 passes: no adapter fn matches a runtime responsibility",
+    "Tests: app_info_declares_contracts, plugin_data_app_keys_unreachable, changes_map_create_props_delete",
+    "lcargo test -p figcraft-plugins passes; lcargo clippy -p figcraft-plugins clean"
+   ]
+  },
+  {
+   "id": "T-fc-16-adapter-document-host",
+   "title": "docs.rs: DocumentHost for FigCraft",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/plugins/src/docs.rs",
+    "crates/plugins/src/docs_tests.rs",
+    "crates/plugins/benches/dochost.rs"
+   ],
+   "cmp": [
+    "CMP-FC-docs-rs",
+    "CMP-FC-doc-host",
+    "CMP-FC-documenthost-txn",
+    "CMP-FC-dochost-abort",
+    "CMP-FC-dochost-begin",
+    "CMP-FC-dochost-busy",
+    "CMP-FC-dochost-commit",
+    "CMP-FC-dochost-committed",
+    "CMP-FC-dochost-exec-detached",
+    "CMP-FC-dochost-install",
+    "CMP-FC-dochost-live",
+    "CMP-FC-dochost-size",
+    "CMP-FC-dochost-snapshot",
+    "CMP-FC-dochost-touched"
+   ],
+   "tst": [],
+   "refs": [
+    "CMP-COM-document-host",
+    "CON-COM-owner-frame-budget",
+    "DEC-FC-delete-blocking-bridge",
+    "DEC-FC-no-owner-queue-cap",
+    "OP-FC-app.figcraft.history.commit",
+    "TST-COM-bench-txn"
+   ],
+   "deps": [
+    "T-fc-12-engine-published-snapshots",
+    "T-fc-15-adapter-core",
+    "CMP-COM-document-host",
+    "CMP-COM-txn"
+   ],
+   "size": "M",
+   "goal": "Implement DocumentHost over the engine: snapshot and committed read the published slot, begin/commit/abort wrap txn_begin/txn_finish with label \"<label> · <plugin>\" so one event is one HistoryEntry and one collab batch, exec_detached and install use the detached context, touched/touched_detached return take_dirty since the mark or the TxnLog set, size returns the cached DocSize, live and busy read the session. No owner queue of its own: owner work goes through the runtime.",
+   "accept": [
+    "Bench dochost: install <=0.5 ms for 10k touched nodes; detached start <=20 us",
+    "ext-runtime conformance txn tranche passes for FigCraft (rollback restores hash, commit adds exactly one step)",
+    "Tests: commit_label_names_plugin, committed_never_contains_open_txn, touched_is_o_edit",
+    "lcargo test -p figcraft-plugins docs passes"
+   ]
+  },
+  {
+   "id": "T-fc-17-adapter-geometry-canonical",
+   "title": "Geometry mapping and canonical.rs generated from Meta",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/plugins/src/geometry.rs",
+    "crates/plugins/src/geometry_tests.rs",
+    "crates/plugins/src/canonical.rs",
+    "crates/plugins/src/canonical_tests.rs",
+    "crates/plugins/benches/geometry.rs"
+   ],
+   "cmp": [
+    "CMP-FC-geometry-rs",
+    "CMP-FC-canonical-rs"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-FC-path-columns",
+    "CON-FC-vector-field-group",
+    "OP-FC-path.get",
+    "OP-FC-path.set",
+    "OP-FC-transform.",
+    "OP-FC-time.",
+    "OP-FC-export.render",
+    "OP-FC-file.saveversion",
+    "OP-FC-history.undo",
+    "CON-FC-node-field-groups"
+   ],
+   "deps": [
+    "T-fc-16-adapter-document-host"
+   ],
+   "size": "M",
+   "goal": "Write geometry.rs: bit-exact conversion between FigCraft VectorNetwork/paths and ext-runtime::geom PathColumns/NetworkColumns, degree-2 networks exact and branching ones split into stroke runs with lossless false, outlines on the job pool per (node,revision). canonical.rs maps every canonical op onto FigCraft commands from Meta.canonical, including path.get/path.set and geometry.outline on the snapshot, transform.* to the full affine, export.render as a pure job-pool render, and time.*, key.*, marker.*, color.swatches.list and raster.write as -8 Unsupported naming the route.",
+   "accept": [
+    "Bench geometry: 10k vectors x 50 anchors <=30 ms, 0 owner tasks",
+    "Tests: path_columns_round_trip_bit_exact, branching_network_lossless_false, path_set_non_vector_names_vector_flatten, over_200k_vertices_too_large, unsupported_canonicals_return_minus_8",
+    "lcargo test -p figcraft-plugins canonical geometry passes"
+   ]
+  },
+  {
+   "id": "T-fc-18-adapter-session2-ops",
+   "title": "session2.rs: app.figcraft.* adapter ops",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/plugins/src/session2.rs",
+    "crates/plugins/src/ops/mod.rs",
+    "crates/plugins/src/ops/document.rs",
+    "crates/plugins/src/ops/text.rs",
+    "crates/plugins/src/ops/relaunch.rs",
+    "crates/plugins/src/ops/collab.rs",
+    "crates/plugins/src/session2_tests.rs",
+    "api.lock.json"
+   ],
+   "cmp": [
+    "CMP-FC-session2-rs"
+   ],
+   "tst": [],
+   "refs": [
+    "OP-FC-app.figcraft.history.commit",
+    "OP-FC-app.figcraft.doc.revision",
+    "OP-FC-app.figcraft.node.query",
+    "OP-FC-app.figcraft.selection.colors",
+    "OP-FC-app.figcraft.text.range",
+    "OP-FC-app.figcraft.text.runs.get",
+    "OP-FC-app.figcraft.variable.resolve",
+    "OP-FC-app.figcraft.instance.overrides.get",
+    "OP-FC-app.figcraft.svg.import",
+    "OP-FC-app.figcraft.relaunch.set",
+    "OP-FC-app.figcraft.collab.peers",
+    "OP-FC-app.figcraft.user.current",
+    "OP-FC-app.figcraft.drop.accept",
+    "OP-FC-app.run",
+    "OP-FC-app.batch",
+    "OP-FC-app.commands",
+    "CON-FC-figcraft.session@2",
+    "CON-FC-stable-id",
+    "CON-FC-user-identity"
+   ],
+   "deps": [
+    "T-fc-14-engine-indexes-import-builder",
+    "T-fc-17-adapter-geometry-canonical",
+    "CMP-COM-app-extensions"
+   ],
+   "size": "L",
+   "goal": "Implement the FigCraft-only AdapterOps as AppExtensions::ops(), each with Meta like a command: history.commit, doc.revision, changes.since, node.query, selection.colors, text.range.get/set, text.runs.get/set, variable.resolve, instance.overrides.get, svg.import, jsx.create, relaunch.set/get, collab.peers, user.current (identity.user, -2 in Render, Preview and Widget), drop.accept and stable_id/fileKey. Regenerate api.lock.json with the app.figcraft.* rows; app.run, app.batch and app.commands come from ext-runtime unchanged.",
+   "accept": [
+    "Tests: one test per op, plus changes_since_limited_to_read_scope, user_current_unavailable_in_render, relaunch_capped_at_32, history_commit_opens_next_txn",
+    "api_lock_is_current passes with app.figcraft.* rows",
+    "lcargo test -p figcraft-plugins session2 passes"
+   ]
+  },
+  {
+   "id": "T-fc-19-mockhost-fixtures",
+   "title": "MockHost FigCraft fixtures and ported runtime behaviours",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/plugins/tests/fixtures/**",
+    "crates/plugins/tests/conformance.rs",
+    "crates/plugins/tests/ported_runtime.rs",
+    "crates/plugins/tests/shapes_e2e.rs",
+    "crates/plugins/Cargo.toml"
+   ],
+   "cmp": [
+    "CMP-FC-mockhost"
+   ],
+   "tst": [
+    "TST-FC-conformance-run-figcraft"
+   ],
+   "refs": [
+    "CON-FC-crash-containment",
+    "CON-FC-error-details",
+    "CON-FC-context-map",
+    "CMP-COM-mockhost",
+    "CMP-COM-ext-dev-mock"
+   ],
+   "deps": [
+    "T-fc-16-adapter-document-host",
+    "T-fc-18-adapter-session2-ops",
+    "T-cmd-24-conformance-harness",
+    "CMP-COM-ext-dev-mock"
+   ],
+   "size": "L",
+   "goal": "Add crates/plugins/tests/fixtures with ext-runtime::mock running plugin tests headless against the real figcraft-engine (dev-dependency), fixture documents generated by xtask (1k, 100k, legacy-plugin-data). Port every behaviour asserted by runtime_tests.rs (953 lines) and shapes_e2e_tests.rs (226 lines) into conformance::run::<FigCraft>() and FigCraft fixtures so the old files can be deleted at CUT1.",
+   "accept": [
+    "lcargo test -p figcraft-plugins --test conformance: canonical tranche equals EffectCraft and PhotoCraft results, 0 differences",
+    "Each runtime_tests.rs test name maps to a ported test (checked by test ported_behaviours_listed)",
+    "crash containment chaos subset: 0 host crashes"
+   ]
+  },
+  {
+   "id": "T-fc-20-cut1-delete-session-runtime",
+   "title": "CUT1: adapter replaces figcraft.session@1.2",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/plugins/src/lib.rs",
+    "crates/plugins/src/runtime.rs",
+    "crates/plugins/src/runtime_tests.rs",
+    "crates/plugins/src/shapes_e2e_tests.rs",
+    "crates/plugins/src/grants.rs",
+    "crates/plugins/src/contract.rs",
+    "crates/plugins/src/figcraft.rs",
+    "crates/engine/src/ext.rs",
+    "crates/engine/src/ext_tests.rs",
+    "crates/engine/src/plugin_host.rs",
+    "crates/engine/src/session/exec.rs",
+    "crates/engine/src/session.rs",
+    "crates/engine/src/lib.rs",
+    "apps/figcraft/src/main.rs",
+    "apps/figcraft/src/startup.rs",
+    "apps/figcraft-cli/src/main.rs",
+    "apps/figcraft-cli/src/files.rs",
+    "apps/figcraft-cli/src/args.rs",
+    "crates/ui-egui/src/plugins_ui.rs",
+    "crates/ui-egui/src/plugin_dock.rs",
+    "crates/ui-egui/src/canvas/render_worker.rs",
+    "crates/ui-egui/src/app/**"
+   ],
+   "cmp": [
+    "CMP-FC-plugins",
+    "CMP-FC-plugins-adapter",
+    "CMP-FC-lib-rs",
+    "CMP-FC-engine-plugin-host",
+    "CMP-FC-old-exec-intercept",
+    "CMP-FC-old-ext-rs",
+    "CMP-FC-old-runtime-rs",
+    "CMP-FC-old-grants-rs",
+    "CMP-FC-old-contract-rs",
+    "CMP-FC-old-lib-rs-old",
+    "CMP-FC-old-runtime-tests",
+    "CMP-FC-dochost-on-owner",
+    "CMP-FC-dochost-show-working",
+    "CMP-FC-figcraft-cli"
+   ],
+   "tst": [
+    "TST-COM-owner-thread-chatty"
+   ],
+   "refs": [
+    "DEC-FC-hard-cut-session-runtime",
+    "DEC-FC-delete-blocking-bridge",
+    "DEC-FC-no-owner-queue-cap",
+    "CON-COM-owner-frame-budget",
+    "CMP-COM-ext-cli",
+    "WS-FC-f3"
+   ],
+   "deps": [
+    "T-fc-19-mockhost-fixtures",
+    "T-fc-09-sinks-app-choke-points",
+    "CMP-COM-owner-loop",
+    "CMP-COM-ext-cli",
+    "T-cmd-39-cut-gates"
+   ],
+   "size": "L",
+   "goal": "In one change delete runtime.rs, grants.rs, contract.rs, the dead Bridge/Worker in lib.rs, runtime_tests.rs, shapes_e2e_tests.rs, engine ext.rs and ext_tests.rs, the exec.rs plugin intercept and busy check, and NAVIGATION_COMMANDS; lib.rs becomes activate() building Runtime<FigCraft>, which implements PluginHost. The app sends UserEvent::Wake through the fork EventLoopProxy and App::on_wake calls Runtime::drain_owner; the canvas render worker draws the working snapshot while show_working is set; the CLI keeps plugin contract, run --plugins and plugin project FILE with management moved to ext-cli; plugins_ui.rs and plugin_dock.rs are re-pointed to the runtime's manager model until the shell replaces them.",
+   "accept": [
+    "rg -n 'PluginRuntime|GroupMark|NAVIGATION_COMMANDS|Bridge::ask|figcraft_plugins::runtime\\(' crates apps returns 0",
+    "ten_chatty_plugins_keep_frame: UI p99 <=1 vsync; a 10^6-call flooder holds <=64 queued calls and adds 0 repaints (lcargo test -p figcraft-plugins --test owner_chatty)",
+    "lcargo test -p figcraft-plugins, -p figcraft-engine and -p figcraft-cli pass; lcargo check -p figcraft and -p figcraft-ui-egui",
+    "Plugin code paths deleted >= 2,000 lines (git diff --stat)"
+   ]
+  },
+  {
+   "id": "T-fc-21-collab-protocol4",
+   "title": "Collab protocol 4: per-key plugin data with batch origin",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/collab/src/message.rs",
+    "crates/collab/src/change.rs",
+    "crates/collab/src/docprops.rs",
+    "crates/collab/src/diff.rs",
+    "crates/collab/src/merge.rs",
+    "crates/collab/src/server.rs",
+    "crates/collab/src/client.rs",
+    "crates/collab/src/replica.rs",
+    "crates/collab/src/plugin_data.rs",
+    "crates/collab/src/plugin_data_tests.rs",
+    "crates/collab/src/protocol4_tests.rs",
+    "docs/collab-protocol.md"
+   ],
+   "cmp": [
+    "CMP-FC-collab-protocol4",
+    "CMP-FC-old-collab-proto3"
+   ],
+   "tst": [],
+   "refs": [
+    "DEC-COM-d-j",
+    "CON-FC-check-plugin-data",
+    "CON-FC-plugin-data-quotas",
+    "CON-FC-plugin-data-scopes",
+    "WS-FC-f5",
+    "WS-FC-fc3"
+   ],
+   "deps": [
+    "T-fc-10-plugin-data-keys"
+   ],
+   "size": "L",
+   "goal": "Bump PROTOCOL to 4 with schema 3: plugin data travels as per-PluginDataKey entries with the batch origin and writer stamp, Hello announces each plugin's namespaces, and Server::check_plugin_data refuses batches writing foreign plugin:<X> or undeclared shared:<ns> data and entries over 1 MiB, while origin=User may delete or undo a stamped write. v3 clients are refused with a clear message; RetiredPlugins refusals stay.",
+   "accept": [
+    "Tests: v3_client_refused, foreign_plugin_data_refused, shared_ns_needs_declarer_or_grant, user_may_remove_stamped_write, entry_over_1_mib_refused, retired_plugins_still_refused",
+    "lcargo test -p figcraft-collab passes (sim_tests and merge_tests unchanged)"
+   ]
+  },
+  {
+   "id": "T-fc-22-server-ownership-runner-cache",
+   "title": "figcraft-server: ownership, provenance, runner election, widget package cache",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "apps/figcraft-server/src/plugins.rs",
+    "apps/figcraft-server/src/plugins_tests.rs",
+    "apps/figcraft-server/src/packages.rs",
+    "apps/figcraft-server/src/packages_tests.rs",
+    "apps/figcraft-server/src/lib.rs",
+    "apps/figcraft-server/src/config.rs",
+    "apps/figcraft-server/src/store.rs",
+    "apps/figcraft-server/src/store/**"
+   ],
+   "cmp": [
+    "CMP-FC-apps-figcraft-server",
+    "CMP-COM-figcraft-collab"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-FC-widget-package-cache",
+    "CON-FC-check-plugin-data",
+    "CON-FC-plugin-data-quotas",
+    "DEC-COM-d-j"
+   ],
+   "deps": [
+    "T-fc-21-collab-protocol4"
+   ],
+   "size": "M",
+   "goal": "Make the server the owner of plugin data on live sessions: apply check_plugin_data, quotas per CON-COM-plugin-storage-quotas, provenance per write, and eligible-runner election (one client runs a document's automatic plugin work, re-elected on leave). Add PackagePut/PackageGet storing sha256-verified widget packages per session up to 512 MiB, never executing them.",
+   "accept": [
+    "Tests: runner_reelected_on_leave, package_sha256_mismatch_refused, package_cache_capped_512_mib, provenance_recorded_per_write",
+    "lcargo test -p figcraft-server passes (hardening_tests unchanged)"
+   ]
+  },
+  {
+   "id": "T-fc-23-collab-write-live-lease",
+   "title": "collab.write: live writes through gate::live_write and the live-writer lease",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/engine/src/sharing/live.rs",
+    "crates/engine/src/sharing/live/**",
+    "crates/engine/src/sinks/collab.rs",
+    "crates/plugins/src/docs.rs",
+    "crates/plugins/src/live.rs",
+    "crates/plugins/tests/live.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-bench-txn"
+   ],
+   "refs": [
+    "WS-FC-f5b",
+    "DEC-COM-d-o",
+    "CON-FC-live-writer-lease",
+    "PERM-COM-collab.write",
+    "PERM-COM-collab.presence"
+   ],
+   "deps": [
+    "T-fc-20-cut1-delete-session-runtime",
+    "T-fc-21-collab-protocol4",
+    "CMP-COM-gate"
+   ],
+   "size": "M",
+   "goal": "Plugin writes to live documents need collab.write (D-O on, L2 with notice.live_session) and flow through gate::live_write and sink::collab, one commit per collab batch. Peer batches preempt every holder via the live-writer lease, graft through DocumentHost, and the Replica holds at most one pending batch; presence and plugin selection broadcast need collab.presence.",
+   "accept": [
+    "Tests: live_write_needs_collab_write, peer_apply_preempts_gesture_and_modal, replica_holds_one_pending_batch",
+    "Bench: 2 live writers under 10 Hz peer applies each commit >=4 steps/s, 0 livelocks in 10 min (nightly; 60 s run locally)",
+    "lcargo test -p figcraft-plugins --test live and lcargo test -p figcraft-engine live pass"
+   ]
+  },
+  {
+   "id": "T-fc-24-shell-dock-windows",
+   "title": "plugin_host shell: HostUi, dock, OS windows, status and toasts",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/ui-egui/src/plugin_host/mod.rs",
+    "crates/ui-egui/src/plugin_host/dock.rs",
+    "crates/ui-egui/src/plugin_host/windows.rs",
+    "crates/ui-egui/src/plugin_host/status.rs",
+    "crates/ui-egui/src/plugin_host/toasts.rs",
+    "crates/ui-egui/src/plugin_host/tests.rs",
+    "crates/ui-egui/src/plugin_dock.rs",
+    "crates/ui-egui/src/plugin_host_tests.rs",
+    "crates/ui-egui/src/lib.rs",
+    "crates/ui-egui/Cargo.toml"
+   ],
+   "cmp": [
+    "CMP-FC-old-plugin-dock",
+    "CMP-FC-old-plugin-host-tests"
+   ],
+   "tst": [],
+   "refs": [
+    "WS-FC-f6",
+    "WS-FC-plugin-host-ui",
+    "DEC-COM-d-d",
+    "OP-FC-panel.placement",
+    "CMP-COM-ext-ui-paint"
+   ],
+   "deps": [
+    "T-fc-20-cut1-delete-session-runtime",
+    "CMP-COM-ext-ui-paint",
+    "CMP-COM-ext-ui-model",
+    "T-uigpu-21-ui-fw-manager",
+    "T-uigpu-23-ui-fw-media-pick-viewer"
+   ],
+   "size": "L",
+   "goal": "Create crates/ui-egui/src/plugin_host/ implementing HostUi once over ext-ui-paint: DockHost tab groups with tear-off, float and re-dock, OS windows, panel.placement, status line and toasts. Delete plugin_dock.rs after migrating the plugin_panels preference, and port plugin_host_tests.rs (390 lines) into plugin_host/tests.rs.",
+   "accept": [
+    "Tests: dock_round_trip_0_differences, tear_off_and_redock_keep_state, plugin_panels_pref_migrated, panel_placement_docked_floating",
+    "rg -n 'plugin_dock' crates/ui-egui/src returns 0",
+    "lcargo test -p figcraft-ui-egui plugin_host passes"
+   ]
+  },
+  {
+   "id": "T-fc-25-shell-inspector-menus-drop",
+   "title": "plugin_host shell: inspector, menus, palette, relaunch, drop, parameters",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/ui-egui/src/plugin_host/inspector.rs",
+    "crates/ui-egui/src/plugin_host/menus.rs",
+    "crates/ui-egui/src/plugin_host/drop.rs",
+    "crates/ui-egui/src/plugin_host/parameters.rs",
+    "crates/ui-egui/src/plugin_host/overlays.rs",
+    "crates/ui-egui/src/plugin_host/settings.rs",
+    "crates/ui-egui/src/plugin_host/mod.rs",
+    "crates/ui-egui/src/plugin_host/tests.rs",
+    "crates/ui-egui/src/plugins_ui.rs",
+    "crates/ui-egui/src/panels/right.rs",
+    "crates/ui-egui/src/panels/right/**",
+    "crates/ui-egui/src/menus.rs",
+    "crates/ui-egui/src/lib.rs"
+   ],
+   "cmp": [
+    "CMP-FC-ui-dock-rs",
+    "CMP-FC-old-plugins-ui",
+    "CMP-COM-fc-plugin-host-shell"
+   ],
+   "tst": [
+    "TST-COM-ws11-shell",
+    "TST-FC-ui-patch-100"
+   ],
+   "refs": [
+    "CON-FC-parameters-protocol",
+    "CON-FC-figcraft.session@2",
+    "CON-FC-plugin-data-scopes",
+    "OP-FC-ui.parameters.suggest",
+    "OP-FC-app.figcraft.drop.accept",
+    "CON-FC-context-map",
+    "WS-FC-f5b"
+   ],
+   "deps": [
+    "T-fc-24-shell-dock-windows",
+    "T-fc-23-collab-write-live-lease",
+    "CMP-COM-ext-manager"
+   ],
+   "size": "L",
+   "goal": "Add inspector sections (Plugins with relaunch buttons on carrying nodes and pages, and the Plugin data inspector listing every key with writer, size and Remove), plugin menus and palette entries, Run last, canvas overlays and plugin tool state, drop handling into drop.accept, the parameters suggest UI with latest-wins and Loading, and plugin settings. Delete plugins_ui.rs; the Plugin Manager view uses the shared ext-manager model.",
+   "accept": [
+    "C22 shell golden and dock round trip: 0 differences (lcargo test -p figcraft-ui-egui plugin_host::tests::c22)",
+    "Bench ui_patch_100 <=0.3 ms",
+    "Tests: relaunch_button_runs_invoked, inspector_remove_is_user_origin, parameters_enter_blocked_on_error",
+    "rg -n 'plugins_ui' crates/ui-egui/src returns 0"
+   ]
+  },
+  {
+   "id": "T-fc-26-gpu-devices-canvas-surface",
+   "title": "GPU devices and CanvasSurface",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/plugins/src/gpu.rs",
+    "crates/plugins/src/gpu_tests.rs",
+    "apps/figcraft/src/graphics.rs",
+    "apps/figcraft/src/graphics_tests.rs",
+    "crates/ui-egui/src/canvas/surface.rs",
+    "crates/ui-egui/src/canvas/surface_tests.rs",
+    "crates/ui-egui/src/canvas.rs",
+    "crates/ui-egui/src/present.rs",
+    "crates/ui-egui/benches/display_pass.rs"
+   ],
+   "cmp": [
+    "CMP-FC-gpu-rs",
+    "CMP-FC-gpu-devices",
+    "CMP-FC-canvas-surface"
+   ],
+   "tst": [
+    "TST-FC-fc-bench-display-pass-4k"
+   ],
+   "refs": [
+    "WS-FC-f7",
+    "CON-FC-gpu-tiers",
+    "DEC-FC-gpu-lazy-job-device",
+    "DEC-COM-probation-device-not-app-queue",
+    "DEC-COM-acceptance-measurement",
+    "CMP-COM-craft-gpu"
+   ],
+   "deps": [
+    "T-fc-20-cut1-delete-session-runtime",
+    "CMP-COM-craft-gpu",
+    "CMP-COM-app-gpu-adapter",
+    "CMP-COM-ext-gpu",
+    "T-uigpu-42-figcraft-fork-adapter"
+   ],
+   "size": "L",
+   "goal": "gpu.rs wires the DeviceBroker: the eframe device is adopted as the app device and a job device is made lazily off the UI thread for desktop export; GT1-GT3 work runs in craft-gpu Scheduler slots under the plugin MemAccount. CanvasSurface holds the CPU canvas upload on the eframe device; promoted post, overlay and display passes run in eframe's frame encoder on ping-pong targets with no readback, and unpromoted ones run on the probation device and show next frame; crates/render stays CPU.",
+   "accept": [
+    "Bench display_pass_4k: chain <=2 ms GPU at 60 Hz, <=1 ms at 120 Hz, 0 readbacks (C17 counters per PR; Mac hardware run targeted)",
+    "Tests: job_device_created_lazily_off_ui_thread, zero_cross_device_copies, device_loss_recovers_passes",
+    "lcargo test -p figcraft-plugins gpu and lcargo test -p figcraft-ui-egui canvas::surface pass"
+   ]
+  },
+  {
+   "id": "T-fc-27-images-blake3-filters",
+   "title": "BLAKE3 image keys, out-of-process decode and raster.filter@2 fills",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/doc/src/lib.rs",
+    "crates/doc/src/images.rs",
+    "crates/color/src/lib.rs",
+    "crates/render/src/images.rs",
+    "crates/render/src/paint.rs",
+    "crates/render/src/filters.rs",
+    "crates/render/src/filters_tests.rs",
+    "crates/engine/src/cmd/image.rs",
+    "crates/engine/src/image_keys_tests.rs",
+    "crates/format/src/lib.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "WS-FC-fc4",
+    "DEC-FC-image-keys-blake3",
+    "CON-FC-raster.filter@2",
+    "CMP-COM-craft-media-decode"
+   ],
+   "deps": [
+    "T-fc-26-gpu-devices-canvas-surface",
+    "T-fc-10-plugin-data-keys",
+    "CMP-COM-craft-media-decode"
+   ],
+   "size": "M",
+   "goal": "New image keys are tagged BLAKE3 while existing 64-hex sha256 keys stay valid; image decode moves out of process through craft-media-decode. ImagePaint gains effects: Vec<PluginFilterRef{plugin,version,sha256,params,durable}>; the renderer draws durable, a missing plugin shows a badge and unknown entries are preserved through save and collab.",
+   "accept": [
+    "Tests: sha256_keys_still_load, new_keys_are_blake3, missing_filter_plugin_badged_durable_drawn, unknown_filter_entries_preserved",
+    "Bench: 4K image key <=15 ms after decode",
+    "lcargo test -p figcraft-doc, -p figcraft-render and -p figcraft-engine image pass"
+   ]
+  },
+  {
+   "id": "T-fc-28-images-pixels-ops",
+   "title": "pixels.rs, image ops and filter execution",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/plugins/src/pixels.rs",
+    "crates/plugins/src/pixels_tests.rs",
+    "crates/plugins/src/ops/images.rs",
+    "crates/plugins/src/ops/mod.rs",
+    "crates/plugins/src/session2.rs",
+    "api.lock.json"
+   ],
+   "cmp": [
+    "CMP-FC-pixels-rs"
+   ],
+   "tst": [],
+   "refs": [
+    "OP-FC-app.figcraft.image.create",
+    "OP-FC-app.figcraft.image.bytes",
+    "OP-FC-app.figcraft.image.view",
+    "OP-FC-export.render",
+    "CON-FC-raster.filter@2",
+    "CON-FC-gpu-tiers"
+   ],
+   "deps": [
+    "T-fc-27-images-blake3-filters",
+    "T-fc-18-adapter-session2-ops",
+    "CMP-COM-ext-runtime-output"
+   ],
+   "size": "M",
+   "goal": "PixelSource for image fills and export buffers: image.create (<=256 MiB, deduplicated, DocWrite PerPixel), image.bytes, image.info and image.view (decoded once to shared memory charged to the plugin, 0 copies). raster.filter@2 runs on the full source per GPU tier when params change and folds durable into the param edit; export.render returns a runtime buffer handle and writes to a handle or files.paths path through sink::fs.",
+   "accept": [
+    "Bench: image.view of 4K by handle <=1 ms, 0 copies; export.render 4K PNG of a 10k-node frame <=250 ms on the job pool, 0 owner-thread work",
+    "Tests: image_create_dedups, filter_params_change_reruns_full_source, export_to_handle_derives_files_write",
+    "api_lock_is_current passes"
+   ]
+  },
+  {
+   "id": "T-fc-29-video-paint-playback",
+   "title": "Video paint and animated fill playback",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/color/src/video.rs",
+    "crates/doc/src/videos.rs",
+    "crates/render/src/draw.rs",
+    "crates/render/src/media.rs",
+    "crates/render/src/media_tests.rs",
+    "crates/plugins/src/ops/video.rs",
+    "crates/plugins/src/ops/mod.rs",
+    "crates/plugins/src/session2.rs",
+    "crates/ui-egui/src/canvas/media_clock.rs",
+    "api.lock.json"
+   ],
+   "cmp": [
+    "CMP-FC-media-playback"
+   ],
+   "tst": [
+    "TST-FC-fc-bench-animated-fills-8"
+   ],
+   "refs": [
+    "CON-FC-video-paint",
+    "OP-FC-app.figcraft.video.create",
+    "CMP-COM-craft-media-decode"
+   ],
+   "deps": [
+    "T-fc-27-images-blake3-filters",
+    "T-fc-28-images-pixels-ops"
+   ],
+   "size": "L",
+   "goal": "Add PaintKind::Video{video,poster,scale_mode,crop,filters,playback} and Document.videos; video.create probes out of process (2 s, <=100 MiB) and refuses undecodable media with -1 UnsupportedVideo. draw.rs paints Video and animated image fills from craft-media-decode frames at DrawCtx.time, and a MediaClock re-renders only on-screen damage at <=30 fps, halved past 8 ms and paused in drags, within 256 MiB shared.",
+   "accept": [
+    "Bench animated_fills_8: p99 <=1 vsync; 1080p30 with 0 dropped frames",
+    "Tests: undecodable_video_minus_1, media_clock_pauses_in_drag, offscreen_fill_not_rerendered",
+    "lcargo test -p figcraft-render media and lcargo test -p figcraft-plugins ops::video pass"
+   ]
+  },
+  {
+   "id": "T-fc-30-formats-registry",
+   "title": "formats.rs registry and format.import/export@1",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/engine/src/formats.rs",
+    "crates/engine/src/formats_tests.rs",
+    "crates/engine/src/cmd/file/open.rs",
+    "crates/engine/src/cmd/file/load.rs",
+    "crates/engine/src/cmd/file/export.rs",
+    "crates/engine/src/cmd/file/save.rs",
+    "crates/plugins/src/ops/formats.rs",
+    "crates/plugins/src/ops/mod.rs",
+    "crates/plugins/src/session2.rs",
+    "api.lock.json"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "WS-FC-fc8",
+    "CON-FC-format.import@1",
+    "CON-FC-format.export@1",
+    "WS-FC-f8"
+   ],
+   "deps": [
+    "T-fc-14-engine-indexes-import-builder",
+    "T-fc-29-video-paint-playback"
+   ],
+   "size": "M",
+   "goal": "crates/engine/src/formats.rs is the one registry of importers and exporters, replacing the hard-coded ext match in open.rs, load.rs, export.rs and save.rs; built-ins register first, and plugin importers emit through the plugin import builder with plugin origin while exporters write the node view to a handle or files.paths path.",
+   "accept": [
+    "rg -n '\"svg\" =>|\"fig\" =>' crates/engine/src/cmd/file returns 0",
+    "Tests: builtins_resolve_first, plugin_importer_one_undo_step, exporter_writes_handle_only, import_export_tests unchanged",
+    "lcargo test -p figcraft-engine formats passes"
+   ]
+  },
+  {
+   "id": "T-fc-31-figma-rest-writer",
+   "title": "json-rest-v1 export writer",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/format/src/figma_rest.rs",
+    "crates/format/src/figma_rest_tests.rs",
+    "crates/format/src/fig.rs",
+    "crates/format/src/fig/**",
+    "crates/format/src/lib.rs"
+   ],
+   "cmp": [
+    "CMP-FC-figma-rest-rs"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-FC-json-rest-v1",
+    "OP-FC-export.render",
+    "CON-FC-stable-id"
+   ],
+   "deps": [
+    "T-fc-30-formats-registry"
+   ],
+   "size": "M",
+   "goal": "Add figma_rest.rs writing Figma REST node JSON (names, bounds, paints, effects, layout, bound variables, ids <space>:<n>) by sharing the node mapping with the .fig exporter so the two never diverge; export.render and exportAsync JSON_REST_V1 use it.",
+   "accept": [
+    "Test rest_parity_on_figma_corpus_30: 0 differing keys against vendored REST JSON",
+    "Test fig_and_rest_share_node_mapping",
+    "lcargo test -p figcraft-format figma_rest passes"
+   ]
+  },
+  {
+   "id": "T-fc-32-codegen-hooks",
+   "title": "Hook points and codegen@1 in Dev Mode",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/plugins/src/hooks.rs",
+    "crates/plugins/src/hooks_tests.rs",
+    "crates/plugins/src/ops/codegen.rs",
+    "crates/plugins/src/ops/mod.rs",
+    "crates/plugins/src/session2.rs",
+    "crates/engine/src/dev/codegen.rs",
+    "crates/engine/src/dev/codegen/**",
+    "crates/ui-egui/src/panels/dev_mode.rs",
+    "api.lock.json"
+   ],
+   "cmp": [
+    "CMP-FC-engine-dev-codegen"
+   ],
+   "tst": [],
+   "refs": [
+    "WS-FC-fc6",
+    "CON-FC-hook-points",
+    "CON-FC-codegen@1",
+    "OP-FC-app.figcraft.codegen.refresh",
+    "OP-FC-app.figcraft.inspect.css",
+    "CMP-COM-hooks"
+   ],
+   "deps": [
+    "T-fc-30-formats-registry",
+    "T-fc-25-shell-inspector-menus-drop",
+    "CMP-COM-hooks"
+   ],
+   "size": "M",
+   "goal": "hooks() declares inspector.refresh, codegen.generate, data.supply, check.run, text.review, asset.sources, snap.candidates and parameters.input with BUDGETS classes only. The Dev Mode code view lists the ten built-in languages plus plugin languages; codegen.generate runs read-only over the subtree and its reference closure, latest-wins, cached by (sha256,node,language,unit,root_font_size,closure revision,preferences hash), with Retry on timeout; codegen.refresh and inspect.css are adapter ops.",
+   "accept": [
+    "Bench: 2k-node subtree first result <=500 ms, cached <=5 ms",
+    "Tests: codegen_read_outside_closure_minus_3, latest_wins, timeout_shows_retry_builtins_unaffected, ten_builtins_listed",
+    "lcargo test -p figcraft-plugins hooks and lcargo test -p figcraft-engine dev pass"
+   ]
+  },
+  {
+   "id": "T-fc-33-lint-review-snap",
+   "title": "document.check@1, text.review@1 and snap.provider@1",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/plugins/src/check.rs",
+    "crates/plugins/src/check_tests.rs",
+    "crates/ui-egui/src/panels/lint.rs",
+    "crates/ui-egui/src/panels.rs",
+    "crates/ui-egui/src/canvas/live_text.rs",
+    "crates/ui-egui/src/canvas/review_squiggles.rs",
+    "crates/engine/src/canvas/snap.rs",
+    "crates/engine/src/view_state.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-FC-document.check@1",
+    "CON-FC-text.review@1",
+    "CON-FC-snap.provider@1",
+    "WS-FC-f8"
+   ],
+   "deps": [
+    "T-fc-32-codegen-hooks"
+   ],
+   "size": "M",
+   "goal": "Incremental document.check rules run in Hook(check.run) on the snapshot off the owner over changed or paged ids and fill a Lint panel whose fixes run user-invoked; text.review receives {node,characters,caret,locale} during text edit under Provide and draws squiggles whose suggestions apply as host edits; snap.provider candidates are fetched at gesture begin or revision change and used host-side, with a View > Snapping toggle.",
+   "accept": [
+    "Bench: 100 changed ids checked <=50 ms off the owner",
+    "Tests: check_runs_off_owner, preflight_never_blocks, snap_candidates_not_requested_per_pointer_move, review_suggestion_is_host_edit",
+    "lcargo test -p figcraft-plugins check passes; lcargo check -p figcraft-ui-egui"
+   ]
+  },
+  {
+   "id": "T-fc-34-suppliers-assets-vector-effect",
+   "title": "data.supplier@1, asset.source@1 and vector.effect@1",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/plugins/src/suppliers.rs",
+    "crates/plugins/src/suppliers_tests.rs",
+    "crates/ui-egui/src/panels/assets_panel.rs",
+    "crates/ui-egui/src/panels/data_supply.rs",
+    "crates/doc/src/vector_effect.rs",
+    "crates/engine/src/cmd/props.rs",
+    "crates/render/src/vector_effect.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-FC-data.supplier@1",
+    "CON-FC-asset.source@1",
+    "CON-FC-vector.effect@1",
+    "WS-FC-fc9"
+   ],
+   "deps": [
+    "T-fc-33-lint-review-snap",
+    "T-fc-14-engine-indexes-import-builder"
+   ],
+   "size": "M",
+   "goal": "Suppliers return values in Hook(data.supply) and the host writes them through the plugin import builder under the user's Authorization in one undo step; the Assets tab lists asset.list/asset.resolve results and inserts at the drop target. vector.effect@1 adds an effects row shared with VectorCraft: geometry in, geometry out, durable geometry stored on the node and drawn when the plugin is absent.",
+   "accept": [
+    "Tests: supplier_write_one_undo_step, asset_insert_at_drop_target, vector_effect_durable_geometry_saved, vector_effect_collab_write_exempt",
+    "lcargo test -p figcraft-plugins suppliers and lcargo test -p figcraft-render vector_effect pass"
+   ]
+  },
+  {
+   "id": "T-fc-35-widget-node-render",
+   "title": "NodeKind::Widget with snapshot rendering",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/doc/src/node.rs",
+    "crates/doc/src/widget.rs",
+    "crates/doc/src/widget_tests.rs",
+    "crates/render/src/widget.rs",
+    "crates/render/src/widget_tests.rs",
+    "crates/collab/src/change.rs",
+    "crates/collab/src/docprops.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "WS-FC-fc10",
+    "CON-FC-widget@1",
+    "CON-FC-plugin-data-scopes"
+   ],
+   "deps": [
+    "T-fc-21-collab-protocol4",
+    "T-fc-27-images-blake3-filters"
+   ],
+   "size": "M",
+   "goal": "Add NodeKind::Widget{package sha256, widget id, snapshot, synced state key, property menu} and render it from the stored snapshot (AutoLayout, Frame, Text with Span, Fragment, SVG, Image, Rectangle, Ellipse, Line, Input), so canvases pan 10k widgets with 0 guest calls. Synced state lives in widget:<id> (64 KiB default, max 1 MiB) and syncs as protocol 4 entries; stickables attach to their host node.",
+   "accept": [
+    "Bench: 10,000 widgets panning 6%-200% p99 <=1 vsync, 0 guest calls",
+    "Tests: widget_snapshot_round_trips, widget_state_capped, widget_syncs_over_protocol4",
+    "lcargo test -p figcraft-doc widget and lcargo test -p figcraft-render widget pass"
+   ]
+  },
+  {
+   "id": "T-fc-36-widget-runtime-identity",
+   "title": "widget@1 runtime, user identity, picker and install-then-click",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/plugins/src/widgets.rs",
+    "crates/plugins/src/widgets_tests.rs",
+    "crates/plugins/src/identity.rs",
+    "crates/plugins/src/ops/widgets.rs",
+    "crates/plugins/src/ops/mod.rs",
+    "crates/plugins/src/session2.rs",
+    "crates/ui-egui/src/plugin_host/widgets.rs",
+    "crates/ui-egui/src/plugin_host/mod.rs",
+    "crates/engine/src/sharing/live/join.rs",
+    "api.lock.json"
+   ],
+   "cmp": [
+    "CMP-COM-fc-widgets"
+   ],
+   "tst": [],
+   "refs": [
+    "WS-FC-f9",
+    "CON-FC-widget@1",
+    "CON-FC-user-identity",
+    "OP-FC-app.figcraft.widget.clone",
+    "OP-FC-widget.state.set",
+    "OP-FC-app.figcraft.user.current",
+    "CON-FC-widget-package-cache"
+   ],
+   "deps": [
+    "T-fc-35-widget-node-render",
+    "T-fc-22-server-ownership-runner-cache",
+    "T-fc-25-shell-inspector-menus-drop",
+    "T-fc-34-suppliers-assets-vector-effect"
+   ],
+   "size": "L",
+   "goal": "Widget render is capability-free and deterministic; clicks and inputs run Invoked carrying the clicker per CON-FC-user-identity (host.installId, session_id per window, name, colour, photo <=64 KiB sent in Hello). Add widget.clone, widget.state.set, the widget picker, session package cache through PackageGet and install-then-click for peers without the package; hoverStyle, tooltip and href resolve host-side through the ui.open_url sheet.",
+   "accept": [
+    "Tests: click_runs_invoked_with_user, render_has_no_capabilities, install_then_click_fetches_package, two_windows_one_id_two_sessions, widget_clone_free_on_own_node",
+    "lcargo test -p figcraft-plugins widgets passes; api_lock_is_current passes"
+   ]
+  },
+  {
+   "id": "T-fc-37-web-build-runtime",
+   "title": "figcraft-web plugin runtime on the ext-worker web backend",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "apps/figcraft-web/Cargo.toml",
+    "apps/figcraft-web/src/plugins.rs",
+    "apps/figcraft-web/src/plugins_tests.rs",
+    "apps/figcraft-web/src/main.rs",
+    "apps/figcraft-web/src/host.rs",
+    "apps/figcraft-web/src/web.rs",
+    "apps/figcraft-web/assets/plugin-frame.html"
+   ],
+   "cmp": [
+    "CMP-FC-figcraft-web"
+   ],
+   "tst": [],
+   "refs": [
+    "WS-FC-f10a",
+    "CMP-COM-craft-plugin-web",
+    "DEC-COM-probation-device-not-app-queue",
+    "DEC-COM-flagship-order"
+   ],
+   "deps": [
+    "T-fc-20-cut1-delete-session-runtime",
+    "T-fc-26-gpu-devices-canvas-surface",
+    "CMP-COM-ext-worker",
+    "CMP-COM-ext-web"
+   ],
+   "size": "M",
+   "goal": "The web build runs Runtime<FigCraft> with the ext-worker web backend: JavaScript plugins on QuickJS, the same gate in the page, T6 iframes, per-browser folder picks, display passes on the browser's wgpu device with a second GPUDevice for probation work; host.capabilities reports native helpers and processes absent.",
+   "accept": [
+    "lcargo check -p figcraft-web --target wasm32-unknown-unknown",
+    "Tests: host_capabilities_reports_no_native, gate_runs_in_page, folder_pick_scoped_per_browser",
+    "Prism flagship slice (M4) loads in the web build in a headless browser run in CI"
+   ]
+  },
+  {
+   "id": "T-fc-38-t6-cef-web-panels",
+   "title": "T6 web panels on CEF, docked by default",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/ui-egui/src/plugin_host/web.rs",
+    "crates/ui-egui/src/plugin_host/web_tests.rs",
+    "crates/ui-egui/src/plugin_host/mod.rs",
+    "apps/figcraft/src/main.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "WS-FC-f10",
+    "DEC-COM-d-d",
+    "OP-FC-ui.web.resize",
+    "OP-FC-ui.web.reposition",
+    "CMP-COM-cef-window",
+    "CMP-COM-ext-web"
+   ],
+   "deps": [
+    "T-fc-36-widget-runtime-identity",
+    "T-uigpu-29-ext-web-docked",
+    "CMP-COM-cef-window"
+   ],
+   "size": "M",
+   "goal": "plugin_host/web.rs places T6 pages over WebHost as CefDocked panels by default, with CefWindow as a per-panel option; ui.web.open/post/resize/reposition and hidden pages map onto the app's one CEF browser with craft-pkg://<id>/__runtime/<sha256> URLs; the slot follows the dock with at most one frame of latency.",
+   "accept": [
+    "Tests: web_panel_docks_by_default, slot_follows_dock_one_frame, hidden_page_not_visible",
+    "lcargo test -p figcraft-ui-egui plugin_host::web passes; Mac targeted CEF smoke run"
+   ],
+   "notes": "Docked web panels need CefDocked (T-uigpu-29) and CefWindow (T-uigpu-30), not the frame cache of T-uigpu-31."
+  },
+  {
+   "id": "T-fc-39-sdk-generated-figcraft",
+   "title": "craft::apps::figcraft and @craft/figcraft generated from api.lock.json",
+   "area": "fc",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-guest/src/gen/apps/figcraft.rs",
+    "crates/ext-js/sdk/figcraft/figcraft.d.ts",
+    "crates/ext-js/sdk/figcraft/craft.js",
+    "crates/ext-js/sdk/figcraft/tests/**"
+   ],
+   "cmp": [
+    "CMP-FC-craft-apps-figcraft"
+   ],
+   "tst": [],
+   "refs": [
+    "WS-FC-sdk",
+    "CMP-COM-ext-bindgen",
+    "CMP-COM-craft-guest"
+   ],
+   "deps": [
+    "T-fc-36-widget-runtime-identity",
+    "CMP-COM-ext-bindgen",
+    "CMP-COM-craft-guest",
+    "CMP-COM-ext-js"
+   ],
+   "size": "M",
+   "goal": "Run ext-bindgen over figcraft/api.lock.json to write craft-guest/src/gen/apps/figcraft.rs (one typed fn per exposed command grouped by namespace, params structs with Default, result structs, app.figcraft.* ops) and the matching figcraft.d.ts and craft.js for V8 and QuickJS, with the same seven imports as Wasm.",
+   "accept": [
+    "Generated files equal ext-bindgen output: 0 differing bytes (ext-bindgen --check)",
+    "lcargo check -p craft-guest; JS d.ts type-check test passes"
+   ]
+  },
+  {
+   "id": "T-fc-40-sdk-craft-figcraft",
+   "title": "craft::figcraft ergonomic layer",
+   "area": "fc",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-guest/src/apps/figcraft/**",
+    "crates/ext-js/sdk/figcraft/figcraft.js",
+    "crates/ext-js/sdk/figcraft/tests/**"
+   ],
+   "cmp": [
+    "CMP-FC-craft-figcraft",
+    "CMP-FC-craft-figcraft-js"
+   ],
+   "tst": [],
+   "refs": [
+    "WS-FC-sdk",
+    "CON-FC-node-field-groups",
+    "CON-FC-path-columns",
+    "CON-FC-vector-field-group",
+    "CON-FC-client-storage"
+   ],
+   "deps": [
+    "T-fc-39-sdk-generated-figcraft"
+   ],
+   "size": "L",
+   "goal": "craft-guest/src/apps/figcraft/: Doc, NodeRef, Node with lazy field groups, Paint incl. Video, craft::geom::{Path,Network}, Effect, TextRuns, Mixed sentinel, Edit builder, query() and export() builders, and the Widget, Codegen, Check, TextReview, DataSupplier and AssetSource traits; the same surface in @craft/figcraft for V8 in craft-plugin-worker and QuickJS on the web.",
+   "accept": [
+    "Tests run in MockHost: node_lazy_groups_fetch_once, edit_builder_one_step, query_builder_pages, export_builder_to_handle",
+    "lcargo test -p craft-guest apps::figcraft passes; JS SDK tests pass on QuickJS"
+   ]
+  },
+  {
+   "id": "T-fc-41-figma-compat-node-api",
+   "title": "figma-compat: document, nodes, data and export",
+   "area": "fc",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-js/figma-compat/src/document/**",
+    "crates/ext-js/figma-compat/src/index.js",
+    "crates/ext-js/figma-compat/tests/document/**",
+    "crates/ext-js/figma-compat/package.json"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-FC-figma-compat-getter-ipc"
+   ],
+   "refs": [
+    "CON-FC-json-rest-v1",
+    "CON-FC-plugin-data-scopes",
+    "CON-FC-client-storage",
+    "CON-FC-document.changed",
+    "CON-FC-stable-id",
+    "CMP-COM-ext-js-figma-mirror"
+   ],
+   "deps": [
+    "T-fc-40-sdk-craft-figcraft",
+    "T-fc-31-figma-rest-writer",
+    "CMP-COM-ext-js-figma-mirror"
+   ],
+   "size": "L",
+   "goal": "figma-compat over @craft/figcraft for the document API: figma.currentPage.selection, create*, node setters, setPluginData/getSharedPluginData, clientStorage, exportAsync incl. JSON_REST_V1, vectorNetwork and setVectorNetworkAsync, vectorPaths, fillGeometry, strokeGeometry, createVideoAsync, on('documentchange'), currentUser and fileKey; getters read the worker columnar mirror with no IPC.",
+   "accept": [
+    "Bench getter_ipc on 20 Figma fixtures: 0 IPC per getter, results equal recorded Figma output",
+    "Tests: set_vector_network_round_trip, export_json_rest_v1_matches, documentchange_fires_once_per_frame"
+   ]
+  },
+  {
+   "id": "T-fc-42-figma-compat-ui-codegen",
+   "title": "figma-compat: showUI, codegen, parameters, drop and widget hooks",
+   "area": "fc",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-js/figma-compat/src/ui/**",
+    "crates/ext-js/figma-compat/src/codegen/**",
+    "crates/ext-js/figma-compat/src/widget/**",
+    "crates/ext-js/figma-compat/src/index.js",
+    "crates/ext-js/figma-compat/tests/ui/**",
+    "crates/ext-js/figma-compat/bench/**"
+   ],
+   "cmp": [
+    "CMP-FC-figma-compat"
+   ],
+   "tst": [
+    "TST-FC-js1-bench",
+    "TST-FC-fc-20-compat-ui-plugins"
+   ],
+   "refs": [
+    "CON-FC-codegen@1",
+    "CON-FC-parameters-protocol",
+    "CON-FC-widget@1",
+    "OP-FC-ui.web.resize",
+    "OP-FC-ui.web.reposition",
+    "DEC-COM-d-d"
+   ],
+   "deps": [
+    "T-fc-41-figma-compat-node-api",
+    "T-fc-38-t6-cef-web-panels"
+   ],
+   "size": "L",
+   "goal": "Map showUI to ui.web.open{html} (craft-pkg runtime URL on CEF, /__runtime/ on web, visible:false as a hidden page), ui.postMessage/onmessage to ui.web.post/web.message, codegen.on('generate'/'preferenceschange') and codegen.refresh, getCSSAsync to inspect.css, parameter suggestions, pluginDrop/on('drop') and the widget hooks onto the FigCraft contracts.",
+   "accept": [
+    "Bench JS1: Figma tidy-layout loop over 10k nodes on V8 via figma-compat <=1.0x the same script in a Figma iframe (Mac targeted run)",
+    "Bench fc_20_compat_ui_plugins: 20 plugins with a visible and a hidden page add <=60 MB RSS each",
+    "Tests: show_ui_hidden_page, postmessage_handler_invoked_after_click, codegen_generate_maps_blocks"
+   ]
+  },
+  {
+   "id": "T-fc-43-figcraft-templates",
+   "title": "craft-ext new figcraft-* templates",
+   "area": "fc",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-dev/templates/figcraft-command/**",
+    "crates/ext-dev/templates/figcraft-panel/**",
+    "crates/ext-dev/templates/figcraft-codegen/**",
+    "crates/ext-dev/templates/figcraft-widget/**",
+    "crates/ext-dev/templates/figcraft-check/**",
+    "crates/ext-dev/templates/figcraft-text-review/**",
+    "crates/ext-dev/templates/figcraft-asset-source/**",
+    "crates/ext-dev/templates/figcraft-data-supplier/**",
+    "crates/ext-dev/templates/figcraft-format/**"
+   ],
+   "cmp": [
+    "CMP-FC-templates"
+   ],
+   "tst": [],
+   "refs": [
+    "WS-FC-sdk",
+    "CMP-COM-ext-dev"
+   ],
+   "deps": [
+    "T-fc-40-sdk-craft-figcraft",
+    "CMP-COM-ext-dev",
+    "CMP-COM-ext-dev-mock"
+   ],
+   "size": "M",
+   "goal": "Nine templates (command, panel, codegen, widget, check, text-review, asset-source, data-supplier, format), each with a passing craft-ext test against MockHost loaded from FigCraft's api.lock.json and a fixture document.",
+   "accept": [
+    "craft-ext new figcraft-<kind> then craft-ext test passes for all nine kinds (test templates_figcraft_all_pass)",
+    "lcargo test -p craft-ext-dev templates passes"
+   ]
+  },
+  {
+   "id": "T-fc-44-api-page-contracts-doc",
+   "title": "Generated FigCraft API page and contracts doc",
+   "area": "fc",
+   "repo": "craft-extensions",
+   "paths": [
+    "docs/plugins/api/figcraft.md",
+    "docs/plugins/contracts/figcraft.md"
+   ],
+   "cmp": [
+    "CMP-FC-api-docs-page",
+    "CMP-FC-old-contracts-doc"
+   ],
+   "tst": [
+    "TST-FC-c9-api-page"
+   ],
+   "refs": [
+    "CMP-COM-ext-bindgen",
+    "CON-FC-context-map",
+    "CON-FC-error-details"
+   ],
+   "deps": [
+    "T-fc-36-widget-runtime-identity",
+    "CMP-COM-ext-bindgen"
+   ],
+   "size": "S",
+   "goal": "ext-bindgen writes docs/plugins/api/figcraft.md from the final api.lock.json with permission, context, gesture and level per row, and contracts/figcraft.md is regenerated from the adapter; C9 fails on drift.",
+   "accept": [
+    "C9: API page equals ext-bindgen output, 0 differing bytes",
+    "contracts/figcraft.md regenerated with no hand edits (ext-bindgen --check)"
+   ]
+  },
+  {
+   "id": "T-fc-45-conformance-final-perf",
+   "title": "Full FigCraft conformance, corpus and 100k performance",
+   "area": "fc",
+   "repo": "figcraft",
+   "paths": [
+    "crates/plugins/tests/conformance.rs",
+    "crates/plugins/tests/perf_100k.rs",
+    "crates/plugins/tests/fixtures/**",
+    "crates/plugins/tests/figma_corpus.rs",
+    "xtask/src/fixtures.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ws11"
+   ],
+   "tst": [
+    "TST-FC-conformance",
+    "TST-FC-bench-change-list"
+   ],
+   "refs": [
+    "CON-FC-perf-100k-nodes",
+    "CON-FC-document.changed",
+    "CON-FC-selection-writeset",
+    "CON-FC-crash-containment",
+    "DEC-COM-acceptance-measurement",
+    "WS-COM-ws11"
+   ],
+   "deps": [
+    "T-fc-42-figma-compat-ui-codegen",
+    "T-fc-37-web-build-runtime",
+    "T-fc-43-figcraft-templates",
+    "T-fc-44-api-page-contracts-doc",
+    "T-fc-33-lint-review-snap",
+    "T-fc-23-collab-write-live-lease"
+   ],
+   "size": "M",
+   "goal": "Complete the fixture set (1k, 100k, live-3-peers.session, widgets-board, widgets-10k, legacy-plugin-data, figma-corpus/ with corpus.toml and vendored build) and run conformance::run::<FigCraft>() plus the 100k-node targets: 0 guest calls per frame, 2-group columnar read <=60 ms, node.set off the owner, type query <=8 ms, one-node change list <=50 us and document.changed <=4 ms p99. This closes WS11 locally; the full cross-platform run is queued for the final CI phase.",
+   "accept": [
+    "lcargo test -p figcraft-plugins --test conformance: identical to EffectCraft and PhotoCraft on the canonical tranche and green on every FigCraft fixture",
+    "lcargo test -p figcraft-plugins --test perf_100k: change list <=50 us, document.changed <=4 ms p99 minimized or not, out-of-scope read byte-identical -3",
+    "CI chaos: 0 host crashes (run requested at the final CI phase)"
+   ]
+  }
+ ]
+}

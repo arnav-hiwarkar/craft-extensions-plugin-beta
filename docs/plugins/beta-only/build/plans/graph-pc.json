@@ -1,0 +1,1998 @@
+{
+ "area": "pc",
+ "tasks": [
+  {
+   "id": "T-pc-01-kept-behaviour-tests",
+   "title": "Kept behaviours as tests against today's system",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/ui-egui/tests/kept.rs",
+    "crates/ui-egui/tests/kept/**",
+    "crates/plugins/src/lib.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-ws10-kept",
+    "TST-PC-keep-gesture-one-undo-step",
+    "TST-PC-keep-undo-step-per-event",
+    "TST-PC-keep-three-faults-quarantine",
+    "TST-PC-keep-safe-mode-loads-none",
+    "TST-PC-keep-missing-plugin-prompt-once",
+    "TST-PC-keep-panel-id-roundtrip",
+    "TST-PC-keep-overlay-follows-view",
+    "TST-PC-keep-render-auth-reaches-bg-workers"
+   ],
+   "refs": [
+    "DEC-PC-kept-behaviours-before-deletion"
+   ],
+   "deps": [
+    "T-cmd-F4-patch-photocraft"
+   ],
+   "size": "M",
+   "goal": "Write the eight kept behaviours of photocraft.md 2.2 as named integration tests that pass against today's in-process plugin host, behind one small KeptHost trait with a single LegacyHost impl so the cutover swaps only the impl. Safe mode moves from PHOTOCRAFT_SAFE_MODE to CRAFT_SAFE_MODE in crates/plugins/src/lib.rs safe_mode(). These tests gate every later deletion of plugin_ops.rs, plugin_sessions.rs, plugin_filters.rs, plugins_ui.rs and the crates/plugins runtime.",
+   "accept": [
+    "tests keep_gesture_one_undo_step, keep_undo_step_per_event, keep_three_faults_quarantine, keep_safe_mode_loads_none, keep_missing_plugin_prompt_once, keep_panel_id_roundtrip, keep_overlay_follows_view, keep_render_auth_reaches_bg_workers exist in crates/ui-egui/tests/kept/",
+    "lcargo test -p photocraft-ui-egui --test kept: 8 passed, 0 failed",
+    "rg PHOTOCRAFT_SAFE_MODE crates apps returns nothing; CRAFT_SAFE_MODE=1 loads 0 plugins",
+    "KeptHost is the only seam the tests call; no test reaches into plugin_sessions or plugins_ui internals"
+   ]
+  },
+  {
+   "id": "T-pc-03-commandspec-meta-group-a",
+   "title": "CommandSpec gains Meta; group a (actions..eraser)",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "Cargo.toml",
+    "crates/engine/Cargo.toml",
+    "crates/engine/src/cmd.rs",
+    "crates/engine/src/shell_commands.rs",
+    "crates/ui-egui/src/menus.rs",
+    "crates/engine/src/cmd/meta_drafts.rs",
+    "crates/engine/src/cmd/[a-e]*",
+    "crates/engine/tests/meta.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CMP-COM-craft-command",
+    "WS-PC-pc-1",
+    "DEC-PC-cost-routed-heavy-calls",
+    "DEC-PC-exposure-ui-window-dialog",
+    "DEC-PC-undo-manages-history-control"
+   ],
+   "deps": [
+    "T-cmd-07-meta-draft",
+    "CMP-COM-craft-command",
+    "T-cmd-F4-patch-photocraft"
+   ],
+   "size": "L",
+   "goal": "Add craft-command as a path dependency, give CommandSpec a pub meta: craft_command::Meta and make cmd!, spec!, filter_cmd!, section!, key_cmd! take meta (a transitional arm defaults to Meta::UNDECLARED until T-pc-06). SHELL_COMMANDS becomes ShellSpec { id, label, menu, shortcut, meta } and menus.rs reads it. Apply and review the drafts for every command module whose name starts a..e (actions, adjust, align, analysis, artboard, atn, automate, brush*, channel, color*, comps, cutout, distort, document_preset, edit*, eraser, exr): real effects, scope, undo, runner (Runner::Doc where pure), cost, dialog kind and ParamSchema.",
+   "accept": [
+    "test every_command_has_meta reports the UNDECLARED count per module and is 0 for modules a..e",
+    ">=60% of edit and query commands in a..e carry a typed ParamSchema (asserted by meta_schema_coverage_a)",
+    "ShellSpec replaces the tuple table; menus.rs compiles against it",
+    "lcargo check -p photocraft-engine; lcargo test -p photocraft-engine --test meta green"
+   ],
+   "notes": "Runs craft-command backfill from T-cmd-07 (T-pc-02 removed)."
+  },
+  {
+   "id": "T-pc-04-meta-group-b",
+   "title": "Meta review group b (extra..layer_*)",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/engine/src/cmd/[f-l]*",
+    "crates/engine/tests/meta.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CMP-COM-craft-command",
+    "WS-PC-pc-1"
+   ],
+   "deps": [
+    "T-pc-03-commandspec-meta-group-a"
+   ],
+   "size": "L",
+   "goal": "Apply and review Meta for command modules f..l (extra, file, fill, float, font_library, frame, fx, gallery, gradient_fill, group, history*, image, layer_*), including file commands' FileAuthority-bearing params, history commands' Undo::Manages and dialog kinds. Handle twins (an id and its handle-taking variant) share one Meta source.",
+   "accept": [
+    "every_command_has_meta is 0 UNDECLARED for modules f..l",
+    "meta_schema_coverage_b: >=60% of edit and query commands in f..l have typed ParamSchema",
+    "history.* commands declare Undo::Manages and history.control scopes per DEC-PC-undo-manages-history-control",
+    "lcargo test -p photocraft-engine --test meta green"
+   ]
+  },
+  {
+   "id": "T-pc-05-meta-group-c-shell",
+   "title": "Meta review group c (magnetic..wia) and 146 shell commands",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/engine/src/cmd/[m-z]*",
+    "crates/engine/src/shell_commands.rs",
+    "crates/engine/tests/meta.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CMP-COM-craft-command",
+    "WS-PC-pc-1",
+    "DEC-PC-exposure-ui-window-dialog"
+   ],
+   "deps": [
+    "T-pc-04-meta-group-b"
+   ],
+   "size": "L",
+   "goal": "Apply and review Meta for command modules m..z (magnetic through wia, including print, smart, selection, type, vector, video, web) and the 146 ShellSpec UI commands. UiWindow commands declare the app.windows effect and dialog commands declare silent or display dialog kinds.",
+   "accept": [
+    "every_command_has_meta is 0 UNDECLARED for m..z and for all ShellSpec entries (954 + 146 total checked)",
+    "meta_schema_coverage_c: >=60% of edit and query commands in m..z have typed ParamSchema",
+    "lcargo test -p photocraft-engine --test meta green"
+   ]
+  },
+  {
+   "id": "T-pc-06-meta-mandatory-api-lock",
+   "title": "Meta mandatory, api.lock.json, cost benches",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/engine/src/cmd.rs",
+    "crates/engine/src/cmd/meta_drafts.rs",
+    "crates/engine/Cargo.toml",
+    "crates/engine/benches/cost.rs",
+    "crates/engine/tests/meta.rs",
+    "xtask/src/api_lock.rs",
+    "xtask/src/main.rs",
+    "api.lock.json"
+   ],
+   "cmp": [
+    "CMP-PC-engine-command-spec"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-PC-photocraft.session@2",
+    "DEC-PC-cost-routed-heavy-calls",
+    "CMP-COM-craft-command"
+   ],
+   "deps": [
+    "T-pc-05-meta-group-c-shell"
+   ],
+   "size": "M",
+   "goal": "Delete the transitional macro arm and meta_drafts.rs so a CommandSpec without meta is a compile error (C0). Add cargo xtask api-lock that writes api.lock.json from the registry through craft-command and --check that fails on drift, and add cost benches that measure ns per {command, DocSize bucket} for Meta.cost calibration.",
+   "accept": [
+    "a CommandSpec literal without meta fails to compile (trybuild test missing_meta_is_compile_error)",
+    "cargo xtask api-lock --check passes on a clean tree and fails after any Meta edit (test api_lock_detects_drift)",
+    "api.lock.json lists 954 commands + 146 shell commands with Meta, Runner and dialog kind",
+    "lcargo bench -p photocraft-engine --bench cost -- --quick runs and writes per-bucket ns",
+    "lcargo clippy -p photocraft-engine clean"
+   ]
+  },
+  {
+   "id": "T-pc-07-exposure-principal",
+   "title": "exposure() replaces authorize_engine_command",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/automation/src/workspace.rs",
+    "crates/automation/src/headless.rs",
+    "crates/automation/tests/it/exposure_c6.rs",
+    "crates/automation/tests/fixtures/automation_decisions_v1.json",
+    "crates/engine/src/session.rs",
+    "crates/ui-egui/src/panels/actions/runner.rs",
+    "crates/ui-egui/src/panels/actions/library.rs",
+    "crates/ui-egui/src/panels/actions/record_again.rs"
+   ],
+   "cmp": [
+    "CMP-PC-exposure-fn"
+   ],
+   "tst": [
+    "TST-PC-c6-automation-decision-unchanged"
+   ],
+   "refs": [
+    "DEC-PC-one-gate-automation-plugins",
+    "CON-SEC-never-list@1",
+    "CMP-SEC-craft-command-meta"
+   ],
+   "deps": [
+    "T-pc-06-meta-mandatory-api-lock",
+    "CMP-SEC-craft-command-meta"
+   ],
+   "size": "M",
+   "goal": "First capture today's authorize_engine_command and authorize_engine_step decision for every registered command and its census param samples into a checked-in fixture. Then delete authorize_engine_command (workspace.rs:625), authorize_engine_step and the Actions panel's ad hoc authorize helpers, route all of them through craft_command::exposure(meta, principal), and replace Session::authorize with Session::principal: Principal. The C6 property test proves the automation principal's decision is unchanged for every command.",
+   "accept": [
+    "fixture automation_decisions_v1.json generated from the pre-change code is committed in the same task before the deletion",
+    "prop test c6_automation_decision_unchanged passes over all 1,100 commands and 256 random param shapes each",
+    "rg 'fn authorize_engine_command|fn authorize_engine_step' crates returns nothing",
+    "lcargo test -p photocraft-automation green; lcargo check -p photocraft-ui-egui"
+   ],
+   "notes": "Calls craft_command::exposure from T-cmd-05; no PhotoCraft copy of the rule table."
+  },
+  {
+   "id": "T-pc-08-change-source",
+   "title": "Change source, recorder and change ring",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/engine/src/changes.rs",
+    "crates/engine/src/lib.rs",
+    "crates/engine/src/session/execute.rs",
+    "crates/engine/src/session/history.rs",
+    "crates/engine/tests/changes.rs"
+   ],
+   "cmp": [
+    "CMP-PC-changes-rs"
+   ],
+   "tst": [],
+   "refs": [
+    "OP-PC-documenthost-touched",
+    "OP-PC-documenthost-touched-between",
+    "OP-PC-documenthost-revision",
+    "CMP-COM-events"
+   ],
+   "deps": [
+    "T-cmd-F4-patch-photocraft"
+   ],
+   "size": "M",
+   "goal": "Add crates/engine/src/changes.rs with ChangeSet { revision, changes } and the Change enum (Pixels, Layer, LayerAdded, LayerRemoved, Reordered, Selection, Channels, Paths, Guides, Comps, Notes, Slices, Timeline, Mode, Size, Profile, Meta) and changes_since(snap, rev). Session::edit gets the mandatory touch recorder (damage rects plus layer, channel, path and mask ids, each tagged direct or derived) feeding a fixed-size change ring per document with a monotonic revision bumped per committed history step. Ring size, coalescing and delivery stay in ext-runtime::events; this is only the PhotoCraft mapping.",
+   "accept": [
+    "tests recorder_matches_structural_diff (500 seeded edits), revision_bumps_once_per_step, ring_reports_none_when_overrun, changes_since_is_exact pass",
+    "touched_between over 100 commits <= 100 us (bench assertion in tests/changes.rs, release profile)",
+    "lcargo test -p photocraft-engine --test changes green"
+   ]
+  },
+  {
+   "id": "T-pc-09-sinks-core-execute-with",
+   "title": "Sinks with Authorization; execute_with; RENDER_AUTHORIZATION deleted",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "Cargo.toml",
+    "crates/engine/Cargo.toml",
+    "crates/engine/src/sinks/mod.rs",
+    "crates/engine/src/sinks/fs.rs",
+    "crates/engine/src/sinks/net.rs",
+    "crates/engine/src/sinks/clipboard.rs",
+    "crates/engine/src/sinks/process.rs",
+    "crates/engine/src/sinks/os.rs",
+    "crates/engine/src/sinks/prefs.rs",
+    "crates/engine/src/sinks/ui.rs",
+    "crates/engine/src/lib.rs",
+    "crates/engine/src/session.rs",
+    "crates/engine/src/session/execute.rs",
+    "crates/engine/src/jobs.rs",
+    "crates/engine/src/jobs/**",
+    "crates/plugins/src/lib.rs",
+    "crates/engine/tests/sinks.rs"
+   ],
+   "cmp": [
+    "CMP-PC-sink-net"
+   ],
+   "tst": [
+    "TST-PC-keep-render-auth-reaches-bg-workers"
+   ],
+   "refs": [
+    "CON-COM-origin-sink@1",
+    "DEC-PC-fate-jobs-authorization",
+    "DEC-COM-no-plugin-network",
+    "CON-PC-no-network-confinement",
+    "WS-PC-pc-2"
+   ],
+   "deps": [
+    "T-pc-01-kept-behaviour-tests",
+    "T-pc-06-meta-mandatory-api-lock",
+    "T-pc-07-exposure-principal",
+    "T-pc-08-change-source",
+    "CMP-COM-craft-command-sinks"
+   ],
+   "size": "L",
+   "goal": "Create crates/engine/src/sinks/ adapting craft-command-sinks to PhotoCraft I/O types: fs, net (app-origin Effect::Net only; any Via chain holding a plugin gets -9 Excluded), clipboard, process, os (open, reveal, openUrl), prefs and ui. Add Session::execute_with(&Authorization, id, params); Session::execute builds Authorization::user(Input::Hardware) for the input layer only. Delete the RENDER_AUTHORIZATION thread-local and AuthorizationScope in jobs.rs: Authorization becomes a by-value field of every queued job, UI request and post-commit writer (origin_carry, E6).",
+   "accept": [
+    "rg 'RENDER_AUTHORIZATION|AuthorizationScope' crates returns nothing",
+    "tests net_sink_refuses_plugin_via_chain (-9), queued_job_keeps_authorization, execute_with_never_widens pass",
+    "keep_render_auth_reaches_bg_workers still green (lcargo test -p photocraft-ui-egui --test kept)",
+    "lcargo test -p photocraft-engine --test sinks green"
+   ]
+  },
+  {
+   "id": "T-pc-10-sinks-engine-print-fonts",
+   "title": "Engine effect sites behind sinks; print and font sinks",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/engine/src/sinks/print.rs",
+    "crates/engine/src/sinks/fonts.rs",
+    "crates/engine/src/cmd/file_cmds/**",
+    "crates/engine/src/cmd/file_cmds.rs",
+    "crates/engine/src/cmd/automate_cmds.rs",
+    "crates/engine/src/cmd/automate_cmds/**",
+    "crates/engine/src/cmd/atn_cmds/files.rs",
+    "crates/engine/src/cmd/atn_cmds/files/**",
+    "crates/engine/src/cmd/print_cmds.rs",
+    "crates/engine/src/cmd/print_cmds/**",
+    "crates/engine/src/cmd/preset_import_cmds.rs",
+    "crates/engine/src/cmd/migrate_cmds.rs",
+    "crates/engine/src/cmd/exr_cmds.rs",
+    "crates/engine/src/cmd/notes_cmds.rs",
+    "crates/engine/src/cmd/pattern_cmds.rs",
+    "crates/engine/src/cmd/web_cmds/**",
+    "crates/engine/src/cmd/font_library_cmds.rs",
+    "crates/engine/src/cmd/font_library_cmds/**",
+    "crates/engine/src/link_watch.rs",
+    "crates/engine/src/prefs/files.rs",
+    "crates/engine/src/installed_profiles.rs",
+    "crates/engine/src/preset_store.rs",
+    "crates/ipp/**",
+    "crates/engine/tests/print_sink.rs"
+   ],
+   "cmp": [
+    "CMP-PC-sink-fs"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-PC-print-sink",
+    "OP-PC-print.presets.list",
+    "DEC-PC-fate-print-cmds-sink",
+    "DEC-PC-fate-automate-provenance",
+    "DEC-PC-print-fonts-process-permissions",
+    "PERM-COM-print",
+    "PERM-COM-fonts.activate",
+    "CON-COM-origin-sink@1",
+    "WS-PC-pc-19"
+   ],
+   "deps": [
+    "T-pc-09-sinks-core-execute-with"
+   ],
+   "size": "L",
+   "goal": "Route every engine-side file, process, clipboard and URL effect (file_cmds, automate, atn file load/save, droplets, preset import, migrate, exr, notes, pattern, web assets, link_watch, prefs files, installed profiles, preset store) through the sinks with the caller's Authorization; automate, atn and droplet entry points call sinks::fs::provenance first. Put the IPP and spooler calls of print_cmds behind sinks/print.rs: print.printers.list returns OS queues {id, name} as Effect::Print, print.presets.list returns own presets, dialog tokens are not required, and server, endpoint or URI params return -9. Add sinks/fonts.rs for fonts.activate and fonts.system with sanitised bytes.",
+   "accept": [
+    "the print_cmds thread_local! is gone; IPP code is reachable only from sinks/print.rs",
+    "tests printers_list_is_effect_print_not_net, print_endpoint_param_is_minus_9, cups_server_keys_unwritable, presets_list_own_only, provenance_checked_before_atn_load pass",
+    "print.printers.list <= 50 ms with a mocked spooler of 64 queues",
+    "lcargo test -p photocraft-engine --test print_sink; lcargo test -p photocraft-ipp green"
+   ]
+  },
+  {
+   "id": "T-pc-11-sinks-ui-automation-ban",
+   "title": "UI and automation effect sites behind sinks; clippy ban",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "clippy.toml",
+    "crates/ui-egui/src/home_recent_ui.rs",
+    "crates/ui-egui/src/app/files.rs",
+    "crates/ui-egui/src/dialogs/**",
+    "crates/ui-egui/src/tools/stroke_trace.rs",
+    "crates/ui-egui/src/canvas/gpu_canvas/budget.rs",
+    "crates/automation/src/security.rs",
+    "crates/automation/src/workspace.rs",
+    "crates/automation/src/agent_link.rs",
+    "crates/automation/src/bridge.rs",
+    "crates/automation/src/rpc.rs",
+    "crates/io/src/lib.rs",
+    "crates/engine/src/sinks/mod.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CMP-SEC-clippy-sinks",
+    "CON-COM-origin-sink@1",
+    "DEC-COM-no-plugin-network"
+   ],
+   "deps": [
+    "T-pc-10-sinks-engine-print-fonts",
+    "T-pc-07-exposure-principal",
+    "CMP-SEC-clippy-sinks"
+   ],
+   "size": "L",
+   "goal": "Move the remaining direct std::fs, File::open/create, Command::new, clipboard and opener calls in ui-egui, automation and io onto the engine sinks with the user or automation Authorization (about 150 sites, grouped by file). Add the workspace clippy.toml disallowed-methods ban for those APIs and allow them only inside crates/engine/src/sinks/. The MCP bridge keeps its app-origin network through sink::net.",
+   "accept": [
+    "lcargo clippy -p photocraft-engine -p photocraft-ui-egui -p photocraft-automation -p photocraft-io -- -D clippy::disallowed_methods passes",
+    "rg -n 'std::fs::|Command::new' crates/{ui-egui,automation,engine}/src --glob '!**/sinks/**' --glob '!**/*tests*' returns nothing",
+    "lcargo test -p photocraft-automation green"
+   ]
+  },
+  {
+   "id": "T-pc-12-psdesc-extract",
+   "title": "Extract crates/psdesc from atn_cmds",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/psdesc/**",
+    "crates/engine/src/cmd/atn_cmds.rs",
+    "crates/engine/src/cmd/atn_cmds/**",
+    "crates/engine/Cargo.toml"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-PC-fate-atn-cmds-psdesc",
+    "OP-PC-psdesc.play",
+    "OP-PC-psdesc.get",
+    "OP-PC-psdesc.record"
+   ],
+   "deps": [
+    "T-pc-10-sinks-engine-print-fonts",
+    "T-pc-15-invert-plugins-dependency"
+   ],
+   "size": "L",
+   "goal": "Move events, descriptors, convert, fields, tables, adjustments and steps_*.rs (12,112 non-test lines) out of crates/engine/src/cmd/atn_cmds into a new photocraft-psdesc crate with git mv, steps under psdesc/src/steps/. atn_cmds keeps only ATN file load and save and calls psdesc. The crate exposes play(event, d, r), get(r, props, res) and record(command, params) behind a Resolve trait so it has no engine dependency. This is a mechanical move plus the API seam; behaviour is unchanged.",
+   "accept": [
+    "git diff --stat shows renames for the moved files (similarity >= 90%)",
+    "crates/psdesc has no dependency on photocraft-engine (cargo tree check in test psdesc_has_no_engine_dep)",
+    "all moved atn tests pass from their new home: lcargo test -p photocraft-psdesc and lcargo test -p photocraft-engine atn_cmds green"
+   ]
+  },
+  {
+   "id": "T-pc-13-psdesc-bindings-table",
+   "title": "ps: bindings beside Meta generate psdesc table",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/psdesc/src/table.rs",
+    "crates/psdesc/src/lib.rs",
+    "crates/psdesc/src/resolve.rs",
+    "crates/psdesc/tests/**",
+    "crates/engine/src/cmd.rs",
+    "crates/engine/src/cmd/*_cmds.rs",
+    "crates/engine/src/cmd/*_cmds/**",
+    "xtask/src/psdesc.rs",
+    "xtask/src/main.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-PC-psdesc-table"
+   ],
+   "refs": [
+    "CON-PC-psdesc-reference-resolution@1",
+    "OP-PC-psdesc.play",
+    "OP-PC-psdesc.get",
+    "OP-PC-psdesc.record",
+    "WS-PC-pc-18"
+   ],
+   "deps": [
+    "T-pc-12-psdesc-extract"
+   ],
+   "size": "L",
+   "goal": "Commands with a Photoshop event equivalent declare a ps: binding next to their Meta (event key, field map, converter name); cargo xtask psdesc --generate writes psdesc/src/table.rs, the single descriptor table for ATN, 8bf ActionControl, batchPlay and executeAction. Replace the hand tables moved from atn_cmds with the generated table. Reference forms (_ref, _target with _enum, _id, _index, _name, _offset, _property and token _path) resolve through the Resolve trait, with DescError Unknown, Field, Ref or Target and out-of-scope ids returning -3 byte-identical to absent.",
+   "accept": [
+    "test atn_fixtures_round_trip_byte_identical passes on every ATN fixture in crates/psdesc/tests/fixtures",
+    "test bindings_match_schema: 100% of ps: bindings match their command's ParamSchema",
+    "cargo xtask psdesc --generate --check fails when table.rs is stale",
+    "tests out_of_scope_id_is_minus_3_identical_bytes, unknown_event_names_event pass",
+    "lcargo test -p photocraft-psdesc green"
+   ]
+  },
+  {
+   "id": "T-pc-14-psdesc-terminology-coverage",
+   "title": "psdesc terminology coverage gate",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/psdesc/terminology.toml",
+    "crates/psdesc/lacks.toml",
+    "crates/psdesc/src/steps/**",
+    "crates/psdesc/src/get/**",
+    "xtask/src/psdesc.rs",
+    "xtask/src/main.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-PC-psdesc-coverage@1",
+    "DEC-COM-no-plugin-network",
+    "DEC-PC-workstream-updates"
+   ],
+   "deps": [
+    "T-pc-13-psdesc-bindings-table",
+    "T-pc-37-adapter-cutover"
+   ],
+   "size": "L",
+   "goal": "terminology.toml lists every Photoshop event, class, key and enum and maps each to a ps: binding, a steps/ converter or a get plan; lacks.toml lists only network features citing DEC-COM-no-plugin-network, which return -9. cargo xtask psdesc --coverage fails on any other unmapped entry, and the remaining unmapped events get converters or get plans in this task. Savepoints for history states inside a script run are recorded here as get plans over history.control.",
+   "accept": [
+    "cargo xtask psdesc --coverage reports 0 unmapped terminology entries",
+    "every lacks.toml entry cites DEC-COM-no-plugin-network and a test lacks_entries_return_minus_9 passes",
+    "lcargo test -p photocraft-psdesc green"
+   ]
+  },
+  {
+   "id": "T-pc-15-invert-plugins-dependency",
+   "title": "Move the legacy host into engine so crates/plugins can depend on engine",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/plugins/**",
+    "crates/engine/src/legacy_plugins/**",
+    "crates/engine/src/lib.rs",
+    "crates/engine/Cargo.toml",
+    "crates/engine/src/plugin_ops.rs",
+    "crates/engine/src/plugin_sessions.rs",
+    "crates/engine/src/plugin_filters.rs",
+    "crates/engine/src/cmd/adjust_cmds.rs",
+    "crates/engine/tests/plugin_beta.rs",
+    "crates/engine/tests/plugin_examples.rs",
+    "crates/ui-egui/src/plugin_manager.rs",
+    "crates/ui-egui/Cargo.toml",
+    "apps/photocraft-cli/src/lib.rs",
+    "apps/photocraft-cli/Cargo.toml"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-PC-fate-plugins-lib",
+    "CMP-COM-craft-app-trait"
+   ],
+   "deps": [
+    "T-pc-09-sinks-core-execute-with"
+   ],
+   "size": "S",
+   "goal": "Today photocraft-engine depends on photocraft-plugins, which blocks the v2 adapter (crates/plugins must implement CraftApp over the engine). git mv the legacy modules contract, runtime, document_thread, filter, resources, session_filters and the store helpers into crates/engine/src/legacy_plugins/ (deleted at T-pc-37) and re-point the 51 import sites. crates/plugins becomes an empty crate depending on photocraft-engine, ready for the adapter.",
+   "accept": [
+    "crates/engine/Cargo.toml has no photocraft-plugins dependency; crates/plugins/Cargo.toml depends on photocraft-engine",
+    "lcargo check -p photocraft-engine; lcargo check -p photocraft-ui-egui; lcargo check -p photocraft-cli",
+    "lcargo test -p photocraft-ui-egui --test kept: 8 passed (behaviour unchanged)"
+   ]
+  },
+  {
+   "id": "T-pc-16-adapter-craftapp",
+   "title": "photocraft-plugins adapter: CraftApp, canonical, change mapping",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "Cargo.toml",
+    "crates/plugins/Cargo.toml",
+    "crates/plugins/src/**",
+    "crates/plugins/tests/conformance.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-PC-photocraft-craftapp-conformance@1",
+    "CON-PC-photocraft.session@2",
+    "DEC-PC-common-documenthost-txn",
+    "DEC-PC-fate-plugins-lib",
+    "DEC-PC-fate-plugins-contract-rs",
+    "OP-PC-model-doc-container",
+    "WS-PC-pc-4"
+   ],
+   "deps": [
+    "T-pc-15-invert-plugins-dependency",
+    "T-pc-08-change-source",
+    "T-pc-06-meta-mandatory-api-lock",
+    "CMP-COM-craft-app-trait",
+    "CMP-COM-runtime",
+    "CMP-COM-app-extensions",
+    "CMP-COM-events",
+    "T-cmd-24-conformance-harness"
+   ],
+   "size": "L",
+   "goal": "Build the new crates/plugins on ext-runtime: lib.rs crate root and runtime(), app.rs impl CraftApp (info photocraft api_level 2, modes desktop/headless/web, memory_headroom from memory_gate, scratch_headroom from raster spill, doc_limits) and AppExtensions, canonical.rs generated from Meta.canonical, and changes.rs mapping engine ChangeSet onto ext-runtime events. lib.rs fixes the full module list (app, canonical, photo_ops with its submodules, documents, changes, pixels, paint, formats, generator, pscompat, pshost, devices, resources, timeline, hooks, ui); hosts not yet built return None from their AppExtensions accessor so later tasks only fill their own file. The session@2 contract is derived from api.lock.json plus AdapterOp metas plus the canonical tranche.",
+   "accept": [
+    "tests/conformance.rs calls conformance::run::<PhotoCraft>() and compiles (signature drift is a compile error)",
+    "canonical tranche ops map to PhotoCraft commands with identical results to FigCraft's canonical fixtures (shared conformance case canonical_tranche)",
+    "test session2_contract_matches_api_lock passes",
+    "lcargo test -p photocraft-plugins --test conformance green; lcargo clippy -p photocraft-plugins clean"
+   ]
+  },
+  {
+   "id": "T-pc-17-documenthost-core",
+   "title": "DocumentHost core: snapshot, detached, install, commit, abort",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/plugins/src/documents.rs",
+    "crates/engine/src/plugin_host/mod.rs",
+    "crates/engine/src/plugin_host/document.rs",
+    "crates/engine/src/plugin_host/filters.rs",
+    "crates/engine/src/plugin_host/tools.rs",
+    "crates/engine/src/lib.rs",
+    "crates/engine/src/session.rs",
+    "crates/plugins/tests/document_host.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-PC-document-host-conformance",
+    "TST-PC-runtime-txn-fixtures"
+   ],
+   "refs": [
+    "CON-PC-no-engine-txn",
+    "DEC-PC-common-documenthost-txn",
+    "DEC-PC-fate-engine-lib-fields",
+    "DEC-PC-fate-plugins-document-thread",
+    "OP-PC-documenthost-revision"
+   ],
+   "deps": [
+    "T-pc-16-adapter-craftapp",
+    "CMP-COM-document-host",
+    "CMP-COM-txn",
+    "CMP-COM-owner-loop"
+   ],
+   "size": "L",
+   "goal": "Implement DocumentHost for PhotoCraft in crates/plugins/src/documents.rs with Snapshot = DocSnapshot: active, snapshot and committed as an Arc clone of the layer tree of Arc<Tile>, exec_detached on a private COW tree polling cancel per tile row with no Session, sink, journal or UI effect, on_owner/wake_owner through the UI-thread queue served by Runtime::drain_owner, begin/install/commit/abort, size, busy (Gesture, Modal, Job) and live None. The engine side is only crates/engine/src/plugin_host/document.rs exposing begin, install, commit, abort and Busy; install swaps next if revision == base, publishes damage and pushes one history step '<label> · <plugin>', else Err(Rebase). plugin_host/mod.rs also declares filters and tools as empty modules for T-pc-24 and T-pc-28.",
+   "accept": [
+    "tests snapshot_is_o1_and_lock_free, exec_detached_has_no_session_effects, install_rejects_moved_base_with_rebase, abort_restores_mark_hash, committed_never_contains_open_txn pass",
+    "runtime fixtures one_event_one_step_labelled, modal_blocks_other_principals_not_view_navigation, modal_cancel_rolls_back, quit_cancels_modal, gesture_lease_queues_other_edits_instead_of_refusing, foreign_commit_never_strands_partial_txn pass",
+    "snapshot <= 20 us and install <= 0.5 ms measured in tests/document_host.rs (release)",
+    "lcargo test -p photocraft-plugins --test document_host green"
+   ]
+  },
+  {
+   "id": "T-pc-18-documenthost-merge-ops",
+   "title": "DocumentHost touched, graft, validate, scratch, show_working",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/plugins/src/documents.rs",
+    "crates/engine/src/plugin_host/document.rs",
+    "crates/plugins/benches/txn.rs",
+    "crates/plugins/tests/document_host_merge.rs"
+   ],
+   "cmp": [
+    "CMP-PC-document-host"
+   ],
+   "tst": [
+    "TST-COM-bench-txn"
+   ],
+   "refs": [
+    "OP-PC-documenthost-touched",
+    "OP-PC-documenthost-touched-between",
+    "OP-PC-documenthost-graft",
+    "OP-PC-documenthost-validate",
+    "OP-PC-documenthost-scratch",
+    "OP-PC-documenthost-show-working",
+    "CON-COM-scope-out-of-scope-notfound"
+   ],
+   "deps": [
+    "T-pc-17-documenthost-core",
+    "CMP-COM-ext-runtime-scratch"
+   ],
+   "size": "M",
+   "goal": "Complete DocumentHost with touched and touched_detached from the Session::edit recorder, touched_between from the change ring, graft (swap touched layers' Arc<Tile> entries, channels, masks and paths from mine into a clone of head with 0 tile copies), validate (clipping bases, mask, smart-object and style references inside touched layers resolve; nesting within DocLimits; O(touched)), scratch and show_working (display-only canvas source).",
+   "accept": [
+    "tests touched_matches_structural_diff, show_working_is_display_only, graft_copies_zero_tiles, validate_rejects_dangling_clip_base pass",
+    "bench txn: graft <= 2 ms on 2,000 layers, validate <= 1 ms per 1,000 touched, touched_between <= 100 us per 100 commits, detached start <= 20 us",
+    "lcargo test -p photocraft-plugins --test document_host_merge; lcargo bench -p photocraft-plugins --bench txn -- --quick"
+   ]
+  },
+  {
+   "id": "T-pc-19-command-overlay",
+   "title": "Dynamic command overlay reached through plugins.run",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/engine/src/cmd.rs",
+    "crates/engine/src/cmd/overlay.rs",
+    "crates/ui-egui/src/menus.rs",
+    "crates/ui-egui/src/menus/**",
+    "crates/ui-egui/src/command_palette*",
+    "crates/ui-egui/src/keymap*",
+    "crates/automation/src/rpc.rs",
+    "crates/plugins/src/ui.rs",
+    "crates/plugins/tests/overlay.rs"
+   ],
+   "cmp": [
+    "CMP-PC-command-overlay"
+   ],
+   "tst": [
+    "TST-PC-overlay-replay-via-plugins-run"
+   ],
+   "refs": [
+    "DEC-PC-fate-cmd-overlay",
+    "DEC-PC-dispatch-allowed-app-scripts",
+    "OP-COM-plugins.run",
+    "TST-COM-bench-hot-contracts"
+   ],
+   "deps": [
+    "T-pc-13-psdesc-bindings-table",
+    "T-pc-11-sinks-ui-automation-ban",
+    "T-pc-16-adapter-craftapp",
+    "CMP-COM-runtime"
+   ],
+   "size": "M",
+   "goal": "Add crates/engine/src/cmd/overlay.rs: Overlay { generation, specs, by_id } published via arc_swap, with cmd::find checking built-ins then the overlay (replacing the plugin_filters::find and session_find chaining at cmd.rs:243-246). Overlay commands carry Meta from the plugin manifest, are absent from app.run and are reached only through plugins.run under plugins.control (Via::Service(caller)); menus, keymap, Actions, MCP command_list and the palette refresh on generation change.",
+   "accept": [
+    "test overlay_replay_via_plugins_run: 200 seeded Action sets, non-invokable overlay steps return -2 with 0 target calls, invokable run under the target's grants labelled Target via Caller, 0 steps under caller grants",
+    "bench: publish <= 50 us, overlay lookup in cmd::find <= 200 ns",
+    "menus and palette show a newly published overlay command within 1 frame (ui test overlay_refresh_one_frame)",
+    "lcargo test -p photocraft-plugins --test overlay; lcargo test -p photocraft-engine cmd::overlay"
+   ]
+  },
+  {
+   "id": "T-pc-20-photo-ops-document-model",
+   "title": "Adapter ops: layers, masks, channels, selection, paths, guides, metadata, data",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/plugins/src/photo_ops/layers.rs",
+    "crates/plugins/src/photo_ops/masks.rs",
+    "crates/plugins/src/photo_ops/channels.rs",
+    "crates/plugins/src/photo_ops/selection.rs",
+    "crates/plugins/src/photo_ops/paths.rs",
+    "crates/plugins/src/photo_ops/guides.rs",
+    "crates/plugins/src/photo_ops/metadata.rs",
+    "crates/plugins/src/photo_ops/data.rs",
+    "crates/plugins/src/photo_ops/doc.rs",
+    "crates/plugins/tests/photo_ops_model.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "OP-PC-model-layers",
+    "OP-PC-model-masks",
+    "OP-PC-model-channels",
+    "OP-PC-model-selection",
+    "OP-PC-model-paths",
+    "OP-PC-model-guides",
+    "OP-PC-model-metadata",
+    "OP-PC-model-plugin-data",
+    "OP-PC-model-doc-container",
+    "CON-COM-scope-out-of-scope-notfound"
+   ],
+   "deps": [
+    "T-pc-17-documenthost-core"
+   ],
+   "size": "L",
+   "goal": "Hand-write the typed read and write AdapterOps where bridge commands return opaque or partial data, each with Meta and admitted by the gate: canonical doc.*, container.create {kind: document}, node.*, guide.*, mask.* with mask.props.get, channels.list, selection.* and pixel.selection.get/set {mask|path|rect|ellipse, op, feather} with from_channel/to_channel under selection.write, path.get to PathColumns, path.set, geometry.outline, doc and layer metadata XMP get/set, and data.get/set restricted to the plugin's own namespace. Everything else stays reachable through the bridge.",
+   "accept": [
+    "one test per op family in tests/photo_ops_model.rs, including selection_write_needs_grant, data_other_namespace_is_minus_3, out_of_scope_layer_is_minus_3",
+    "every op declares Meta and appears in api.lock.json AdapterOp section (test adapter_ops_in_api_lock)",
+    "lcargo test -p photocraft-plugins --test photo_ops_model green"
+   ]
+  },
+  {
+   "id": "T-pc-21-photo-ops-appearance",
+   "title": "Adapter ops: adjustments, styles, text, smart objects, colours, tools",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/plugins/src/photo_ops/adjustments.rs",
+    "crates/plugins/src/photo_ops/styles.rs",
+    "crates/plugins/src/photo_ops/text.rs",
+    "crates/plugins/src/photo_ops/smart.rs",
+    "crates/plugins/src/photo_ops/colors.rs",
+    "crates/plugins/src/photo_ops/tools.rs",
+    "crates/plugins/tests/photo_ops_appearance.rs"
+   ],
+   "cmp": [
+    "CMP-PC-adapter-ops"
+   ],
+   "tst": [],
+   "refs": [
+    "OP-PC-model-adjustments",
+    "OP-PC-model-styles",
+    "OP-PC-model-text",
+    "OP-PC-model-smart-objects",
+    "OP-PC-model-colors",
+    "OP-PC-model-brushes-tools",
+    "PERM-COM-app.session"
+   ],
+   "deps": [
+    "T-pc-17-documenthost-core"
+   ],
+   "size": "L",
+   "goal": "Add adjustment.get/update for all 17 kinds and colour lookup, style.get/set on LayerStyle JSON with style.list/apply for presets, canonical text.get/set/style.set plus text.layout.get/set (paragraphs, warp, box), smart.get, smart.source.read, smart.replace and smart.place taking bytes or handles, color.fg/bg get/set, swatches.add, color.convert, tool.get/set under app.view and tool.options and brush.get/set (BrushSettings) under app.session.",
+   "accept": [
+    "round-trip tests for each of the 17 adjustment kinds and for LayerStyle JSON",
+    "tests tool_set_needs_app_view, brush_set_needs_app_session, smart_replace_takes_handle pass",
+    "lcargo test -p photocraft-plugins --test photo_ops_appearance green"
+   ]
+  },
+  {
+   "id": "T-pc-22-pixels-read-arena",
+   "title": "Pixel plane read side: PixelRequest, tiles, arenas",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/plugins/src/pixels.rs",
+    "crates/plugins/src/pixels/read.rs",
+    "crates/plugins/src/pixels/convert.rs",
+    "crates/plugins/src/pixels/arena.rs",
+    "crates/plugins/tests/pixels_read.rs",
+    "crates/plugins/benches/pixels.rs"
+   ],
+   "cmp": [
+    "CMP-PC-pixel-arena"
+   ],
+   "tst": [],
+   "refs": [
+    "OP-PC-pixels.tiles",
+    "DEC-PC-fate-plugins-filter-rs",
+    "CON-COM-scope-out-of-scope-notfound",
+    "WS-PC-pc-5"
+   ],
+   "deps": [
+    "T-pc-17-documenthost-core",
+    "CMP-COM-ext-shm",
+    "CMP-COM-ext-worker"
+   ],
+   "size": "L",
+   "goal": "One PixelRequest shape for every target (layer, layer mask, filter mask, vector mask, channel, selection, composite, smart-object source), space (RGB, CMYK, Lab, Gray, Indexed, Multichannel, Duotone) and depth (8, 16, 32F). pixels.read and pixels.tiles serve committed snapshots; spill-cell tiles page into the instance arena with exactly one memcpy per tile and views are cropped to scope. Pixel conversion formerly in crates/plugins/src/filter.rs lives here.",
+   "accept": [
+    "property test read_matches_composite over every mode x depth x target (seeded documents)",
+    "test one_memcpy_per_tile counts copies through the arena instrumentation",
+    "bench: 100 MP 16-bit read into arena within the CAP-PC-filter-execution share (report in benches/pixels.rs)",
+    "lcargo test -p photocraft-plugins --test pixels_read green"
+   ]
+  },
+  {
+   "id": "T-pc-23-pixels-write",
+   "title": "Pixel plane write side: PixelWrite, layer.from_pixels",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/plugins/src/pixels/write.rs",
+    "crates/plugins/src/pixels.rs",
+    "crates/plugins/tests/pixels_write.rs"
+   ],
+   "cmp": [
+    "CMP-PC-pixel-plane",
+    "CMP-COM-pc-pixels"
+   ],
+   "tst": [],
+   "refs": [
+    "OP-PC-pixels.write",
+    "OP-PC-layer.from_pixels",
+    "CON-COM-scope-out-of-scope-notfound",
+    "CMP-COM-ext-runtime-gate-mem"
+   ],
+   "deps": [
+    "T-pc-22-pixels-read-arena",
+    "T-pc-18-documenthost-merge-ops"
+   ],
+   "size": "L",
+   "goal": "Implement PixelWrite {target, rect, source: View|Image|Gpu|Fill, blend: Replace|InSelection{fade,mode}|Mode{mode,opacity}}: convert to native, zero F32 NaN and Inf with a flag, honour locks, swap only changed tiles copy-on-write, publish damage and charge new tiles to the plugin's account. Grants are derived per call (document.edit at the touched scope, selection.write, document.create for new_document, document.edit:document for Indexed convert). layer.from_pixels creates a layer from a view; host-allocated outputs (new_document, scale(k), bounds) are spillable tiles checked against document headroom.",
+   "accept": [
+    "per 256x256 tile: <= 0.25 ms U16 RGBA, <= 0.5 ms converted CMYK, Lab or F32, <= 1 ms Indexed (test write_tile_budgets, release)",
+    "tests nan_inf_zeroed_with_flag, locked_layer_refuses, unchanged_tiles_keep_arc_identity, indexed_convert_needs_document_scope pass",
+    "lcargo test -p photocraft-plugins --test pixels_write green"
+   ]
+  },
+  {
+   "id": "T-pc-24-filter-service",
+   "title": "Filter service: plan, preview, editors, spillable outputs",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/engine/src/plugin_host/filters.rs",
+    "crates/plugins/src/pixels/filter.rs",
+    "crates/plugins/tests/filters.rs",
+    "crates/plugins/benches/filters.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-PC-bench-thresholds"
+   ],
+   "refs": [
+    "CAP-PC-filter-execution",
+    "OP-PC-filter.preview",
+    "OP-PC-filter.editor.open",
+    "OP-PC-filter.editor.close",
+    "OP-COM-canvas.preview.set",
+    "DEC-PC-fate-engine-plugin-filters",
+    "DEC-PC-cost-routed-heavy-calls",
+    "WS-PC-pc-6"
+   ],
+   "deps": [
+    "T-pc-23-pixels-write",
+    "T-pc-19-command-overlay",
+    "CMP-COM-job-board",
+    "CMP-COM-ext-runtime-cost"
+   ],
+   "size": "L",
+   "goal": "Replace engine/src/plugin_filters.rs with plugin_host/filters.rs on the filter service: tiles::plan chunks fan out over pooled instances with deadline and cancel, commit into staging and swap in as one transaction. Filter menu entries come from the overlay; filter.preview {params, rect, level} returns an image handle shown through canvas.preview.set; filter.editor.open/close carry origin menu|smart_filter|replay|last_filter; Meta.cost times DocSize routes heavy runs to jobs.",
+   "accept": [
+    "bench: 100 MP 16-bit point filter <= 1.0 s; preview drag p95 <= 16 ms; first preview pixels <= 50 ms on 100 MP (median of 5)",
+    "tests cancel_mid_plan_leaves_doc_unchanged, filter_is_one_history_step, heavy_filter_routes_to_job pass",
+    "lcargo test -p photocraft-plugins --test filters green"
+   ]
+  },
+  {
+   "id": "T-pc-25-smart-adjust-doc-format",
+   "title": "Plugin smart filters and adjustment layers in the document and file format",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/doc/src/lib.rs",
+    "crates/doc/src/adjust.rs",
+    "crates/format/src/**",
+    "crates/doc/tests/plugin_smart.rs",
+    "crates/format/tests/plugin_smart.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-PC-smart-filter-shared-tile-tree",
+    "CON-PC-photocraft.session@2",
+    "WS-PC-pc-7"
+   ],
+   "deps": [
+    "T-cmd-F4-patch-photocraft"
+   ],
+   "size": "M",
+   "goal": "Extend the document model with plugin adjustment layers (Adjustment::Plugin { plugin, contribution, params }) and plugin smart filter entries whose durable output references the rendered tile tree instead of copying it. The .pcraft format stores params and the durable output incrementally at save, sharing unchanged tiles, and documents keep their plugin data and refs when the plugin is missing.",
+   "accept": [
+    "tests plugin_adjustment_round_trips, smart_filter_durable_output_shares_tiles, missing_plugin_keeps_params pass",
+    "re-saving after a one-tile edit writes only the changed tile of the durable output (test incremental_durable_output_write)",
+    "lcargo test -p photocraft-doc; lcargo test -p photocraft-format green"
+   ]
+  },
+  {
+   "id": "T-pc-26-smart-adjust-render",
+   "title": "Smart filter and plugin adjustment rendering and job re-renders",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/engine/src/cmd/smart_cmds/rendering.rs",
+    "crates/engine/src/cmd/smart_cmds/**",
+    "crates/compose/src/adjust.rs",
+    "crates/engine/src/jobs.rs",
+    "crates/engine/src/plugin_host/filters.rs",
+    "crates/engine/tests/plugin_smart_render.rs"
+   ],
+   "cmp": [
+    "CMP-COM-pc-adjust-smart"
+   ],
+   "tst": [
+    "TST-PC-keep-render-auth-reaches-bg-workers"
+   ],
+   "refs": [
+    "DEC-PC-smart-filter-shared-tile-tree",
+    "DEC-PC-fate-jobs-authorization",
+    "CAP-PC-filter-execution"
+   ],
+   "deps": [
+    "T-pc-24-filter-service",
+    "T-pc-25-smart-adjust-doc-format",
+    "T-pc-13-psdesc-bindings-table"
+   ],
+   "size": "L",
+   "goal": "Plugin smart filters re-render on background jobs carrying their Authorization by value through the filter service, writing durable output into the shared tile tree; plugin adjustment layers composite in compose/src/adjust.rs through the same service with the per-tile plan. Re-renders after an upstream edit touch only damaged tiles.",
+   "accept": [
+    "keep_render_auth_reaches_bg_workers green",
+    "tests smart_filter_rerender_touches_only_damage, plugin_adjustment_composites_like_builtin_order, rerender_cancel_restores_previous_output pass",
+    "lcargo test -p photocraft-engine --test plugin_smart_render; lcargo test -p photocraft-compose green"
+   ]
+  },
+  {
+   "id": "T-pc-27-pen-sample-type",
+   "title": "PenSample in ext-core::input",
+   "area": "pc",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-core/src/input.rs",
+    "crates/ext-core/src/lib.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CMP-PC-pen-sample",
+    "CMP-COM-ext-core"
+   ],
+   "deps": [
+    "CMP-COM-ext-core",
+    "T-rt-33-ext-core-fonts-sanitiser"
+   ],
+   "size": "S",
+   "goal": "Add the repr(C) PenSample to ext-core::input: position, pressure, tilt, rotation, wheel, tangential, time_us, kind, buttons, eraser, hover, predicted, with a fixed layout shared by guests and the host ring.",
+   "accept": [
+    "test pen_sample_layout_is_stable asserts size, alignment and field offsets",
+    "lcargo test -p craft-ext-core input green"
+   ]
+  },
+  {
+   "id": "T-pc-28-pen-input-tools",
+   "title": "Pen input, input.filter and plugin tool routing",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/tablet/**",
+    "apps/photocraft/src/tablet.rs",
+    "crates/ui-egui/src/services.rs",
+    "crates/ui-egui/src/canvas/tools/mod.rs",
+    "crates/ui-egui/src/canvas/pen_input.rs",
+    "crates/engine/src/plugin_host/tools.rs",
+    "crates/plugins/src/paint.rs",
+    "crates/plugins/tests/tools.rs"
+   ],
+   "cmp": [
+    "CMP-PC-pen-sample"
+   ],
+   "tst": [
+    "TST-PC-keep-gesture-one-undo-step",
+    "TST-PC-bench-brush-latency"
+   ],
+   "refs": [
+    "DEC-PC-fate-engine-plugin-sessions",
+    "TST-COM-bench-hot-contracts",
+    "WS-PC-pc-8"
+   ],
+   "deps": [
+    "T-pc-27-pen-sample-type",
+    "T-pc-17-documenthost-core",
+    "T-pc-29-gpu-compute-queue"
+   ],
+   "size": "L",
+   "goal": "Tablet samples gain wheel, tangential, time_us, kind, buttons, hover and predicted where Wintab, XInput or AppKit report them (tilt and rotation keep the existing W3C conventions), and the canvas forwards coalesced samples and hover to plugin tools and engines as PenSample. input.filter@1 runs on the input thread. Canvas tool routing moves from plugin_sessions into engine/src/plugin_host/tools.rs with a tool gesture as one ext-runtime gesture lease: Escape, document switch or revocation mid-gesture rolls back.",
+   "accept": [
+    "0 samples dropped at 240 Hz in a synthetic AppKit replay; <= 50 us per frame of UI-thread forwarding (test pen_forwarding_budget)",
+    "input.filter p99 <= 2 ms (bench in tests/tools.rs)",
+    "keep_gesture_one_undo_step green against the new routing",
+    "lcargo test -p photocraft-tablet; lcargo test -p photocraft-plugins --test tools green"
+   ]
+  },
+  {
+   "id": "T-pc-29-gpu-compute-queue",
+   "title": "GPU compute on craft-gpu Scheduler: GT1-GT2, readback, device loss",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "Cargo.toml",
+    "crates/gpu/Cargo.toml",
+    "crates/gpu/src/lib.rs",
+    "crates/gpu/src/compute/mod.rs",
+    "crates/gpu/src/compute/queue.rs",
+    "crates/gpu/src/compute/tiles.rs",
+    "crates/gpu/src/compute/readback.rs",
+    "crates/gpu/src/context.rs",
+    "crates/gpu/src/health.rs",
+    "crates/gpu/src/setup.rs",
+    "crates/gpu/src/timing.rs",
+    "crates/gpu/src/paging.rs",
+    "crates/ui-egui/src/canvas/gpu_canvas.rs",
+    "crates/ui-egui/src/canvas/gpu_canvas/**",
+    "crates/plugins/src/app.rs",
+    "crates/gpu/tests/it/compute.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-COM-ws10-gpu"
+   ],
+   "refs": [
+    "CON-PC-one-gpu-scheduler",
+    "DEC-PC-gpu-gt3-built",
+    "PERM-COM-gpu.direct",
+    "WS-PC-pc-9"
+   ],
+   "deps": [
+    "T-pc-16-adapter-craftapp",
+    "T-pc-11-sinks-ui-automation-ban",
+    "CMP-COM-craft-gpu",
+    "CMP-COM-ext-gpu",
+    "CMP-COM-app-gpu-adapter",
+    "T-uigpu-41-photocraft-fork-adapter"
+   ],
+   "size": "L",
+   "goal": "Put PhotoCraft GPU work on the craft-gpu DeviceBroker, Scheduler and MemAccount: compute/queue.rs submits Paint, inline segments and Background slots, tiles.rs binds document tiles as kernel inputs cropped to scope, readback.rs does async readback, and device loss recovers through craft-gpu LossRecovery. App code constructs no Budget or Quota and holds no GPU budget literals; CraftApp::gpu() returns this compute. GT1 and GT2 packaged kernels run here.",
+   "accept": [
+    "test no_app_gpu_budget_literals passes over crates/gpu, crates/plugins and crates/ui-egui/src/canvas",
+    "tests app_and_plugin_share_one_mem_account, device_loss_recovers_and_records_strike pass (Mac Metal, targeted)",
+    "lcargo test -p photocraft-gpu --test it compute green"
+   ]
+  },
+  {
+   "id": "T-pc-30-gpu-paged-brush-gt3",
+   "title": "Paged brush state textures and GT3 programs",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/gpu/src/compute/brush.rs",
+    "crates/gpu/src/compute/paged.rs",
+    "crates/gpu/src/compute/gt3.rs",
+    "crates/gpu/benches/brush_100mp.rs",
+    "crates/gpu/tests/it/paged.rs"
+   ],
+   "cmp": [
+    "CMP-PC-gpu-compute"
+   ],
+   "tst": [
+    "TST-PC-bench-brush-gpu-100mp"
+   ],
+   "refs": [
+    "CON-PC-paged-layer-state@1",
+    "CON-PC-one-gpu-scheduler",
+    "DEC-PC-gpu-gt3-built",
+    "DEC-PC-brush-engines-gpu-emit",
+    "PERM-COM-gpu.direct"
+   ],
+   "deps": [
+    "T-pc-29-gpu-compute-queue"
+   ],
+   "size": "L",
+   "goal": "A brush-engine state texture sized to the layer is always a PagedTexture of 512 KiB (RGBA16F) or 1 MiB (RGBA32F) pages: resident pages = min(footprint, quota), overflow spills through the eviction ladder and is never refused, and a dense size over the texture limit is refused at validation naming the limit. GT3 recorded GPU programs run under gpu.direct in Slot::Paint.",
+   "accept": [
+    "bench brush_100mp: 2,000 px stroke over 100 MP at 240 Hz, 0 failed strokes, Paint p99 within GpuSubmit, ink <= 1 frame, 0 mid-stroke readbacks at default quota, <= 4 MiB spill per frame at 64 MiB quota, total readback = dirty pages x 512 KiB",
+    "tests overflow_spills_never_refuses, dense_over_limit_refused_names_limit pass",
+    "Mac-only targeted run: lcargo bench -p photocraft-gpu --bench brush_100mp"
+   ]
+  },
+  {
+   "id": "T-pc-31-brush-engines",
+   "title": "Brush dabs and brush engines with paged GPU state",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/plugins/src/paint.rs",
+    "crates/paint/src/brush.rs",
+    "crates/paint/src/lib.rs",
+    "crates/paint/src/plugin_dab.rs",
+    "crates/ui-egui/src/canvas/paint_thread.rs",
+    "crates/plugins/tests/brush_engines.rs"
+   ],
+   "cmp": [
+    "CMP-COM-pc-brush-pen"
+   ],
+   "tst": [
+    "TST-PC-bench-brush-latency"
+   ],
+   "refs": [
+    "DEC-PC-brush-engines-gpu-emit",
+    "CON-PC-paged-layer-state@1",
+    "TST-PC-bench-thresholds",
+    "WS-PC-pc-8"
+   ],
+   "deps": [
+    "T-pc-28-pen-input-tools",
+    "T-pc-30-gpu-paged-brush-gt3"
+   ],
+   "size": "L",
+   "goal": "The paint host serves the brush-dab point (plugin dab shapes inside the built-in brush) and brush engines: CPU engines on the paint thread and emits=gpu engines running stroke simulation in Slot::Paint on paged state. A stroke is one transaction and one undo step; canvas/paint_thread.rs feeds PenSamples and shows ink within one frame.",
+   "accept": [
+    "brush and GPU brush p99 <= frame + 4 ms at 240 Hz (median of 5, fail at +20%)",
+    "tests plugin_dab_matches_builtin_spacing, gpu_engine_stroke_is_one_undo_step, engine_fault_rolls_back_stroke pass",
+    "lcargo test -p photocraft-plugins --test brush_engines; lcargo test -p photocraft-paint green"
+   ]
+  },
+  {
+   "id": "T-pc-32-plugin-shell-panels-windows",
+   "title": "plugin_shell HostUi: panels, forms, windows, shortcuts",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/ui-egui/src/plugin_shell/mod.rs",
+    "crates/ui-egui/src/plugin_shell/panels.rs",
+    "crates/ui-egui/src/plugin_shell/forms.rs",
+    "crates/ui-egui/src/plugin_shell/windows.rs",
+    "crates/ui-egui/src/plugin_shell/shortcuts.rs",
+    "crates/ui-egui/src/panels/registry.rs",
+    "crates/plugins/src/ui.rs",
+    "crates/ui-egui/tests/plugin_shell.rs"
+   ],
+   "cmp": [],
+   "tst": [
+    "TST-PC-window-levels-follow-grants",
+    "TST-PC-app-shortcuts-rebinds",
+    "TST-PC-keep-panel-id-roundtrip"
+   ],
+   "refs": [
+    "DEC-PC-fate-ui-panels-registry",
+    "DEC-PC-fate-ui-plugin-form",
+    "DEC-PC-native-helper-profile-ui-window-shortcuts",
+    "PERM-COM-app.windows",
+    "OP-COM-ui.window.open",
+    "OP-COM-ui.window.close"
+   ],
+   "deps": [
+    "T-pc-19-command-overlay",
+    "T-uigpu-21-ui-fw-manager",
+    "T-uigpu-23-ui-fw-media-pick-viewer",
+    "CMP-COM-ext-ui-model",
+    "CMP-COM-viewer-pick-hostui"
+   ],
+   "size": "L",
+   "goal": "crates/ui-egui/src/plugin_shell/ implements HostUi with ext-ui-fw on the craft framework: panels through PanelSource::Plugin with reconcile (generalising panels/registry.rs:260-307), forms through the ext-ui-fw form renderer (replacing plugin_form.rs), windows (palette with no grant, floating and each level only with its ui.window:* grant) and app.shortcuts rebinds. Panels dock by default per DEC-COM-d-d.",
+   "accept": [
+    "ui tests: palette opens with no grant; floating and each level return -2 without ui.window:*; close, setSize and setTitle on another plugin's window id fail 100 of 100 tries",
+    "with app.shortcuts Cmd+J binds over Duplicate Layer and survives restart; without it -2 {needs: app.shortcuts}; user bindings need 0 grants",
+    "keep_panel_id_roundtrip green through plugin_shell; panel dock, tab, float and workspace round trip lossless",
+    "lcargo test -p photocraft-ui-egui --test plugin_shell green"
+   ]
+  },
+  {
+   "id": "T-pc-33-plugin-shell-overlays-previews",
+   "title": "plugin_shell overlays, previews, filter editors, prompts",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/ui-egui/src/plugin_shell/overlay.rs",
+    "crates/ui-egui/src/plugin_shell/preview.rs",
+    "crates/ui-egui/src/plugin_shell/editor.rs",
+    "crates/ui-egui/src/plugin_shell/prompts.rs",
+    "crates/ui-egui/src/canvas/filter_preview.rs",
+    "crates/ui-egui/src/canvas/filter_preview/**",
+    "crates/ui-egui/src/canvas/gpu_canvas/**",
+    "crates/ui-egui/tests/plugin_shell_overlay.rs"
+   ],
+   "cmp": [
+    "CMP-PC-plugin-shell"
+   ],
+   "tst": [
+    "TST-PC-ui-shell-tests",
+    "TST-PC-keep-overlay-follows-view",
+    "TST-PC-keep-missing-plugin-prompt-once"
+   ],
+   "refs": [
+    "CON-PC-overlay-retained",
+    "OP-COM-canvas.preview.set",
+    "OP-PC-filter.editor.open",
+    "OP-PC-filter.editor.close",
+    "DEC-PC-fate-ui-plugins-ui",
+    "WS-PC-pc-10"
+   ],
+   "deps": [
+    "T-pc-32-plugin-shell-panels-windows",
+    "T-pc-24-filter-service",
+    "T-pc-28-pen-input-tools"
+   ],
+   "size": "L",
+   "goal": "Adapt viewport.overlay@1 as a retained overlay (space Image|Layer|Screen, z AbovePixels|AboveGuides|Hud) drawn with 0 guest calls per frame and drags snapped through snap.rs, where a drag commit is one undo step. canvas.preview.set substitutes a preview in the compositor pass (<= 0.5 ms at 4K, 0 history entries), filter editor windows host filter.editor.open/close, and the missing-plugin prompt shows once per document. Automation input never moves trust sheets.",
+   "accept": [
+    "0 guest calls per frame while panning with 3 overlays (instrumented counter)",
+    "overlay drag commit is 1 undo step; keep_overlay_follows_view and keep_missing_plugin_prompt_once green",
+    "preview substitution <= 0.5 ms at 4K (test preview_substitution_budget)",
+    "lcargo test -p photocraft-ui-egui --test plugin_shell_overlay green"
+   ]
+  },
+  {
+   "id": "T-pc-34-extension-points",
+   "title": "Selection modules, colour pickers, automate, measurement, hooks",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/plugins/src/hooks.rs",
+    "crates/plugins/src/resources.rs",
+    "crates/plugins/src/timeline.rs",
+    "crates/ui-egui/src/plugin_shell/points/**",
+    "crates/engine/src/cmd/selection_cmds/**",
+    "crates/engine/src/cmd/selection_cmds.rs",
+    "crates/engine/src/cmd/pick_cmds.rs",
+    "crates/engine/src/cmd/analysis_cmds/**",
+    "crates/plugins/tests/points.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-PC-measure.data@1",
+    "OP-PC-model-timeline",
+    "DEC-PC-fate-plugins-resources-rs",
+    "PERM-COM-app.scripts",
+    "WS-PC-pc-13"
+   ],
+   "deps": [
+    "T-pc-33-plugin-shell-overlays-previews",
+    "T-pc-21-photo-ops-appearance",
+    "T-pc-13-psdesc-bindings-table",
+    "CMP-COM-hooks"
+   ],
+   "size": "M",
+   "goal": "CraftApp::hooks returns one HookPoint per PhotoCraft point: color.picker (picker UI in plugin_shell/points), selection-module (selection commands invoke the module as one transaction), automate@1 (File > Automate entries run under txn.modal), measure.data@1 (manifest-declared columns filled per row on the worker, slow or failing providers leave cells empty naming the error) and adjust-point. resources.rs folds in the old resources.rs and timeline.rs maps canonical time.get/set and marker.*.",
+   "accept": [
+    "tests selection_module_is_one_step, automate_runs_in_txn_modal, measure_row_budget_5ms_p99, failing_measure_provider_leaves_named_empty_cell, timeline_markers_round_trip pass",
+    "lcargo test -p photocraft-plugins --test points green"
+   ]
+  },
+  {
+   "id": "T-pc-35-format-registry",
+   "title": "io format registry and plugin formats",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/io/src/registry.rs",
+    "crates/io/src/lib.rs",
+    "crates/io/tests/it/registry.rs",
+    "crates/plugins/src/formats.rs",
+    "crates/plugins/src/photo_ops/doc_build.rs",
+    "crates/engine/src/cmd/file_cmds/**",
+    "crates/ui-egui/src/dialogs/file_ui/**",
+    "crates/plugins/tests/formats.rs"
+   ],
+   "cmp": [
+    "CMP-PC-io-registry"
+   ],
+   "tst": [],
+   "refs": [
+    "OP-PC-doc.build.begin",
+    "WS-PC-pc-12",
+    "CON-PC-photocraft.session@2"
+   ],
+   "deps": [
+    "T-pc-11-sinks-ui-automation-ban",
+    "T-pc-13-psdesc-bindings-table",
+    "T-pc-23-pixels-write"
+   ],
+   "size": "L",
+   "goal": "crates/io/src/registry.rs replaces the hard-coded extension checks in io/src/lib.rs (import_file at lines 971-987 and friends) with FormatProvider {Builtin, Plugin}, importers_for(name, head) and exporters(). The formats host registers plugin importers, exporters and thumbnailers; imports build documents inside one doc.build transaction (doc.build.begin {size, mode, depth, profile, resolution}; layer, channel, path, meta; end), and Save As, Export As and Batch list plugin exporters.",
+   "accept": [
+    "rg 'ext == \"' crates/io/src/lib.rs returns nothing; every builtin format is a registry entry",
+    "tests importers_for_sniffs_head_over_extension, plugin_import_is_one_doc_build_txn, save_as_lists_plugin_exporter, batch_uses_plugin_exporter, thumbnail_from_plugin pass",
+    "lcargo test -p photocraft-io --test it registry; lcargo test -p photocraft-plugins --test formats green"
+   ]
+  },
+  {
+   "id": "T-pc-36-actions-journal-provenance",
+   "title": "Actions journaling, Batch, droplets, provenance taint",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/engine/src/actions_record.rs",
+    "crates/engine/src/actions_record/**",
+    "crates/engine/src/cmd/actions_cmds.rs",
+    "crates/engine/src/cmd/actions_cmds/**",
+    "crates/engine/src/cmd/actions_edit_cmds.rs",
+    "crates/engine/src/cmd/actions_edit_cmds/**",
+    "crates/engine/src/cmd/automate_cmds.rs",
+    "crates/engine/src/cmd/automate_cmds/**",
+    "crates/engine/src/cmd/file_cmds/batch_run.rs",
+    "crates/ui-egui/src/panels/actions/**",
+    "crates/engine/tests/actions_provenance.rs"
+   ],
+   "cmp": [
+    "CMP-SEC-pc-security-adapter"
+   ],
+   "tst": [
+    "TST-PC-overlay-replay-via-plugins-run"
+   ],
+   "refs": [
+    "DEC-PC-provenance-routing-plugin-scripts",
+    "DEC-PC-dispatch-allowed-app-scripts",
+    "OP-EC-trust-script-file",
+    "PERM-COM-app.scripts",
+    "WS-PC-pc-11"
+   ],
+   "deps": [
+    "T-pc-35-format-registry",
+    "T-pc-19-command-overlay",
+    "T-pc-07-exposure-principal"
+   ],
+   "size": "M",
+   "goal": "Plugin commands journal through the ordinary Actions recorder with their origin; Actions, Batch and droplets replay each step with min(recorded, replaying principal) and overlay steps re-enter through plugins.run. Plugin-written Actions and scripts carry provenance taint and run as Origin::Plugin(writer) or after the written-by sheet, which Trust File clears. actions.play, edit.repeat and command.batch are allowed under app.scripts with every nested step gated by the plugin's origin and mask.",
+   "accept": [
+    "tests replay_uses_min_principal, plugin_written_action_runs_as_writer, trust_file_clears_taint, batch_nested_steps_gated pass",
+    "overlay_replay_via_plugins_run still green",
+    "lcargo test -p photocraft-engine --test actions_provenance green"
+   ]
+  },
+  {
+   "id": "T-pc-37-adapter-cutover",
+   "title": "Cutover: delete the in-process plugin host",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/engine/src/plugin_ops.rs",
+    "crates/engine/src/plugin_sessions.rs",
+    "crates/engine/src/plugin_filters.rs",
+    "crates/engine/src/legacy_plugins/**",
+    "crates/engine/src/session/execute.rs",
+    "crates/engine/src/lib.rs",
+    "crates/engine/src/cmd.rs",
+    "crates/engine/tests/plugin_beta.rs",
+    "crates/engine/tests/plugin_examples.rs",
+    "crates/engine/Cargo.toml",
+    "crates/plugins/src/lib.rs",
+    "crates/plugins/tests/ported/**",
+    "crates/ui-egui/src/plugins_ui.rs",
+    "crates/ui-egui/src/plugin_form.rs",
+    "crates/ui-egui/src/plugin_manager.rs",
+    "crates/ui-egui/src/menus/invoke.rs",
+    "crates/ui-egui/src/app/**",
+    "crates/ui-egui/Cargo.toml",
+    "crates/ui-egui/tests/kept/**",
+    "apps/photocraft/**",
+    "apps/photocraft-cli/**",
+    "xtask/src/conformance_lint.rs",
+    "xtask/src/main.rs"
+   ],
+   "cmp": [
+    "CMP-COM-photocraft-adapter",
+    "CMP-PC-plugins"
+   ],
+   "tst": [
+    "TST-COM-ws10-adapter",
+    "TST-PC-runtime-txn-fixtures",
+    "TST-PC-document-host-conformance",
+    "TST-PC-keep-gesture-one-undo-step",
+    "TST-PC-keep-undo-step-per-event",
+    "TST-PC-keep-three-faults-quarantine",
+    "TST-PC-keep-safe-mode-loads-none",
+    "TST-PC-keep-missing-plugin-prompt-once",
+    "TST-PC-keep-panel-id-roundtrip",
+    "TST-PC-keep-overlay-follows-view",
+    "TST-PC-keep-render-auth-reaches-bg-workers"
+   ],
+   "refs": [
+    "CON-PC-no-engine-txn",
+    "DEC-PC-fate-engine-plugin-ops",
+    "DEC-PC-fate-engine-plugin-sessions",
+    "DEC-PC-fate-engine-plugin-filters",
+    "DEC-PC-fate-engine-plugin-tests",
+    "DEC-PC-fate-session-execute",
+    "DEC-PC-fate-engine-lib-fields",
+    "DEC-PC-fate-plugins-runtime-rs",
+    "DEC-PC-fate-plugins-session-filters",
+    "DEC-PC-fate-plugins-contract-rs",
+    "DEC-PC-fate-plugins-document-thread",
+    "DEC-PC-fate-plugins-filter-rs",
+    "DEC-PC-fate-ui-plugins-ui",
+    "DEC-PC-fate-ui-plugin-form",
+    "DEC-PC-kept-behaviours-before-deletion"
+   ],
+   "deps": [
+    "T-pc-01-kept-behaviour-tests",
+    "T-pc-18-documenthost-merge-ops",
+    "T-pc-20-photo-ops-document-model",
+    "T-pc-21-photo-ops-appearance",
+    "T-pc-24-filter-service",
+    "T-pc-26-smart-adjust-render",
+    "T-pc-31-brush-engines",
+    "T-pc-33-plugin-shell-overlays-previews",
+    "T-pc-34-extension-points",
+    "T-pc-36-actions-journal-provenance",
+    "T-cmd-24-conformance-harness",
+    "T-cmd-39-cut-gates"
+   ],
+   "size": "L",
+   "goal": "Re-point KeptHost to the new adapter and, only once all eight kept tests pass on it, delete plugin_ops.rs (1,402), plugin_sessions.rs (1,196), plugin_filters.rs (424), engine/src/legacy_plugins (the old crates/plugins runtime, contract, session_filters, document_thread, filter), plugins_ui.rs (527) and plugin_form.rs (182). Remove the plugin.session.* and plugin.uiEvent special cases in session/execute.rs:19-33, the plugin_gesture and plugin_serving fields in engine lib.rs, session_specs and session_find in cmd.rs and the craft_ext_host::wasm dependency. The app and CLI construct Runtime<PhotoCraft>; plugin_beta.rs and plugin_examples.rs are ported to crates/plugins/tests/ported; cargo xtask conformance-lint (no_engine_txn_outside_runtime) runs in photocraft.",
+   "accept": [
+    "lcargo test -p photocraft-ui-egui --test kept: 8 passed on the new adapter before the deletion commit and after it",
+    "rg 'plugin_sessions|plugin_ops|plugin_filters|plugins_ui|plugin_form|craft_ext_host::wasm|plugin_gesture|plugin_serving|legacy_plugins' crates apps returns nothing",
+    "cargo xtask conformance-lint: 0 violations (no restore/rollback/open_txn/begin_group/end_group/TxnHandle/plugin_txn, no History or Session undo calls outside impl DocumentHost, no thread_local!, no Duration or byte-size literals in crates/plugins and engine/src/plugin_host)",
+    "lcargo test -p photocraft-plugins (conformance, document_host, ported) green; lcargo check -p photocraft"
+   ]
+  },
+  {
+   "id": "T-pc-38-offline-ai",
+   "title": "Offline AI ops, model import, helper queues",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "Cargo.toml",
+    "crates/engine/Cargo.toml",
+    "crates/engine/src/cmd.rs",
+    "crates/engine/src/cmd/ai_cmds.rs",
+    "crates/engine/src/cmd/ai_cmds/**",
+    "crates/engine/src/cmd/face_cmds.rs",
+    "crates/plugins/src/photo_ops/analysis.rs",
+    "crates/plugins/tests/analysis.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "OP-COM-nn.load",
+    "OP-COM-nn.run",
+    "OP-PC-model-analysis",
+    "CON-PC-no-network-confinement",
+    "DEC-COM-no-plugin-network",
+    "WS-PC-pc-14"
+   ],
+   "deps": [
+    "T-pc-37-adapter-cutover",
+    "T-pc-29-gpu-compute-queue",
+    "T-pc-21-photo-ops-appearance",
+    "CMP-COM-craft-nn",
+    "CMP-COM-craft-nn-helper",
+    "WS-COM-ws8"
+   ],
+   "size": "L",
+   "goal": "Wire PhotoCraft to craft-nn: models come only from the plugin package or a user pick (no downloads), heavy inference runs on the craft-nn helper queues as jobs cancellable within 100 ms, and AI commands (select subject, remove background, face-aware analysis) gain Meta and run through the same queue. Adapter ops histogram.get {target, space, bins}, analysis.faces (YuNet) and analysis.stats replace the heuristic face_cmds path.",
+   "accept": [
+    "tests nn_run_cancel_within_100ms, model_from_package_or_pick_only, network_model_ref_is_minus_9, histogram_matches_builtin_panel, faces_yunet_fixture pass",
+    "lcargo test -p photocraft-plugins --test analysis; lcargo test -p photocraft-engine ai_cmds green"
+   ]
+  },
+  {
+   "id": "T-pc-39-pscompat-adapter",
+   "title": "PsBackend, DomMirror, Generator host, native host kinds",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/plugins/src/pscompat.rs",
+    "crates/plugins/src/pscompat/**",
+    "crates/plugins/src/generator.rs",
+    "crates/plugins/src/app.rs",
+    "crates/plugins/tests/pscompat.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-PC-gatebackend@1",
+    "CON-PC-dommirror@1",
+    "CON-PC-photoshop-generator@1",
+    "CON-PC-psdesc-reference-resolution@1",
+    "DEC-PC-undo-manages-history-control",
+    "DEC-PC-javascript-compat-built",
+    "CON-PC-photocraft-craftapp-conformance@1"
+   ],
+   "deps": [
+    "T-pc-37-adapter-cutover",
+    "T-pc-29-gpu-compute-queue",
+    "T-pc-13-psdesc-bindings-table",
+    "CMP-COM-ext-js-gatebackend",
+    "CMP-COM-ext-uxpaddon"
+   ],
+   "size": "L",
+   "goal": "PsBackend is PhotoCraft's AppDomBackend over ext-js/gatebackend: descriptor dispatch through psdesc play/get/record with Resolve bound to scope::make_explicit, and Photoshop history semantics only (one script run is one transaction and history step named by the script or suspendHistory; history states inside a run are savepoints). DomMirror pushes a read-only document mirror per change; generator.rs serves getPixmap as one pixels.read of a committed snapshot off the owner thread and coalesces imageChanged to stroke end or idle. CraftApp native_hosts become PhotoshopSdk and UxpAddon.",
+   "accept": [
+    "tests script_run_is_one_step_named, suspend_history_names_step, inner_states_are_savepoints, mirror_getter_under_5us, get_pixmap_is_one_pixels_read, image_changed_coalesces_one_pending_per_doc pass",
+    "0 PhotoCraft-local batching or getter-cache code (conformance structural check)",
+    "lcargo test -p photocraft-plugins --test pscompat green"
+   ]
+  },
+  {
+   "id": "T-pc-41-uxp-page",
+   "title": "@craft/uxp-page runtime",
+   "area": "pc",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-js/uxp-page/**"
+   ],
+   "cmp": [
+    "CMP-PC-uxp-page"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-PC-uxp-page-sync-bridge@1",
+    "CON-PC-uxp-panel-window@1",
+    "DEC-PC-uxp-page-runtime-cef",
+    "CON-PC-js-engine-placement@1"
+   ],
+   "deps": [
+    "T-sdktrust-20-node-compat",
+    "CMP-COM-ext-js",
+    "CMP-COM-craft-plugin-web"
+   ],
+   "size": "M",
+   "goal": "ext-js/uxp-page provides require('uxp') (storage including secureStorage as plugin-private settings, entrypoints, shell, host, os, dialogs), the page transport and the sync bridge: sync XHR to the worker where only that page's renderer thread waits, at most BUDGETS[PageSync] then Error code -6 with detail.kind PageSyncTimeout, and __node/<op> as __sync/node/<op>. One hidden page per UXP plugin holds the JS context; main-document nodes are adopted when appended to a panel rootNode and stylesheets are mirrored into each panel.",
+   "accept": [
+    "sync bridge p99 <= 2 ms in the page harness",
+    "tests sync_timeout_throws_page_sync_timeout, node_ops_route_through_sync_prefix, panel_adopts_main_document_nodes, stylesheets_mirrored, secure_storage_is_plugin_private pass",
+    "lcargo test -p craft-uxp-page green"
+   ]
+  },
+  {
+   "id": "T-pc-42-photoshop-compat",
+   "title": "@craft/photoshop-compat worker, page and generator",
+   "area": "pc",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-js/photoshop-compat/**"
+   ],
+   "cmp": [
+    "CMP-PC-photoshop-compat"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-PC-photoshop-uxp@1",
+    "CON-PC-photoshop-generator@1",
+    "CON-PC-gatebackend@1",
+    "CON-PC-dommirror@1",
+    "CON-PC-js-engine-placement@1",
+    "DEC-PC-undo-manages-history-control",
+    "DEC-PC-compat-file-execute-mapping",
+    "CMP-COM-ext-js-shims"
+   ],
+   "deps": [
+    "T-pc-41-uxp-page",
+    "T-pc-39-pscompat-adapter",
+    "CMP-COM-ext-js-gatebackend",
+    "CMP-COM-ext-js-shims"
+   ],
+   "size": "L",
+   "goal": "The worker half owns batchPlay and executeAction descriptor calls, executeAsModal modal tokens on txn.modal and the JS side of PsBackend over ext-js/gatebackend; the page half provides require('photoshop') app, action, core, imaging and constants as thin proxies over the uxp-page transport and DomMirror, injected at document start in every craft-pkg:// page of a photoshop-uxp@1 package before plugin scripts. photoshop-compat/generator provides the Generator plug-in object on node-compat in the worker. All page access goes through the plugin's worker and gate::admit.",
+   "accept": [
+    "corpus smoke: 10 UXP descriptor scripts and 3 Generator plug-ins from the test corpus run unmodified against MockHost",
+    "tests execute_as_modal_maps_to_txn_modal, batchplay_get_uses_dommirror, imaging_get_pixels_one_read, generator_network_modules_minus_9 pass",
+    "lcargo test -p craft-photoshop-compat green"
+   ]
+  },
+  {
+   "id": "T-pc-43-uxp-panels-host",
+   "title": "UXP panel windows in PhotoCraft",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/ui-egui/src/plugin_shell/uxp.rs",
+    "crates/plugins/src/ui.rs",
+    "crates/ui-egui/tests/uxp_panels.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-PC-uxp-page-runtime-cef",
+    "CON-PC-uxp-panel-window@1",
+    "CON-PC-photoshop-uxp@1"
+   ],
+   "deps": [
+    "T-pc-33-plugin-shell-overlays-previews",
+    "T-pc-42-photoshop-compat",
+    "CMP-COM-cef-window",
+    "CMP-COM-craft-plugin-web"
+   ],
+   "size": "M",
+   "goal": "PhotoCraft hosts photoshop-uxp@1 panels as host-token child browsers of the plugin's hidden page sharing renderer and agent cluster: at CefDocked (the default) and CefDockedCompat docked panels follow their dock slot and only undocked windows count, at CefWindow panels float as slot-following palettes. The first panel frame paints from the cached frame.",
+   "accept": [
+    "ui tests docked_uxp_panel_follows_slot, undocked_counts_as_window, first_frame_from_cache pass",
+    "lcargo test -p photocraft-ui-egui --test uxp_panels green (Mac, targeted)"
+   ]
+  },
+  {
+   "id": "T-pc-44-jsx-ps-frontend",
+   "title": "craft-jsx-ps preprocessor and ExtendScript lowering",
+   "area": "pc",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-js/jsx-ps/Cargo.toml",
+    "crates/ext-js/jsx-ps/src/**",
+    "crates/ext-js/jsx-ps/tests/**"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-PC-photoshop.jsx@1",
+    "CMP-COM-ext-js-e4x",
+    "CMP-COM-ext-js-jsxbin",
+    "CMP-COM-ext-js-gatebackend"
+   ],
+   "deps": [
+    "T-sdktrust-20-node-compat",
+    "CMP-COM-ext-js-e4x",
+    "CMP-COM-ext-js-jsxbin",
+    "CMP-COM-ext-js-gatebackend"
+   ],
+   "size": "M",
+   "goal": "craft-jsx-ps preprocesses #target, #include and //@include (reading the package or granted folders), #targetengine and #script, and lowers ExtendScript extensions for the Photoshop DOM, taking E4X from ext-js/e4x and .jsxbin from ext-js/jsxbin wherever .jsx is accepted. Long runs promote to txn.modal at 2 s.",
+   "accept": [
+    "tests include_reads_package_only, include_outside_grant_is_minus_2, jsxbin_only_file_runs_unmodified, e4x_lowered, targetengine_persists_per_engine pass",
+    "lcargo test -p craft-jsx-ps green"
+   ]
+  },
+  {
+   "id": "T-pc-45-jsx-ps-dom",
+   "title": "photoshop.jsx@1 Photoshop ExtendScript DOM",
+   "area": "pc",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-js/jsx-ps/dom/**",
+    "crates/ext-js/jsx-ps/src/dom.rs"
+   ],
+   "cmp": [
+    "CMP-PC-jsx-ps"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-PC-photoshop.jsx@1",
+    "CON-PC-gatebackend@1",
+    "DEC-PC-compat-file-execute-mapping",
+    "DEC-PC-provenance-routing-plugin-scripts"
+   ],
+   "deps": [
+    "T-pc-44-jsx-ps-frontend",
+    "T-pc-42-photoshop-compat"
+   ],
+   "size": "L",
+   "goal": "The Photoshop ExtendScript DOM (app, documents, artLayers, layerSets, selection, channels, pathItems, historyStates, preferences, executeAction, executeActionGet, ActionDescriptor family, File, Folder, app.system) runs on the SDK JS engine over PsBackend, sharing descriptor calls with photoshop-compat. File.execute, app.system and fs map to process.run, os.open and file.* under derived grants. One script run is one history step named by the script.",
+   "accept": [
+    "corpus smoke: 20 .jsx and 5 .jsxbin scripts from the test corpus run unmodified against MockHost",
+    "tests script_run_one_history_step, suspend_history_label, file_execute_maps_process_run, action_descriptor_round_trip pass",
+    "lcargo test -p craft-jsx-ps dom green"
+   ]
+  },
+  {
+   "id": "T-pc-46-psdesc-dom-coverage",
+   "title": "psdesc DOM coverage gate (C20)",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/psdesc/dom.toml",
+    "crates/psdesc/src/get/**",
+    "crates/psdesc/lacks.toml",
+    "xtask/src/psdesc.rs"
+   ],
+   "cmp": [
+    "CMP-PC-psdesc"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-PC-psdesc-coverage@1",
+    "DEC-COM-no-plugin-network"
+   ],
+   "deps": [
+    "T-pc-14-psdesc-terminology-coverage",
+    "T-pc-42-photoshop-compat",
+    "T-pc-45-jsx-ps-dom"
+   ],
+   "size": "M",
+   "goal": "dom.toml lists every Photoshop JavaScript and UXP DOM member and maps each to a ps: binding, steps/ converter or get plan, with only network members in lacks.toml. cargo xtask psdesc --coverage checks DOM tables against dom.toml (C20) and fails CI on any unmapped member.",
+   "accept": [
+    "cargo xtask psdesc --coverage: 0 unmapped terminology and DOM entries",
+    "C20 check passes against the photoshop-compat and jsx-ps DOM tables",
+    "lcargo test -p photocraft-psdesc green"
+   ]
+  },
+  {
+   "id": "T-pc-47-pshost-filters",
+   "title": "craft-pshost 8bf filters in PhotoCraft",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/plugins/Cargo.toml",
+    "crates/plugins/src/pshost.rs",
+    "crates/plugins/src/pshost/filters.rs",
+    "crates/plugins/src/pshost/records.rs",
+    "crates/plugins/tests/pshost_filters.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-PC-8bf-hosting-built",
+    "DEC-PC-craft-pshost-not-exposed",
+    "DEC-PC-never-list-pc-adds-none",
+    "WS-PC-pc-15",
+    "PERM-COM-native.restricted"
+   ],
+   "deps": [
+    "T-pc-37-adapter-cutover",
+    "T-pc-26-smart-adjust-render",
+    "T-pc-23-pixels-write",
+    "CMP-COM-ext-pshost",
+    "CMP-COM-ext-pshost-pipl",
+    "CMP-SEC-craft-pshost"
+   ],
+   "size": "L",
+   "goal": "Map craft-pshost onto PhotoCraft: installed 8bf filters (x64, ARM64, x86 per PiPL) appear as overlay filter commands, their FilterRecord is filled from PixelRequest in every mode and depth with channel ports, buffer, handle, colour and display services backed by the pixel plane, and results write back through PixelWrite as one transaction. 8bf filters work as smart filters with job re-renders. There is no SDK surface for craft-pshost.",
+   "accept": [
+    "fixture 8bf filters (clean-room test plug-ins built in CI) run on RGB8, RGB16, CMYK, Lab and Gray documents with output matching golden tiles (Mac targeted run)",
+    "tests eight_bf_is_one_history_step, eight_bf_as_smart_filter_rerenders, unsupported_arch_named_in_menu_tooltip pass",
+    "lcargo test -p photocraft-plugins --test pshost_filters green"
+   ],
+   "notes": "Owner decision 2026-11-19: built with full capability now and compiled into beta builds only; no public release until the Adobe licensing is settled."
+  },
+  {
+   "id": "T-pc-48-pshost-automation-handoff",
+   "title": "8BAM automation, ActionControl descriptors, UI handoff",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/plugins/src/pshost/automation.rs",
+    "crates/plugins/src/pshost/actioncontrol.rs",
+    "crates/plugins/src/pshost/handoff.rs",
+    "crates/plugins/tests/pshost_automation.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-PC-8bf-hosting-built",
+    "DEC-PC-never-list-pc-adds-none",
+    "CON-PC-psdesc-reference-resolution@1",
+    "DEC-PC-provenance-routing-plugin-scripts"
+   ],
+   "deps": [
+    "T-pc-47-pshost-filters",
+    "T-pc-14-psdesc-terminology-coverage",
+    "T-pc-36-actions-journal-provenance"
+   ],
+   "size": "L",
+   "goal": "8BAM automation plug-ins drive PhotoCraft through the ActionControl suite backed by psdesc play/get, each event admitted by the gate under the plugin's grants and recorded by the Actions recorder. 8bf descriptor parameters (scripting params) round-trip through psdesc so filters replay from Actions. Plug-in dialogs hand off to the shared Windows native-UI profile (lpacCom behind lpac_com_native_ui and C-LPAC) and the macOS restricted+ui helper.",
+   "accept": [
+    "tests action_control_play_routes_through_psdesc, eight_bf_params_replay_from_actions, eight_bam_events_gated_minus_2_without_grant pass",
+    "lcargo test -p photocraft-plugins --test pshost_automation green"
+   ],
+   "notes": "Owner decision 2026-11-19: built with full capability now and compiled into beta builds only; no public release until the Adobe licensing is settled."
+  },
+  {
+   "id": "T-pc-49-web-build-transport",
+   "title": "Plugins in the web build",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "apps/photocraft-web/**",
+    "apps/photocraft-web-boot/**",
+    "crates/plugins/src/lib.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "DEC-PC-web-build-plugins-run",
+    "CON-PC-js-engine-placement@1",
+    "WS-PC-pc-16"
+   ],
+   "deps": [
+    "T-pc-37-adapter-cutover",
+    "CMP-COM-runtime",
+    "WS-COM-ws3"
+   ],
+   "size": "M",
+   "goal": "In the web build Runtime<PhotoCraft> runs in mode web with plugins in a browser Web Worker: wasm guests and QuickJS for JS compat, the same gate and transport framing as desktop, and SharedArrayBuffer arenas where cross-origin isolation allows. crates/plugins/src/lib.rs gets the cfg(wasm32) runtime() path.",
+   "accept": [
+    "lcargo check -p photocraft-web --target wasm32-unknown-unknown",
+    "headless browser test web_filter_plugin_runs_in_worker passes in CI (job definition added, run deferred to the CI phase)"
+   ]
+  },
+  {
+   "id": "T-pc-50-ext-devices-usb-ptp",
+   "title": "devices.usb broker with WebUSB semantics and PTP",
+   "area": "pc",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-devices/Cargo.toml",
+    "crates/ext-devices/src/lib.rs",
+    "crates/ext-devices/src/usb/**",
+    "crates/ext-devices/src/ptp/**",
+    "crates/ext-devices/tests/usb.rs",
+    "Cargo.toml",
+    "crates/ext-runtime/src/broker/devices.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "OP-COM-devices.usb",
+    "OP-COM-devices.ptp",
+    "OP-COM-devices.open",
+    "OP-COM-platform-devices-core",
+    "CON-COM-device-stream@1",
+    "DEC-PC-devices-usb-webusb",
+    "WS-PC-pc-20"
+   ],
+   "deps": [
+    "CMP-SEC-ext-runtime-broker-devices",
+    "CMP-COM-ext-broker",
+    "T-cmd-19-conformance-scaffold",
+    "T-ec-x01-runtime-filter-sim-kernels"
+   ],
+   "size": "L",
+   "goal": "A shared devices broker crate gives devices.usb WebUSB semantics (select_configuration, claim, release, alternate, control, transfer_in, transfer_out, stream, clear_halt, reset; devices.pick takes WebUSB filters) and PTP sessions (open, command with data phases, events ring) for any app. Streams fill broker rings in place with 0 payload copies. ext-runtime's devices broker dispatches USB and PTP endpoints here after its classification step.",
+   "accept": [
+    "tests webusb_filters_select, claim_conflict_returns_busy, stream_zero_copy_counter, ptp_get_device_info_fixture pass against a usbip or recorded-transfer mock",
+    "Mac targeted: a connected PTP camera returns GetDeviceInfo; stream >= 300 MB/s on USB3 if available",
+    "lcargo test -p craft-ext-devices green"
+   ]
+  },
+  {
+   "id": "T-pc-51-ext-devices-scan-twain",
+   "title": "OS scan sessions and TWAIN in the devices broker",
+   "area": "pc",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-devices/src/scan/**",
+    "crates/ext-devices/src/twain/**",
+    "crates/ext-devices/src/lib.rs",
+    "crates/ext-devices/tests/scan.rs"
+   ],
+   "cmp": [
+    "CMP-PC-usb-broker"
+   ],
+   "tst": [],
+   "refs": [
+    "OP-COM-devices.scan",
+    "CON-COM-device-stream@1",
+    "DEC-PC-devices-usb-webusb",
+    "DEC-PC-workstream-updates"
+   ],
+   "deps": [
+    "T-pc-50-ext-devices-usb-ptp",
+    "CMP-COM-ext-pshost"
+   ],
+   "size": "L",
+   "goal": "devices.scan.open, options, start {options} -> ring of bands, and cancel over ImageCaptureCore on macOS, WIA on Windows and SANE on Linux, plus TWAIN data sources hosted by craft-pshost. Live view and scan bands reach plugins through rings at >= 30 fps with 0 drops in 10 minutes.",
+   "accept": [
+    "tests scan_bands_ring_order, scan_cancel_releases_device, twain_source_lists_through_pshost pass against mock backends",
+    "Mac targeted: ICA lists a connected scanner or the ICA mock",
+    "lcargo test -p craft-ext-devices green"
+   ]
+  },
+  {
+   "id": "T-pc-52-devices-mapping",
+   "title": "PhotoCraft tether and scan mapping",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "crates/plugins/src/devices.rs",
+    "crates/engine/src/cmd/wia_cmds.rs",
+    "crates/plugins/tests/devices.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "OP-COM-devices.ptp",
+    "OP-COM-devices.scan",
+    "OP-PC-doc.build.begin",
+    "DEC-PC-devices-usb-webusb"
+   ],
+   "deps": [
+    "T-pc-51-ext-devices-scan-twain",
+    "T-pc-35-format-registry",
+    "T-pc-37-adapter-cutover"
+   ],
+   "size": "M",
+   "goal": "PhotoCraft maps PTP captures to opened documents (tethered shooting into a folder grant or straight into a document) and scan bands to a doc.build transaction, replacing the WIA-only File > Import path in wia_cmds.rs with the shared broker on every OS.",
+   "accept": [
+    "tests ptp_capture_opens_document, scan_bands_build_one_document, scan_cancel_leaves_no_document pass with broker mocks",
+    "lcargo test -p photocraft-plugins --test devices green"
+   ]
+  },
+  {
+   "id": "T-pc-53-sdk-photocraft",
+   "title": "PhotoCraft guest SDK, typings and C header",
+   "area": "pc",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-guest/src/apps/photocraft/**",
+    "crates/craft-guest/src/gen/photocraft/**",
+    "crates/ext-js/sdk/photocraft/**",
+    "crates/craft-native/include/craft_photocraft.h",
+    "crates/craft-guest/tests/photocraft.rs"
+   ],
+   "cmp": [
+    "CMP-PC-sdk-craft-app"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-PC-photocraft.session@2",
+    "DEC-PC-craft-pshost-not-exposed"
+   ],
+   "deps": [
+    "T-pc-37-adapter-cutover",
+    "T-pc-24-filter-service",
+    "T-pc-31-brush-engines",
+    "CMP-COM-ext-bindgen",
+    "CMP-COM-craft-guest",
+    "T-sdktrust-18-craft-native-2",
+    "T-sdktrust-19-js-ts-sdk"
+   ],
+   "size": "L",
+   "goal": "Generate craft::apps::photocraft with one typed function per command from photocraft api.lock.json through ext-bindgen, and hand-write the craft::app modules events, gpu, nn, photo::doc, filter, format, paint, pixels, smart, tool, txn and ui. Emit @craft/photocraft TypeScript typings (async ops over arena views) and craft_photocraft.h so 8bf authors can port filters.",
+   "accept": [
+    "generated module covers 100% of api.lock.json commands (test every_lock_command_has_fn)",
+    "an example filter, brush engine and format plugin compile against the SDK (lcargo check -p craft-guest --examples)",
+    "tsc --noEmit on the typings and a C compile of craft_photocraft.h in tests pass"
+   ],
+   "notes": "Paths follow the craft-guest/craft-native rename of T-sdktrust-01."
+  },
+  {
+   "id": "T-pc-54-ws10-verification",
+   "title": "WS10 verification: conformance, benches, 71-item corpus",
+   "area": "pc",
+   "repo": "photocraft",
+   "paths": [
+    "tests/compat_corpus/**",
+    "xtask/src/compat_corpus.rs",
+    "xtask/src/main.rs",
+    "crates/plugins/tests/ws10.rs",
+    "perf/plugins/**",
+    ".github/workflows/plugins.yml"
+   ],
+   "cmp": [
+    "CMP-COM-ws10"
+   ],
+   "tst": [
+    "TST-COM-ws10-adapter",
+    "TST-COM-bench-hot-contracts",
+    "TST-PC-bench-thresholds",
+    "QAS-PC-perf-100mp-apron"
+   ],
+   "refs": [
+    "DEC-COM-flagship-order",
+    "DEC-PC-workstream-updates",
+    "CON-PC-photoshop-uxp@1",
+    "CON-PC-photoshop.jsx@1"
+   ],
+   "deps": [
+    "T-pc-38-offline-ai",
+    "T-pc-43-uxp-panels-host",
+    "T-pc-46-psdesc-dom-coverage",
+    "T-pc-48-pshost-automation-handoff",
+    "T-pc-49-web-build-transport",
+    "T-pc-52-devices-mapping",
+    "T-pc-53-sdk-photocraft",
+    "T-sdktrust-20-node-compat"
+   ],
+   "size": "M",
+   "goal": "Add the 71-item compatibility corpus harness (UXP panels such as Retouching Toolkit, Infinite Color and TK8, ExtendScript and .jsxbin scripts, Generator plug-ins, 8bf and 8BAM plug-ins, ATN sets) reading items from a local cache and never committing third-party binaries, plus the WS10 suite runner and benches. Add the CI job definitions for the full Mac, Windows and Linux runs; running them waits for the owner-approved CI phase.",
+   "accept": [
+    "cargo xtask compat-corpus --mac passes all Mac-runnable items of the 71 with a per-item report; non-Mac items listed for CI",
+    "conformance::run::<PhotoCraft>, no_engine_txn_outside_runtime, document_host and events suites: 0 failures",
+    "QAS 100 MP apron <= 2.5 s on D-T hardware measured on the Mac; perf report in perf/plugins/",
+    "workflow plugins.yml validates with actionlint; no CI run triggered locally"
+   ]
+  }
+ ]
+}

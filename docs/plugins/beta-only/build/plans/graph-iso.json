@@ -1,0 +1,1519 @@
+{
+ "area": "iso",
+ "tasks": [
+  {
+   "id": "T-iso-01-scaffold-limits",
+   "title": "Scaffold isolation crates",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "Cargo.toml",
+    "crates/ext-shm/Cargo.toml",
+    "crates/ext-shm/src/lib.rs",
+    "crates/ext-ipc/Cargo.toml",
+    "crates/ext-ipc/src/lib.rs",
+    "crates/ext-engine/Cargo.toml",
+    "crates/ext-engine/src/lib.rs",
+    "crates/ext-worker/Cargo.toml",
+    "crates/ext-worker/src/lib.rs",
+    "crates/ext-broker/Cargo.toml",
+    "crates/ext-broker/src/lib.rs",
+    "crates/ext-broker/src/profiles/mod.rs",
+    "crates/craft-sandbox-launch/Cargo.toml",
+    "crates/craft-sandbox-launch/src/lib.rs",
+    "crates/craft-sandbox-launch/src/profiles/mod.rs",
+    "crates/ext-wfp/Cargo.toml",
+    "crates/ext-wfp/src/lib.rs",
+    "crates/craft-helper-svc/Cargo.toml",
+    "crates/craft-helper-svc/src/main.rs",
+    "crates/craft-input-monitor/Cargo.toml",
+    "crates/craft-input-monitor/src/main.rs",
+    "crates/craft-plugin-web/Cargo.toml",
+    "crates/craft-plugin-web/src/main.rs",
+    "crates/craft-plugin-bridge/Cargo.toml",
+    "crates/craft-plugin-bridge/src/main.rs"
+   ],
+   "cmp": [],
+   "tst": [],
+   "refs": [
+    "CON-COM-limits-table@1",
+    "CON-COM-doclimits@1",
+    "CON-COM-companion-frames",
+    "CON-SEC-bootstrap-socket@1",
+    "CON-COM-suite-rendezvous"
+   ],
+   "deps": [
+    "T-sdktrust-01-rename-guest-native"
+   ],
+   "size": "M",
+   "goal": "Adds the eleven WS3 crates to the craft-extensions workspace with their full pinned third-party dependency sets (wasmtime 50.x, wasmi 2, v8, tract, half, rustix, landlock, seccompiler, windows/windows-sys, nusb, trash, security-framework, cef bindings) and lib.rs files that declare every module later tasks fill, so later tasks own disjoint module directories. Adds dev/test profile overrides (opt-level 3) for craft-ext-shm, craft-ext-ipc, craft-ext-kernels, craft-ext-engine and craft-ext-worker so measured budgets run under lcargo test. Crates with an unsafe.toml row (ext-shm, craft-sandbox-launch, craft-plugin-web, craft-plugin-bridge, ext-wfp, craft-helper-svc) set [lints] to match it; every other crate keeps workspace forbid. The LIMITS table moved to T-iso-01b.",
+   "accept": [
+    "lcargo check -p craft-ext-shm, -p craft-ext-ipc, -p craft-ext-engine, -p craft-ext-worker, -p craft-ext-broker, -p craft-sandbox-launch, -p craft-input-monitor, -p craft-plugin-web, -p craft-plugin-bridge each pass on aarch64-apple-darwin",
+    "lcargo check -p craft-ext-wfp --target x86_64-pc-windows-gnu and -p craft-helper-svc --target x86_64-pc-windows-gnu pass",
+    "cargo run -p xtask -- unsafe-policy passes (T-cmd-F7)",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ],
+   "notes": "Split: ext-core LIMITS moved to T-iso-01b."
+  },
+  {
+   "id": "T-iso-01b-ext-core-limits",
+   "title": "ext-core::limits: the single LIMITS table",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-core/src/limits.rs",
+    "crates/ext-core/src/lib.rs",
+    "crates/ext-core/src/ui/mod.rs",
+    "crates/ext-core/src/form.rs",
+    "crates/ext-core/src/path.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-core-limits"
+   ],
+   "refs": [
+    "CON-COM-limits-table@1",
+    "CON-COM-doclimits@1"
+   ],
+   "deps": [
+    "T-cmd-F2-patch-craft-extensions"
+   ],
+   "size": "S",
+   "goal": "Builds ext-core::limits as the single LIMITS table (depth 64 for CBOR, JSON and UI, 20,000-node surfaces, frame and payload sizes) plus a DocLimits per-app struct, checked before allocation, and repoints the scattered ext-core MAX_* constants (ui MAX_NODES 2,000 and MAX_DEPTH 16, form, path) to it.",
+   "accept": [
+    "lcargo test -p craft-ext-core passes with new tests limits_table_depth_64_for_cbor_json_ui, limits_surface_20000_nodes, doclimits_refuse_over_nesting, limits_checked_before_allocation",
+    "rg -n 'MAX_NODES: usize = 2_000|MAX_DEPTH: usize = 16' crates/ext-core returns nothing",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ],
+   "notes": "Split from T-iso-01 so the ext-core edits join the ordered ext-core chain (iso-01b, rt-02, sdktrust-02..05, rt-33, pc-27).",
+   "area": "iso",
+   "status": "todo",
+   "tst": []
+  },
+  {
+   "id": "T-iso-02-shm-segments-arenas",
+   "title": "ext-shm segments, arenas and copy-out snapshot",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-shm/src/segment/**",
+    "crates/ext-shm/src/arena/**",
+    "crates/ext-shm/src/snapshot/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-shm"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-abi2-copy-out@2",
+    "CON-SEC-ring-arena-sharing@1",
+    "CON-COM-abi2-transport@2"
+   ],
+   "deps": [
+    "T-iso-01-scaffold-limits"
+   ],
+   "size": "L",
+   "goal": "Builds the shared-memory foundation every data-plane path uses: OS segments (macOS mach memory entries or shm_open, Linux memfd with F_SEAL_SHRINK|GROW|SEAL applied before the fd is passed, Windows section objects sized by the host), bump and slab arenas with offset-addressed allocations, zeroing on scope change, and ext-shm::snapshot, the one copy_nonoverlapping that copies payloads, views, lists and lengths out before any decode. All unsafe code in the platform lives here (C12); no other crate gets a raw shared slice.",
+   "accept": [
+    "lcargo test -p craft-ext-shm passes with tests memfd_sealed_before_pass (Linux cfg), segment_zeroed_on_scope_change, arena_offsets_stay_in_segment, snapshot_copies_once_before_decode, snapshot_rejects_length_past_segment, worker_write_after_snapshot_not_observed",
+    "lcargo clippy -p craft-ext-shm -- -D warnings passes",
+    "lcargo check -p craft-ext-shm --target x86_64-unknown-linux-gnu and --target x86_64-pc-windows-gnu pass",
+    "every unsafe block has a test that exercises it under Miri in the CI job from T-iso-43-probes-ci",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-03-rings-wakes-power",
+   "title": "SPSC rings, wakes, WakePolicy and PowerState",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-shm/src/ring/**",
+    "crates/ext-shm/src/wake/**",
+    "crates/ext-ipc/src/power/**",
+    "crates/ext-ipc/src/wake_policy/**",
+    "crates/ext-ipc/src/budget.rs",
+    "crates/ext-ipc/tests/ipc1/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-shm",
+    "CMP-COM-ext-ipc"
+   ],
+   "tst": [
+    "TST-SEC-ipc1"
+   ],
+   "refs": [
+    "CON-SEC-wake-rule@abi2",
+    "CON-SEC-wake-power-ac@abi2",
+    "CON-SEC-wake-power-saver@abi2",
+    "CON-SEC-wake-power-critical@abi2",
+    "CON-COM-ipc-latency",
+    "QAS-COM-control-call-latency",
+    "CON-COM-abi2-transport@2"
+   ],
+   "deps": [
+    "T-iso-02-shm-segments-arenas"
+   ],
+   "size": "L",
+   "goal": "Adds power-of-two SPSC rings with cache-padded heads in shared segments and the cross-process wake primitive (Linux futex, macOS os_sync_wait_on_address with OS_SYNC_WAIT_ON_ADDRESS_SHARED, inherited Windows events). ext-ipc gets PowerState (Ac, Saver, Critical, sampled on OS notifications, never per call), the burst-spin WakePolicy with one per-app spinner counter (cap P-cores/4 on Ac, 1 on Saver, 0 on Critical; spin at most 20 us only within a burst, idle after 2 ms) and budget.rs, whose WAKE rows are the one source for latency budgets; power::force lets benches pin a row.",
+   "accept": [
+    "lcargo test -p craft-ext-shm passes with ring_power_of_two_only, ring_heads_padded_to_cache_line, ring_cross_process_roundtrip, wake_parks_when_no_spinner_slot",
+    "lcargo test -p craft-ext-ipc passes with power_state_sampled_on_notification_only, spinner_cap_per_power_row, critical_never_spins, idle_worker_zero_spins",
+    "lcargo test -p craft-ext-ipc --test ipc1 -- --ignored on the Mac prints p50 and p99 dependent-read latency per forced PowerState; holds p50 Ac <=20 us, Saver <=30 us, Critical <=40 us, p99 <=100 us (Critical <=150 us) and reports 0 idle spins",
+    "budget.rs WAKE rows are referenced by the ipc1 test, no literal latency numbers elsewhere (rg -n '20_000|100_000' crates/ext-ipc/tests shows none)",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-04-shm-views-lend-f16",
+   "title": "Data-plane views, read-only lending and f16 converters",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-shm/src/view/**",
+    "crates/ext-shm/src/lend/**",
+    "crates/ext-shm/src/f16/**",
+    "crates/ext-shm/tests/f16/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-shm"
+   ],
+   "tst": [
+    "TST-COM-f16-benches"
+   ],
+   "refs": [
+    "CON-COM-data-plane-abi@1",
+    "CON-COM-abi2-copy-out@2",
+    "OP-EC-ext-shm.lend_readonly",
+    "CON-EC-cpu-output-no-extra-copies"
+   ],
+   "deps": [
+    "T-iso-02-shm-segments-arenas"
+   ],
+   "size": "M",
+   "goal": "Defines the repr(C) View, FilterCall and AudioView descriptors over arena offsets (up to 64 inputs, one descriptor copy, no media copies on desktop), read_volatile_into for the only permitted onward pixel copy, and lend_readonly, which maps a producer's output read-only into a consumer so a lent write traps. Adds SIMD f16<->f32 converters (NEON fcvt, x86 F16C) with a scalar reference.",
+   "accept": [
+    "lcargo test -p craft-ext-shm passes with view_is_repr_c_and_offset_only, view_rejects_65_inputs, lend_readonly_write_traps_in_child_process, read_volatile_into_matches_source, f16_roundtrip_matches_scalar_reference",
+    "lcargo test -p craft-ext-shm --test f16 -- --ignored on the Mac shows an f16 view loop <=1.1x the in-process f32 loop and the 1080p RGBA16F converter well under the 1.87 ms scalar figure; numbers printed",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-05-ipc-codec-frames",
+   "title": "ext-ipc descriptors, CBOR codec, native frames and bootstrap",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-ipc/src/descriptor/**",
+    "crates/ext-ipc/src/cbor/**",
+    "crates/ext-ipc/src/frame/**",
+    "crates/ext-ipc/src/bootstrap/**",
+    "crates/ext-ipc/fuzz/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-ipc"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-abi2-transport@2",
+    "CON-SEC-bootstrap-socket@1",
+    "CON-COM-native-helper-rpc@1",
+    "CON-COM-limits-table@1",
+    "CON-COM-abi2-copy-out@2",
+    "QAS-COM-batch-step-overhead"
+   ],
+   "deps": [
+    "T-iso-01-scaffold-limits",
+    "T-iso-02-shm-segments-arenas",
+    "T-iso-01b-ext-core-limits"
+   ],
+   "size": "L",
+   "goal": "Builds the call descriptors (single call, batch, columnar results, media view references), the CBOR codec bounded by the LIMITS table before allocation, native helper frames for the ring-pair RPC, and the bootstrap socket protocol that carries only descriptors and liveness in 64 KiB frames. Every decoder reads from an ext-shm snapshot, never from live shared memory, and has a cargo-fuzz target plus a deterministic corpus test.",
+   "accept": [
+    "lcargo test -p craft-ext-ipc passes with cbor_depth_65_refused_before_alloc, batch_descriptor_roundtrip, columnar_result_roundtrip, bootstrap_frame_over_64k_refused, bootstrap_carries_no_payload_variant, decoders_only_accept_snapshots, fuzz_corpus_replays_clean",
+    "fuzz targets cbor_decode, frame_decode and bootstrap_decode exist under crates/ext-ipc/fuzz and build in the CI fuzz job",
+    "lcargo test -p craft-ext-ipc --test batch_step -- --ignored shows <=5 us per batch step on the Mac",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-06-engine-session",
+   "title": "ext-engine host imports and the pooled Wasmtime session engine",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-engine/src/imports/**",
+    "crates/ext-engine/src/wasmtime/config.rs",
+    "crates/ext-engine/src/wasmtime/session/**",
+    "crates/ext-engine/tests/fixtures/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-engine"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-guest-imports@2",
+    "DEC-COM-two-wasmtime-engines",
+    "DEC-COM-no-jit-in-app-process",
+    "CON-COM-abi2-copy-out@2",
+    "CON-COM-abi2-transport@2"
+   ],
+   "deps": [
+    "T-iso-05-ipc-codec-frames",
+    "T-iso-03-rings-wakes-power"
+   ],
+   "size": "L",
+   "goal": "Defines the engine-neutral Host trait and the exactly-seven craft.* import set once, so Wasmtime, wasmi, V8 and QuickJS bind the same descriptors. Builds Engine::session: Wasmtime with Cranelift, pooling allocator (about 256 slots, memory zeroed between runs), epoch deadlines (1 ms, 0.25 ms while audio is armed), guard regions, explicit stack limit, Spectre mitigations, SIMD128 on, relaxed SIMD off, NaN canonicalization, closed import set and no WASI. Replaces the linker, run_sliced and fuel slicing in crates/ext-host/src/wasm.rs, using WAT fixtures so it needs no SDK build.",
+   "accept": [
+    "lcargo test -p craft-ext-engine passes with exactly_seven_craft_imports, unknown_import_refused, wasi_import_refused, epoch_deadline_interrupts_loop_1ms, audio_armed_deadline_250us, pooled_slot_memory_zeroed_between_runs, relaxed_simd_rejected, call_payload_copied_once",
+    "lcargo test -p craft-ext-engine --test instantiate -- --ignored shows pooled instantiation <=10 us on the Mac",
+    "the app crates link no Wasmtime JIT: craft-ext-engine exposes the JIT engines only behind feature worker, enabled by craft-ext-worker alone",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-07-engine-media-aot",
+   "title": "Wasmtime media engine over shared arenas and the HMAC AOT cache",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-engine/src/wasmtime/media/**",
+    "crates/ext-engine/src/aot/**",
+    "crates/ext-shm/src/guest_mem/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-engine",
+    "CMP-COM-ext-shm"
+   ],
+   "tst": [],
+   "refs": [
+    "DEC-COM-two-wasmtime-engines",
+    "CON-COM-data-plane-abi@1",
+    "CON-COM-abi2-transport@2"
+   ],
+   "deps": [
+    "T-iso-06-engine-session",
+    "T-iso-04-shm-views-lend-f16"
+   ],
+   "size": "M",
+   "goal": "Builds Engine::media: an on-demand Wasmtime engine whose linear memory is backed by an ext-shm arena (the MemoryCreator adapter lives in ext-shm::guest_mem so unsafe stays in ext-shm), letting host producers write straight into guest memory with no copy. Adds the ahead-of-time cache compiled inside the worker during Prepare, keyed by module sha256, engine version and CPU feature set, and tagged with an HMAC the broker verifies, so an engine or CPU change recompiles instead of trapping.",
+   "accept": [
+    "lcargo test -p craft-ext-engine passes with media_memory_is_arena_backed, producer_write_visible_without_copy, aot_cache_key_includes_cpu_features, aot_cache_hmac_mismatch_recompiles, aot_cache_engine_bump_recompiles",
+    "lcargo test -p craft-ext-engine --test media_loop -- --ignored shows the 1080p RGBA32F guest loop with 0 copies near the 0.87 ms baseline on the Mac",
+    "lcargo test -p craft-ext-shm passes with guest_mem_bounds_checked",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-08-engine-wasmi",
+   "title": "wasmi reference engine on the shared import set",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-engine/src/wasmi/**",
+    "crates/ext-engine/tests/determinism/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-engine"
+   ],
+   "tst": [],
+   "refs": [
+    "DEC-COM-d-m",
+    "DEC-COM-ext-host-deleted",
+    "CON-COM-guest-imports@2"
+   ],
+   "deps": [
+    "T-iso-06-engine-session"
+   ],
+   "size": "M",
+   "goal": "Ports the wasmi engine out of crates/ext-host/src/wasm.rs onto the shared Host trait and seven imports, with fuel, memory caps and tail-call dispatch, as the CI determinism reference and the iOS engine that ext-engine-inproc wraps. A differential test runs every fixture on Wasmtime and wasmi and requires bit-identical outputs after NaN canonicalization.",
+   "accept": [
+    "lcargo test -p craft-ext-engine passes with wasmi_same_seven_imports, wasmi_fuel_exhaustion_is_too_slow, wasmi_memory_cap_enforced, differential_wasmtime_wasmi_bit_identical",
+    "lcargo check -p craft-ext-engine --no-default-features --features inproc --target aarch64-apple-ios fails only if the target is missing; with the target absent, --features inproc builds for the host without wasmtime or v8 in cargo tree (lcargo tree -p craft-ext-engine --no-default-features --features inproc shows neither)",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-09-engine-v8",
+   "title": "V8 host in the worker (S-J1)",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-engine/src/v8/**",
+    "crates/ext-engine/tests/v8/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-engine"
+   ],
+   "tst": [
+    "TST-COM-s-j1"
+   ],
+   "refs": [
+    "DEC-COM-languages-all-day-one",
+    "DEC-COM-no-acg-on-jit-processes",
+    "DEC-COM-no-jit-in-app-process",
+    "CON-COM-guest-imports@2",
+    "CON-COM-data-plane-abi@1"
+   ],
+   "deps": [
+    "T-iso-06-engine-session",
+    "T-iso-07-engine-media-aot"
+   ],
+   "size": "L",
+   "goal": "Hosts JavaScript on V8 with one isolate per plugin instance, eval kept, the same seven craft.* imports exposed as JS functions, and arena-backed ArrayBuffers so JS reads media views without copies (the backing-store adapter goes in ext-shm::guest_mem). A watchdog terminates execution within 1 ms of a deadline and a near-heap-limit callback kills only that isolate. Runs only inside the worker.",
+   "accept": [
+    "lcargo test -p craft-ext-engine --features v8 passes with v8_eval_works, v8_interrupt_within_1ms, v8_heap_limit_kills_isolate_only, v8_arraybuffer_over_arena_no_copy, v8_same_imports_as_wasm",
+    "the S-J1 result on the Mac is printed by lcargo test -p craft-ext-engine --test v8 -- --ignored s_j1; the Windows-worker leg runs in the CI job from T-iso-43-probes-ci",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-10-engine-quickjs",
+   "title": "QuickJS host for web and iOS",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-engine/src/quickjs/**",
+    "crates/ext-engine/quickjs-guest/**",
+    "xtask/src/main.rs",
+    "xtask/src/quickjs.rs"
+   ],
+   "cmp": [
+    "CMP-COM-ext-engine"
+   ],
+   "tst": [],
+   "refs": [
+    "DEC-COM-languages-all-day-one",
+    "DEC-COM-d-m",
+    "CON-COM-guest-imports@2"
+   ],
+   "deps": [
+    "T-iso-08-engine-wasmi",
+    "T-uigpu-11-ext-scaffold"
+   ],
+   "size": "M",
+   "goal": "Builds the Craft quickjs.wasm guest (QuickJS compiled to wasm32 with the seven craft.* imports bridged) via cargo xtask quickjs, never committed, and the host side that runs it on wasmi with fuel for iOS and hands it to the web backend for browsers. The same JS conformance fixtures run on V8 and QuickJS.",
+   "accept": [
+    "lcargo run -p xtask -- quickjs builds target/quickjs/quickjs.wasm reproducibly (same sha256 on two runs)",
+    "lcargo test -p craft-ext-engine --features quickjs passes with quickjs_on_wasmi_runs_fixture, quickjs_fuel_stops_loop, js_conformance_v8_quickjs_same_results",
+    "git status shows no .wasm file staged",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-11-kernels-views-simd",
+   "title": "ext-kernels on views with SIMD, core kernels",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-kernels/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-kernels"
+   ],
+   "tst": [],
+   "refs": [
+    "OP-COM-platform-kernel",
+    "CON-COM-raster.filter@2",
+    "CON-COM-data-plane-abi@1"
+   ],
+   "deps": [
+    "T-iso-04-shm-views-lend-f16"
+   ],
+   "size": "L",
+   "goal": "Moves ext-kernels from owned Vec images to strided views over arena memory and rewrites blur, convolve, color_matrix, curves, blend, mix and resample with portable safe SIMD and band threading, keeping a scalar reference per kernel for tests. Keeps craft_ext_kernels::run and Image as a thin adapter so the guest SDK's native tests keep working.",
+   "accept": [
+    "lcargo test -p craft-ext-kernels passes with simd_matches_scalar_<kernel> for each rewritten kernel, view_stride_respected, bands_cover_every_row_once",
+    "lcargo test -p craft-ext-kernels --test speed -- --ignored prints 100 MP throughput per kernel on the Mac",
+    "lcargo check -p craft-guest (or the current guest package name) still passes",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-12-kernels-full-bench",
+   "title": "Remaining SIMD kernels and JS1, CPU1, EC-T49 benches",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-kernels/**",
+    "crates/ext-worker/tests/bench_js1/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-kernels"
+   ],
+   "tst": [
+    "TST-COM-bench-js1",
+    "TST-EC-ec-t49"
+   ],
+   "refs": [
+    "OP-COM-platform-kernel",
+    "CON-COM-raster.filter@2"
+   ],
+   "deps": [
+    "T-iso-11-kernels-views-simd",
+    "T-iso-09-engine-v8",
+    "T-iso-19-worker-services"
+   ],
+   "size": "L",
+   "goal": "Finishes the kernel.* library with SIMD bilateral, morphology, directional blur, warp_affine, splat, noise, hsl_range and histogram, then adds the measured benches: a 24 MP JS levels loop in the worker against in-process V8 of the same version, a Figma-style tidy-layout script, a 100 MP Silver Efex-class kernel.* chain against a native AVX2/NEON baseline, and f16 converter figures, with Wasm residuals and their cause printed and a 20% gate on published figures.",
+   "accept": [
+    "lcargo test -p craft-ext-kernels passes with simd_matches_scalar for every kernel in KERNELS",
+    "lcargo test -p craft-ext-worker --test bench_js1 -- --ignored on the Mac prints JS levels <=1.0x in-process V8, tidy-layout <=1.0x baseline, kernel chain <=1.0x native NEON, and exits non-zero on a >20% regression against the recorded figures",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-13-launch-core-macos",
+   "title": "craft-sandbox-launch profile model, self-test and macOS",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-sandbox-launch/src/profile/**",
+    "crates/craft-sandbox-launch/src/profiles/worker.rs",
+    "crates/craft-sandbox-launch/src/selftest/**",
+    "crates/craft-sandbox-launch/src/os/macos/**",
+    "crates/craft-sandbox-launch/src/bin/**",
+    "crates/craft-sandbox-launch/entitlements/**"
+   ],
+   "cmp": [
+    "CMP-COM-craft-sandbox-launch"
+   ],
+   "tst": [
+    "TST-SEC-sandbox-self-test",
+    "TST-SEC-o2"
+   ],
+   "refs": [
+    "CON-COM-launcher-profiles",
+    "DEC-COM-restricted-profile-cut-order",
+    "DEC-SEC-launch-path-5ms",
+    "DEC-COM-no-jit-in-app-process"
+   ],
+   "deps": [
+    "T-iso-01-scaffold-limits",
+    "T-rt-02-ext-core-filetypes-persist"
+   ],
+   "size": "L",
+   "goal": "Defines the frozen launcher-profiles interface: a declarative rule table per profile (worker, restricted, +ui, +gpu, bundle, full, web) that each OS compiles, and a self-test generator that emits probes and expected outcomes per profile so a child that does not match fails to start. Implements the macOS compiler and launch: posix_spawn of signed helpers with App Sandbox entitlements (allow-jit for the worker only), the compiled sandbox profile, scrubbed environment and closed descriptors except the bootstrap socket. Replaces seatbelt_profile and the /usr/bin/sandbox-exec path in crates/ext-host/src/native.rs.",
+   "accept": [
+    "lcargo test -p craft-sandbox-launch passes with selftest_generated_for_every_profile, selftest_mismatch_fails_closed, worker_profile_denies_network_exec_and_home, child_env_has_no_tokens, child_fds_only_bootstrap, allow_jit_only_on_worker",
+    "lcargo test -p craft-sandbox-launch --test macos -- --ignored on the Mac launches an ad-hoc-signed probe child per profile and reports 100% probe match",
+    "profile interface types are in src/profile and marked by a frozen version constant LAUNCHER_PROFILES_VERSION checked by a test",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-14-launch-linux",
+   "title": "Linux Landlock, seccomp and namespace profiles",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-sandbox-launch/src/os/linux/**"
+   ],
+   "cmp": [
+    "CMP-COM-craft-sandbox-launch"
+   ],
+   "tst": [
+    "TST-SEC-sandbox-self-test"
+   ],
+   "refs": [
+    "CON-COM-launcher-profiles",
+    "DEC-COM-restricted-profile-cut-order"
+   ],
+   "deps": [
+    "T-iso-13-launch-core-macos"
+   ],
+   "size": "L",
+   "goal": "Compiles the profile rule table to Linux: no_new_privs, user and network namespaces, Landlock (file rules, network rules where the ABI has them) and a seccomp-bpf filter, with clone3 answered ENOSYS so pthread_create works on glibc 2.35+ and Wayland connect allowed only under +ui. The self-test probes run in the child before it accepts work.",
+   "accept": [
+    "lcargo check -p craft-sandbox-launch --target x86_64-unknown-linux-gnu passes",
+    "lcargo test -p craft-sandbox-launch on the Mac passes with linux_rules_compile_for_every_profile (pure rule compilation, cfg-independent)",
+    "the Linux leg of the self-test, pthread_create on glibc 2.35+ and wayland_only_under_ui run in the CI job from T-iso-43-probes-ci",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-15-launch-windows",
+   "title": "Windows LPAC, Job object and mitigation profiles",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-sandbox-launch/src/os/windows/**"
+   ],
+   "cmp": [
+    "CMP-COM-craft-sandbox-launch"
+   ],
+   "tst": [
+    "TST-SEC-sandbox-self-test"
+   ],
+   "refs": [
+    "CON-COM-launcher-profiles",
+    "DEC-COM-no-acg-on-jit-processes",
+    "DEC-COM-d-u",
+    "DEC-COM-d-f"
+   ],
+   "deps": [
+    "T-iso-13-launch-core-macos"
+   ],
+   "size": "L",
+   "goal": "Compiles the profile rule table to Windows: a less-privileged AppContainer with no network capability, a Job object (kill on close, child limits per profile), process mitigation policies with ACG on non-JIT helpers only, Win32k lockdown except under +ui, and handle inheritance limited to the bootstrap pipe. Unconfined launches are refused unless ext-wfp reports the filter active.",
+   "accept": [
+    "lcargo check -p craft-sandbox-launch --target x86_64-pc-windows-gnu passes",
+    "lcargo test -p craft-sandbox-launch on the Mac passes with windows_rules_compile_for_every_profile, acg_absent_on_worker_and_web, unconfined_refused_without_wfp",
+    "the Windows leg of the self-test runs in the CI job from T-iso-43-probes-ci",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-16-macos-launch-path",
+   "title": "macOS launch path decision S-W1",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-sandbox-launch/src/os/macos/**",
+    "crates/craft-sandbox-launch/tests/s_w1/**"
+   ],
+   "cmp": [
+    "CMP-COM-craft-sandbox-launch"
+   ],
+   "tst": [
+    "TST-COM-s-w1"
+   ],
+   "refs": [
+    "DEC-SEC-launch-path-5ms",
+    "CON-SEC-wake-rule@abi2",
+    "CON-COM-ipc-latency"
+   ],
+   "deps": [
+    "T-iso-13-launch-core-macos",
+    "T-iso-06-engine-session",
+    "T-iso-03-rings-wakes-power"
+   ],
+   "size": "M",
+   "goal": "Measures XPC service launch (ProcessType Interactive) against posix_spawn under App Sandbox: 8 concurrent workers each pass the worker probes, spawn in <=5 ms, keep separate shm namespaces, run Wasmtime JIT, and meet every IPC1 row per PowerState with USER_INTERACTIVE ring wakes. Keeps the winning path (posix_spawn if both pass) and deletes the other so there is one launch path.",
+   "accept": [
+    "lcargo test -p craft-sandbox-launch --test s_w1 -- --ignored on the Mac prints spawn p50/p99 for both paths, 8/8 probe passes, JIT ok, and IPC1 rows per forced PowerState",
+    "after the decision only one macOS launch path remains (rg -n 'xpc_connection_create|posix_spawn' crates/craft-sandbox-launch/src/os/macos shows one family)",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-17-worker-core",
+   "title": "craft-plugin-worker process, loop and self-test",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-worker/src/bin/**",
+    "crates/ext-worker/src/shim/**",
+    "crates/ext-worker/src/run/**",
+    "crates/ext-worker/src/selftest/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-worker"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-SEC-bootstrap-socket@1",
+    "CON-COM-abi2-transport@2",
+    "CON-COM-abi2-copy-out@2",
+    "DEC-COM-no-jit-in-app-process"
+   ],
+   "deps": [
+    "T-iso-16-macos-launch-path",
+    "T-iso-07-engine-media-aot",
+    "T-iso-05-ipc-codec-frames"
+   ],
+   "size": "L",
+   "goal": "Builds the craft-plugin-worker binary: child_shim entry that runs the sandbox self-test before anything else, the bootstrap handshake that receives segments and ring pairs, package load through ext-engine (session or media engine, AOT cache), and the dispatch loop over rings driven by WakePolicy. A panic or trap is contained to the call and reported as one strike; the worker never touches files, network or exec. Supersedes the in-process worker threads in effectcraft, photocraft and figcraft crates/plugins/src/runtime.rs, which the app adapter areas delete.",
+   "accept": [
+    "lcargo test -p craft-ext-worker passes with worker_refuses_work_before_selftest, bootstrap_receives_segments_only, dispatch_roundtrip_over_ring, trap_is_one_strike_not_exit, worker_has_no_fs_net_exec (probe under the macOS profile)",
+    "lcargo test -p craft-ext-worker --test cold_first_event -- --ignored on the Mac shows cold first event <=30 ms from a zygote",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-18-worker-sched-tiles",
+   "title": "Worker instance scheduler, tiles, QoS and suspend",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-worker/src/sched/**",
+    "crates/ext-worker/src/tiles/**",
+    "crates/ext-worker/src/qos/**",
+    "crates/ext-worker/src/suspend/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-worker"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-raster.filter@2",
+    "DEC-COM-worker-budget-by-memory",
+    "CON-COM-data-plane-abi@1"
+   ],
+   "deps": [
+    "T-iso-17-worker-core"
+   ],
+   "size": "L",
+   "goal": "Adds the per-worker instance scheduler that orders calls by CallClass, the tile planner for raster.filter@2 (ROI, apron, output geometry, max_result up to 30,000 px tiled and clipped to the visible region, finite-checked output with fused alpha), thread QoS per call class, and suspend and resume that serialize instance state so a reaped worker comes back where it was.",
+   "accept": [
+    "lcargo test -p craft-ext-worker passes with interactive_class_preempts_job, tiles_cover_roi_with_apron, max_result_30000_tiled_and_clipped, nonfinite_output_rejected, suspend_resume_restores_instance_state, qos_class_per_callclass",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-19-worker-services",
+   "title": "Worker services kernel.*, font.shape and tract nn",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-worker/src/services/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-worker"
+   ],
+   "tst": [],
+   "refs": [
+    "DEC-COM-ai-backends",
+    "OP-COM-platform-kernel",
+    "CON-COM-data-plane-abi@1"
+   ],
+   "deps": [
+    "T-iso-18-worker-sched-tiles",
+    "T-iso-11-kernels-views-simd",
+    "CMP-COM-craft-text",
+    "CMP-COM-craft-nn"
+   ],
+   "size": "M",
+   "goal": "Links the in-worker services: kernel.* over arena views (replacing kernel_call in crates/ext-host/src/wasm.rs), font.shape through craft-text, and CPU tract inference over read-only lent model segments with seeded determinism. Each service is charged by bytes and wall time and stops on the call's cancel flag.",
+   "accept": [
+    "lcargo test -p craft-ext-worker passes with kernel_call_on_views_no_copy, font_shape_matches_craft_text, tract_model_segment_is_readonly, tract_seeded_runs_identical, service_cancel_stops_within_budget",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-20-worker-gpu-list",
+   "title": "Worker GPU command list recorder",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-worker/src/gpu_list/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-worker"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-gpu-tiers@1",
+    "CON-COM-raster.filter@2"
+   ],
+   "deps": [
+    "T-iso-18-worker-sched-tiles",
+    "T-uigpu-32-ext-gpu-validate"
+   ],
+   "size": "M",
+   "goal": "Records plugin GPU work in the worker as serialized command lists over GPU handles (the GT3 list form) that the host's ext-gpu validator checks and submits; the worker never holds a device. Lists travel by descriptor through rings with no readback.",
+   "accept": [
+    "lcargo test -p craft-ext-worker passes with gpu_list_records_without_device, gpu_list_roundtrips_to_ext_gpu_validator, gpu_list_rejects_unknown_handle",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-21-worker-audio-rt",
+   "title": "Real-time audio slots in the sandboxed worker (S-A1)",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-worker/src/audio/**",
+    "crates/ext-ipc/src/rt/**",
+    "crates/ext-broker/src/rt/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-worker",
+    "CMP-COM-ext-ipc"
+   ],
+   "tst": [
+    "TST-COM-s-a1",
+    "TST-COM-ws3-spikes"
+   ],
+   "refs": [
+    "CON-COM-data-plane-abi@1",
+    "CON-SEC-wake-rule@abi2"
+   ],
+   "deps": [
+    "T-iso-17-worker-core",
+    "T-iso-09-engine-v8",
+    "T-iso-16-macos-launch-path",
+    "CMP-COM-craft-audio-rt"
+   ],
+   "size": "M",
+   "goal": "Runs audio slots on a real-time thread that joins the app's device workgroup: ext-ipc::rt holds the one join primitive (macOS os_workgroup handed over the bootstrap channel, MMCSS inside LPAC, rtkit requested by the broker on Linux) and the worker processes AudioView blocks within half a 128-frame period with a dry-signal crossfade and bypass after three overruns in 10 s. Completes the S-W1, S-J1 and S-A1 spike set.",
+   "accept": [
+    "lcargo test -p craft-ext-worker passes with audio_slot_joins_workgroup, overrun_ladder_bypasses_after_three_in_10s, audio_block_uses_audioview_no_copy",
+    "lcargo test -p craft-ext-worker --test audio_128_frames_under_load -- --ignored on the Mac passes and prints worst wake-to-done latency; Windows and Linux legs run in CI",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-22-worker-web",
+   "title": "Web worker backend",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-worker/src/web/**",
+    "crates/ext-worker/tests/web/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-worker"
+   ],
+   "tst": [
+    "TST-COM-ws3-web-backend"
+   ],
+   "refs": [
+    "CON-COM-abi2-transport@2",
+    "DEC-COM-languages-all-day-one"
+   ],
+   "deps": [
+    "T-iso-18-worker-sched-tiles",
+    "T-iso-10-engine-quickjs"
+   ],
+   "size": "L",
+   "goal": "Builds the browser form of the worker for wasm32: one Web Worker per package running plugin Wasm on the browser engine and JS on quickjs.wasm, SharedArrayBuffer arenas within one agent cluster, Atomics.wait only off the main thread, one copy in and one out per adjacent CPU run of a package, and GPU chains kept on the page device.",
+   "accept": [
+    "lcargo check -p craft-ext-worker --target wasm32-unknown-unknown --no-default-features --features web passes",
+    "wasm-bindgen headless tests in crates/ext-worker/tests/web pass in CI: c11_web_subset, one_copy_in_one_out_per_cpu_run (<=4 ms each at 1080p RGBA16F), slider_preview_p95_with_5_chained_cpu_effects, zero_main_thread_atomics_wait, zero_sab_posts_across_agent_clusters",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-23-broker-supervisor",
+   "title": "ext-broker supervisor: spawn, reap, zygotes, kill list",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-broker/src/supervisor.rs",
+    "crates/ext-broker/src/supervisor/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-broker"
+   ],
+   "tst": [],
+   "refs": [
+    "DEC-COM-zygote-pool",
+    "CON-SEC-ui-safety@1",
+    "CON-COM-launcher-profiles"
+   ],
+   "deps": [
+    "T-iso-17-worker-core"
+   ],
+   "size": "L",
+   "goal": "Builds supervisor.rs: launch through craft-sandbox-launch, spawn and reap with process groups or Job objects, a zygote pool of warm confined workers that receive packages on first event, a crash journal with strikes, a kill list that refuses quarantined package versions, and stop_all that ends every plugin process within 1 s. Replaces Helper::start, supervise and kill_group in crates/ext-host/src/native.rs.",
+   "accept": [
+    "lcargo test -p craft-ext-broker passes with zygote_takes_package_without_spawn, reap_collects_exit_as_strike, crash_journal_quarantines_after_strikes, kill_list_refuses_version, stop_all_under_1s_with_8_workers",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-24-broker-budget-start",
+   "title": "RSS budget, LRU suspend, QoS, permits and ordered cold start",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-broker/src/budget/**",
+    "crates/ext-broker/src/start/**",
+    "crates/ext-broker/src/permits/**",
+    "crates/ext-broker/src/qos/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-broker"
+   ],
+   "tst": [
+    "TST-COM-reaped_panel_restores_state"
+   ],
+   "refs": [
+    "DEC-COM-worker-budget-by-memory",
+    "DEC-COM-ordered-cold-start",
+    "DEC-COM-zygote-pool",
+    "CON-SEC-web-lifecycle-budget@1"
+   ],
+   "deps": [
+    "T-iso-23-broker-supervisor",
+    "T-iso-18-worker-sched-tiles"
+   ],
+   "size": "M",
+   "goal": "Limits live workers by sampled resident memory rather than count, suspending idle workers LRU after 60 s except while audio is armed, a preview or surface is visible, a transaction is open or a job runs. Maps visibility to process QoS, leases render permits, and starts workers by visibility after FirstFramePresented in two rounds.",
+   "accept": [
+    "lcargo test -p craft-ext-broker passes with rss_budget_suspends_lru_idle, visible_work_never_suspends, idle_60s_suspends, permits_leased_and_returned, ordered_start_visible_first_two_rounds, reaped_panel_restores_state",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-25-broker-fs-core",
+   "title": "fs broker core: beneath-root opens, trash, host state, path forms",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-broker/src/fs/**"
+   ],
+   "cmp": [
+    "CMP-SEC-ext-broker"
+   ],
+   "tst": [
+    "TST-SEC-f1",
+    "TST-SEC-f3",
+    "TST-SEC-f4",
+    "TST-SEC-o9",
+    "TST-SEC-o5"
+   ],
+   "refs": [
+    "OP-COM-platform-broker-internal",
+    "CON-SEC-plugin-written-scripts-taint",
+    "DEC-COM-script-provenance-entry",
+    "OP-EC-trust-script-file"
+   ],
+   "deps": [
+    "T-iso-01-scaffold-limits",
+    "T-rt-02-ext-core-filetypes-persist"
+   ],
+   "size": "L",
+   "goal": "Builds the internal fs.* broker behind file.*, folder.* and process.*: every open resolves beneath its authority root without following links (openat2 RESOLVE_BENEATH, O_NOFOLLOW_ANY, Windows relative opens with reparse checks) so symlink and swap escapes fail; remove trashes unless permanent; host security files and persist paths are unwritable; hostile network path forms are refused before any OS call can connect. Every plugin write emits a writer record to the provenance sink so plugin-written scripts never run with user authority.",
+   "accept": [
+    "lcargo test -p craft-ext-broker passes with symlink_escape_fails, swap_race_escape_fails, remove_trashes_by_default, host_security_files_unwritable, persist_paths_unwritable, unc_and_smb_forms_refused_without_connect, plugin_write_emits_writer_record",
+    "lcargo check -p craft-ext-broker --target x86_64-unknown-linux-gnu and --target x86_64-pc-windows-gnu pass",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-26-broker-fs-pkg-fonts",
+   "title": "pkg.open, font validation, drag-out and path redaction",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-broker/src/pkg/**",
+    "crates/ext-broker/src/fonts/**",
+    "crates/ext-broker/src/dragout/**",
+    "crates/ext-broker/src/redact/**",
+    "crates/ext-broker/fuzz/**"
+   ],
+   "cmp": [
+    "CMP-SEC-ext-broker"
+   ],
+   "tst": [
+    "TST-SEC-f5",
+    "TST-SEC-f6",
+    "TST-SEC-o7"
+   ],
+   "refs": [
+    "CON-COM-pkg-open@1",
+    "CON-SEC-event-redaction@1"
+   ],
+   "deps": [
+    "T-iso-25-broker-fs-core"
+   ],
+   "size": "M",
+   "goal": "Serves pkg.open read-only handles from the verified unpacked package directory (no files.* grant, accepted by every Path parameter), validates fonts on every route before activation with a fuzz target over a malformed-font corpus, refuses drag-out of executable names, and delivers raw paths only with files.paths.",
+   "accept": [
+    "lcargo test -p craft-ext-broker passes with pkg_open_readonly_handle, pkg_open_outside_package_refused, malformed_font_corpus_rejected_every_route, dragout_executable_names_refused, raw_path_needs_files_paths",
+    "fuzz target font_validate builds in the CI fuzz job",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-27-broker-process-children",
+   "title": "process.run:confined and bundle ChildSet",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-broker/src/process/**",
+    "crates/craft-sandbox-launch/src/profiles/bundle.rs"
+   ],
+   "cmp": [
+    "CMP-SEC-confined-process",
+    "CMP-SEC-bundle-children",
+    "CMP-SEC-ext-broker"
+   ],
+   "tst": [
+    "TST-SEC-nbc1"
+   ],
+   "refs": [
+    "CON-SEC-native-child-set@1",
+    "CON-SEC-manifest-security@3",
+    "PERM-COM-process.run"
+   ],
+   "deps": [
+    "T-iso-23-broker-supervisor",
+    "T-iso-14-launch-linux",
+    "T-iso-15-launch-windows"
+   ],
+   "size": "M",
+   "goal": "Runs a pinned declared executable in the restricted sandbox for process.run:confined, with argv validated against the manifest schema, shell lines up to 32 KiB, and the exe pinned by identity. For children=bundle the broker spawns only own-bundle executables, each inheriting its parent's profile and Job.",
+   "accept": [
+    "lcargo test -p craft-ext-broker passes with confined_exe_identity_pinned, argv_schema_enforced, shell_line_over_32k_refused, childset_refuses_outside_bundle, child_inherits_parent_profile_and_job",
+    "Landlock on and off legs of nbc1 run in CI",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-28-full-helper",
+   "title": "native.full and process.run:full with network denied",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-sandbox-launch/src/profiles/full.rs",
+    "crates/craft-sandbox-launch/src/indirect/**",
+    "crates/ext-broker/src/process/full/**"
+   ],
+   "cmp": [
+    "CMP-SEC-full-helper"
+   ],
+   "tst": [
+    "TST-SEC-o4",
+    "TST-SEC-o4b"
+   ],
+   "refs": [
+    "PERM-COM-native.full",
+    "PERM-SEC-process.run-full",
+    "DEC-COM-d-u",
+    "DEC-COM-d-f",
+    "QAS-SEC-no-network-path"
+   ],
+   "deps": [
+    "T-iso-27-broker-process-children",
+    "T-iso-40-wfp-helper-svc"
+   ],
+   "size": "M",
+   "goal": "Builds the full profile: the user's file and process reach with direct network and every indirect channel denied, from one reviewed indirect-channel table (name resolution daemons, URL-opening and AppleEvent targets, network-capable system services) compiled per OS. On Windows the broker refuses unconfined launches unless the WFP filter is active.",
+   "accept": [
+    "lcargo test -p craft-sandbox-launch passes with full_profile_denies_every_indirect_channel_row",
+    "lcargo test -p craft-ext-broker --test full_helper -- --ignored on the Mac shows connect and getaddrinfo fail and 0 canary packets per indirect channel",
+    "Windows and Linux legs run in CI",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-29-restricted-helper-rpc",
+   "title": "Restricted native helpers and the ring-pair helper RPC",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-broker/src/helper/**",
+    "crates/craft-sandbox-launch/src/profiles/restricted.rs"
+   ],
+   "cmp": [
+    "CMP-SEC-restricted-helper"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-native-helper-rpc@1",
+    "PERM-COM-native.restricted",
+    "DEC-COM-restricted-profile-cut-order"
+   ],
+   "deps": [
+    "T-iso-23-broker-supervisor",
+    "T-iso-05-ipc-codec-frames",
+    "T-iso-14-launch-linux",
+    "T-iso-15-launch-windows"
+   ],
+   "size": "M",
+   "goal": "Starts native.restricted packages (restricted, restricted+gpu) in the worker sandbox family plus the release folder (read, execute) and data folder (read, write), and calls them over a ring pair with zero-copy handles. Start requires native.restricted or native.full and an exit counts as one strike. Replaces Launch, Helper and Confinement in crates/ext-host/src/native.rs and the JSON-lines protocol in docs/plugins/native-protocol.md.",
+   "accept": [
+    "lcargo test -p craft-ext-broker passes with restricted_helper_release_rx_data_rw, helper_start_needs_native_permission, helper_exit_is_one_strike, helper_call_zero_pixel_copies",
+    "lcargo test -p craft-ext-broker --test helper_rpc -- --ignored on the Mac shows <=50 us per helper call",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-30-native-ui-helper",
+   "title": "Native UI helpers: restricted+ui and restricted+ui+gpu",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-sandbox-launch/src/profiles/ui.rs",
+    "crates/craft-sandbox-launch/src/profiles/gpu.rs",
+    "crates/ext-broker/src/helper/ui/**",
+    "crates/ext-broker/tests/fixtures/gpu_helper/**"
+   ],
+   "cmp": [
+    "CMP-SEC-native-ui-helper"
+   ],
+   "tst": [
+    "TST-SEC-pshost-device"
+   ],
+   "refs": [
+    "CON-SEC-native-clipboard@1",
+    "PERM-COM-native.restricted",
+    "DEC-COM-restricted-profile-cut-order"
+   ],
+   "deps": [
+    "T-iso-29-restricted-helper-rpc"
+   ],
+   "size": "M",
+   "goal": "Adds the +ui and +gpu profile rules: window-server access, GPU device access in the +gpu form, LaunchServices opens, AppleEvents, COM activation outside the container and the pasteboard denied unless a clipboard grant is declared, and an untrusted X11 client on X11. craft-pshost, craft-aehost and craft-ofx-bridge always launch as restricted+ui+gpu.",
+   "accept": [
+    "lcargo test -p craft-ext-broker --test gpu_helper -- --ignored on the Mac creates a Metal device inside restricted+ui+gpu in 100% of fixtures",
+    "lcargo test -p craft-sandbox-launch passes with ui_denies_launchservices_appleevents_pasteboard, pasteboard_allowed_with_clipboard_grant, native_hosts_forced_ui_gpu",
+    "the D3D leg runs in CI",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-31-broker-os-clipboard",
+   "title": "Clipboard, capture, print and OS brokers",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-broker/src/os/**"
+   ],
+   "cmp": [
+    "CMP-SEC-ext-broker"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-SEC-native-clipboard@1",
+    "PERM-COM-print"
+   ],
+   "deps": [
+    "T-iso-23-broker-supervisor",
+    "T-iso-03-rings-wakes-power"
+   ],
+   "size": "M",
+   "goal": "Builds the remaining OS brokers: clipboard reads and writes mediated per grant, screen and window capture filling rings in place, print to any OS queue by id or own preset with or without the dialog (no endpoint URIs), and reveal or open requests through the host.",
+   "accept": [
+    "lcargo test -p craft-ext-broker passes with clipboard_zero_lookups_without_grant, capture_fills_ring_in_place, print_refuses_endpoint_uri, print_by_queue_id",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-32-broker-devices-core",
+   "title": "Devices broker core, MIDI and net_bridges",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-broker/src/devices/**",
+    "crates/ext-broker/src/profiles/net_bridges.rs"
+   ],
+   "cmp": [
+    "CMP-SEC-ext-broker",
+    "CMP-SEC-ext-broker-net-bridges"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-SEC-device-endpoints@1",
+    "OP-COM-platform-devices-core",
+    "PERM-COM-devices.usb"
+   ],
+   "deps": [
+    "T-iso-23-broker-supervisor",
+    "T-iso-03-rings-wakes-power"
+   ],
+   "size": "M",
+   "goal": "Builds devices.list, pick, open, read, write and close, classifying every endpoint before listing so network endpoints are never listed and open with -9, and virtual endpoints show their owner from the reviewed net_bridges table keyed by signer or image, or by CoreMIDI manufacturer or name. MIDI arrives on a ring with host timestamps.",
+   "accept": [
+    "lcargo test -p craft-ext-broker passes with network_midi_never_listed, network_endpoint_open_is_minus_9, virtual_endpoint_shows_owner, midi_ring_host_timestamps",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-33-broker-device-streams",
+   "title": "USB, PTP and scanner streams into rings",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-broker/src/devices/usb/**",
+    "crates/ext-broker/src/devices/ptp/**",
+    "crates/ext-broker/src/devices/scan/**"
+   ],
+   "cmp": [
+    "CMP-SEC-ext-broker"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-device-stream@1",
+    "OP-COM-devices.usb",
+    "OP-COM-devices.ptp",
+    "OP-COM-devices.scan",
+    "PERM-COM-devices.usb"
+   ],
+   "deps": [
+    "T-iso-32-broker-devices-core"
+   ],
+   "size": "L",
+   "goal": "Adds the devices.usb op family with WebUSB semantics (configuration, claim, alternate, control, transfers, clear_halt, reset, streams that fill rings in place; network-class devices -9), PTP sessions with commands and an event ring, and scanner sessions that stream bands into a ring, all with zero payload copies.",
+   "accept": [
+    "lcargo test -p craft-ext-broker passes with usb_network_class_minus_9, usb_stream_fills_ring_in_place, ptp_event_ring, scan_bands_ring, against the mock device",
+    "lcargo test -p craft-ext-broker --test device_stream -- --ignored on the Mac with an attached USB3 camera reports <=1 ms p99 per frame and live view >=30 fps with 0 drops for 10 min (hardware run, targeted)",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-34-companions-daemons",
+   "title": "Companion broker, companion manifest and daemon rows (S-C1)",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-broker/src/local/**",
+    "crates/ext-broker/src/daemons/**",
+    "crates/ext-broker/src/profiles/daemons.rs",
+    "crates/ext-broker/src/pin/**"
+   ],
+   "cmp": [
+    "CMP-COM-broker-local",
+    "CMP-COM-companion-api",
+    "CMP-SEC-ext-broker-daemons"
+   ],
+   "tst": [
+    "TST-COM-s-c1"
+   ],
+   "refs": [
+    "CON-COM-companion-frames",
+    "PERM-COM-devices.companion",
+    "OP-COM-platform-devices-companion",
+    "DEC-COM-d-s",
+    "CON-SEC-licensing-daemons@1"
+   ],
+   "deps": [
+    "T-iso-23-broker-supervisor",
+    "T-iso-05-ipc-codec-frames",
+    "CMP-SEC-ext-core-manifest"
+   ],
+   "size": "L",
+   "goal": "Builds one peer-pinning module (code signature by audit token on macOS, signer of the named-pipe server on Windows, peer credentials and image hash on Linux) and on it the companion broker: [[companion]] ids, signer and schema, CBOR frames up to 64 KiB and 16 MiB per session over XPC, named pipe or Unix socket, always Automatic, never IP, notice.companion shown. The pinned daemon table reaches vendor licence daemons over pinned local IPC or a broker relay.",
+   "accept": [
+    "lcargo test -p craft-ext-broker passes with companion_signer_mismatch_closes, companion_frame_over_64k_refused, companion_session_over_16m_closed, companion_no_ip_sockets, daemon_row_pinned, daemon_relay_p99_under_0_2ms",
+    "lcargo test -p craft-ext-broker --test s_c1 -- --ignored on the Mac runs the fixture companion over XPC with pinning",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-35-suite-broker",
+   "title": "Suite broker rendezvous and suite ledger",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-broker/src/suite/**",
+    "crates/ext-broker/src/ledger/**"
+   ],
+   "cmp": [
+    "CMP-COM-suite-broker"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-suite-rendezvous",
+    "OP-COM-bus.publish",
+    "PERM-COM-bus"
+   ],
+   "deps": [
+    "T-iso-34-companions-daemons"
+   ],
+   "size": "M",
+   "goal": "Lets the brokers of different Craft apps meet on a per-user local socket and verify each other's signatures with the shared pin module, delivering bus.publish with reach suite as bus.message to the same plugin id in other apps, and keeping the suite ledger. Builds on craft-libs craft-ipc discovery rather than a second socket stack, local sockets only.",
+   "accept": [
+    "lcargo test -p craft-ext-broker passes with suite_peer_signature_verified, suite_roundtrip_under_5ms, suite_payload_over_64k_refused, plugins_never_see_suite_socket, bus_suite_reach_delivers_same_plugin_id",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-36-input-monitor",
+   "title": "craft-input-monitor helper",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-input-monitor/**",
+    "crates/ext-broker/src/input/**",
+    "crates/craft-sandbox-launch/src/profiles/input.rs"
+   ],
+   "cmp": [
+    "CMP-COM-craft-input-monitor"
+   ],
+   "tst": [
+    "TST-SEC-im1"
+   ],
+   "refs": [
+    "PERM-COM-input.monitor",
+    "CON-SEC-ui-safety@1"
+   ],
+   "deps": [
+    "T-iso-23-broker-supervisor",
+    "T-iso-03-rings-wakes-power"
+   ],
+   "size": "M",
+   "goal": "Builds a per-plugin input monitor helper with its own signed identity so the OS permission prompt names it (macOS listen-only event tap, Windows low-level hooks, Linux portal or evdev), delivering global keys and pointer events on a ring. Stop all kills it within 1 s.",
+   "accept": [
+    "lcargo test -p craft-input-monitor passes with events_delivered_on_ring",
+    "lcargo test -p craft-ext-broker --test input_monitor -- --ignored on the Mac shows the TCC prompt naming the helper and stop_all ending it <=1 s",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-37-plugin-web",
+   "title": "craft-plugin-web confined CEF process",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-plugin-web/**",
+    "crates/craft-sandbox-launch/src/profiles/web.rs"
+   ],
+   "cmp": [
+    "CMP-COM-craft-plugin-web"
+   ],
+   "tst": [
+    "TST-SEC-o8"
+   ],
+   "refs": [
+    "CON-SEC-web-lifecycle-budget@1",
+    "DEC-COM-no-acg-on-jit-processes",
+    "QAS-SEC-no-network-path"
+   ],
+   "deps": [
+    "T-iso-24-broker-budget-start",
+    "T-iso-30-native-ui-helper",
+    "T-uigpu-28-ext-web-bridge"
+   ],
+   "size": "L",
+   "goal": "Runs one confined CEF process per app with a request context per plugin, offline by construction (only package schemes resolve, zero DNS), the plugin bridge injected only into plugin pages and never into pages the user picks, and the web lifecycle: start after FirstFramePresented, WasHidden for hidden surfaces, footprint charged to the plugin account, and a renderer past its account restarting alone within 2 s.",
+   "accept": [
+    "lcargo test -p craft-plugin-web passes with context_per_plugin, picked_page_never_reaches_bridge, non_package_scheme_refused, renderer_over_budget_restarts_alone",
+    "lcargo test -p craft-plugin-web --test web_silent -- --ignored on the Mac records 0 DNS queries",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ],
+   "notes": "Order: links the ext-web engine and bridge (T-uigpu-27, T-uigpu-28); docked and window modes build on this process. Sole owner of the web process lifecycle (start gate, WasHidden, footprint charge, renderer restart)."
+  },
+  {
+   "id": "T-iso-38-bridge-rt",
+   "title": "craft-plugin-bridge process and real-time path",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-plugin-bridge/src/main.rs",
+    "crates/craft-plugin-bridge/src/rt/**",
+    "crates/craft-plugin-bridge/src/host/**"
+   ],
+   "cmp": [
+    "CMP-COM-craft-plugin-bridge",
+    "CMP-SEC-craft-plugin-bridge"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-data-plane-abi@1",
+    "CON-COM-native-helper-rpc@1"
+   ],
+   "deps": [
+    "T-iso-21-worker-audio-rt",
+    "T-iso-30-native-ui-helper"
+   ],
+   "size": "M",
+   "goal": "Builds the SoundCraft audio plug-in bridge process: launched restricted+ui+gpu by the broker, it joins the device workgroup through ext-ipc::rt, processes AudioView blocks within half the block period, applies the crossfade and bypass ladder, and answers control calls over the helper RPC.",
+   "accept": [
+    "lcargo test -p craft-plugin-bridge passes with bridge_joins_workgroup, bridge_bypass_after_three_overruns, bridge_block_no_copy",
+    "lcargo test -p craft-plugin-bridge --test audio_128_frames_under_load -- --ignored passes on the Mac",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-39-bridge-formats",
+   "title": "Audio plug-in formats and editors in the bridge",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-plugin-bridge/src/formats/**",
+    "crates/craft-plugin-bridge/src/editor/**"
+   ],
+   "cmp": [
+    "CMP-COM-craft-plugin-bridge",
+    "CMP-SEC-craft-plugin-bridge"
+   ],
+   "tst": [],
+   "refs": [
+    "CON-COM-native-helper-rpc@1",
+    "CON-SEC-native-clipboard@1"
+   ],
+   "deps": [
+    "T-iso-38-bridge-rt"
+   ],
+   "size": "L",
+   "goal": "Loads VST3, Audio Unit and CLAP plug-ins inside the bridge with parameter automation, state save and restore, latency reporting and native editor windows under the +ui profile.",
+   "accept": [
+    "lcargo test -p craft-plugin-bridge passes with clap_fixture_processes, vst3_fixture_state_roundtrip, au_fixture_loads (macOS), parameter_automation_sample_accurate",
+    "an editor window opens for the AU and VST3 fixtures on the Mac (targeted manual check recorded)",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-40-wfp-helper-svc",
+   "title": "ext-wfp filter and craft-helper-svc token service",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-wfp/**",
+    "crates/craft-helper-svc/**"
+   ],
+   "cmp": [
+    "CMP-SEC-ext-wfp",
+    "CMP-SEC-craft-helper-svc"
+   ],
+   "tst": [
+    "TST-SEC-s-wfp",
+    "TST-SEC-wfp1"
+   ],
+   "refs": [
+    "DEC-COM-d-u",
+    "DEC-COM-d-f",
+    "CON-SEC-build-switches@1",
+    "QAS-SEC-no-network-path"
+   ],
+   "deps": [
+    "T-iso-15-launch-windows"
+   ],
+   "size": "L",
+   "goal": "Builds the Windows network filter behind switch windows_wfp: a WFP provider, sublayer and block filters keyed on the ArtCraft Plugin Helpers group, AppID deny ACEs, and a status query the broker uses to allow or refuse unconfined launches. craft-helper-svc is the service that mints S4U helper-group tokens for unconfined helpers; ext-wfp holds its client.",
+   "accept": [
+    "lcargo check -p craft-ext-wfp --target x86_64-pc-windows-gnu and -p craft-helper-svc --target x86_64-pc-windows-gnu pass",
+    "lcargo test -p craft-ext-wfp passes with filter_spec_targets_helper_group, status_inactive_refuses_unconfined (pure logic, runs on the Mac)",
+    "s-wfp and wfp1 (unconfined helper and grandchild connect fail 100%) run on the Windows CI runner from T-iso-43-probes-ci",
+    "lcargo run -p xtask -- comments reports no new comment lines"
+   ]
+  },
+  {
+   "id": "T-iso-41-launcher-wfp-installer",
+   "title": "Launcher installer actions for WFP and the helper service",
+   "area": "iso",
+   "repo": "craft-launcher",
+   "paths": [
+    "packaging/windows/artcraft-launcher.wxs",
+    "packaging/windows/test-install-policy.ps1",
+    "crates/native/src/install/wfp.rs",
+    "crates/native/src/install.rs",
+    "crates/native/Cargo.toml"
+   ],
+   "cmp": [
+    "CMP-SEC-ext-wfp"
+   ],
+   "tst": [],
+   "refs": [
+    "DEC-COM-d-u",
+    "CON-SEC-build-switches@1"
+   ],
+   "deps": [
+    "T-iso-40-wfp-helper-svc",
+    "T-cmd-F6-patch-craft-launcher"
+   ],
+   "size": "S",
+   "goal": "Adds the installer actions: one elevated step installs craft-helper-svc and the WFP provider when windows_wfp is WhenInstalled or policy requires it, and uninstall removes the filters and service. The launcher calls ext-wfp through a path dependency on the craft-extensions checkout.",
+   "accept": [
+    "lcargo check -p artcraft-launcher-native --target x86_64-pc-windows-gnu passes",
+    "packaging/windows/test-install-policy.ps1 covers install and uninstall of the service and filters and runs in CI",
+    "no new elevation prompt beyond the single installer one (wxs review: one deferred elevated CustomAction)"
+   ]
+  },
+  {
+   "id": "T-iso-42-craft-media-bytestream",
+   "title": "craft-media byte-stream-only opens",
+   "area": "iso",
+   "repo": "craft-libs",
+   "paths": [
+    "crates/media/src/file.rs",
+    "crates/media/src/source.rs",
+    "crates/media/src/lib.rs",
+    "crates/media/Cargo.toml"
+   ],
+   "cmp": [
+    "CMP-SEC-craft-media"
+   ],
+   "tst": [],
+   "refs": [
+    "DEC-COM-no-plugin-codecs"
+   ],
+   "deps": [
+    "T-cmd-F1-craft-libs-pin-merge"
+   ],
+   "size": "S",
+   "goal": "Makes craft-media open media only from byte streams in helper builds: FileReader gains a constructor from a broker-lent handle, path-based opening sits behind a default feature paths that helper builds turn off, and any container reference to another file goes through an explicit resolver the broker answers instead of a path open.",
+   "accept": [
+    "lcargo test -p craft-media passes with filereader_from_handle_reads, reference_open_goes_through_resolver",
+    "lcargo check -p craft-media --no-default-features --features bitstream,isobmff passes and rg -n 'File::open' crates/media/src outside cfg(feature = \"paths\") returns nothing"
+   ]
+  },
+  {
+   "id": "T-iso-43-probes-ci",
+   "title": "Escape probe suite and cross-OS CI for WS3",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/craft-sandbox-launch/tests/probes/**",
+    ".github/workflows/iso.yml"
+   ],
+   "cmp": [
+    "CMP-COM-craft-sandbox-launch"
+   ],
+   "tst": [
+    "TST-COM-ws3-sandbox",
+    "TST-SEC-o3",
+    "TST-SEC-o5",
+    "TST-SEC-o6",
+    "TST-COM-ws3-ipc-shm"
+   ],
+   "refs": [
+    "CAP-COM-confinement-per-os",
+    "QAS-SEC-no-network-path"
+   ],
+   "deps": [
+    "T-iso-14-launch-linux",
+    "T-iso-15-launch-windows",
+    "T-iso-25-broker-fs-core",
+    "T-iso-26-broker-fs-pkg-fonts",
+    "T-iso-28-full-helper",
+    "T-iso-30-native-ui-helper",
+    "T-iso-37-plugin-web",
+    "T-iso-40-wfp-helper-svc",
+    "T-iso-22-worker-web",
+    "T-iso-21-worker-audio-rt",
+    "T-iso-12-kernels-full-bench",
+    "T-cmd-38-ci-workflows"
+   ],
+   "size": "M",
+   "goal": "Adds the escape probe suite per OS and profile (secrets, other plugins' data, sockets, exec, persist paths, hostile network paths) and a GitHub Actions workflow on the owner's fork that runs it on macOS, Windows and Linux together with the Linux and Windows legs of the self-test, S-J1, S-A1, NBC1, O4, O4b, WFP1 and S-WFP, Miri over ext-shm, the fuzz targets, the web backend tests and a machine-wide packet capture proving the default build is silent.",
+   "accept": [
+    "lcargo test -p craft-sandbox-launch --test probes -- --ignored on the Mac denies 100% of escape probes for every profile",
+    ".github/workflows/iso.yml exists with jobs probes-{macos,windows,linux}, miri-ext-shm, fuzz-ipc, fuzz-fonts, web-backend, silent-default; committed with [skip ci]"
+   ],
+   "notes": "Mac verification only; the owner-approved iso.yml run is T-cmd-46 and the Windows/Linux legs T-cmd-47."
+  },
+  {
+   "id": "T-iso-44-startup-integration",
+   "title": "Startup, panel responsiveness and zero-copy integration benches",
+   "area": "iso",
+   "repo": "craft-extensions",
+   "paths": [
+    "crates/ext-broker/tests/startup/**",
+    "crates/ext-worker/tests/zero_copy/**",
+    "fixtures/100-plugins-30-panels/**"
+   ],
+   "cmp": [
+    "CMP-COM-ext-broker",
+    "CMP-COM-ext-worker"
+   ],
+   "tst": [
+    "TST-COM-startup-100-plugins",
+    "TST-COM-thirty_visible_panels_responsive",
+    "TST-COM-doc_open_20_effects_cold",
+    "TST-EC-ec-t27"
+   ],
+   "refs": [
+    "DEC-COM-ordered-cold-start",
+    "DEC-COM-zygote-pool",
+    "CON-EC-cpu-output-no-extra-copies",
+    "OP-EC-ext-shm.lend_readonly"
+   ],
+   "deps": [
+    "T-iso-24-broker-budget-start",
+    "T-iso-19-worker-services",
+    "CMP-COM-ext-runtime",
+    "CMP-COM-mockhost",
+    "CMP-COM-ext-ui-paint"
+   ],
+   "size": "M",
+   "goal": "Builds the shared fixture of 100 plugins with 30 panels and runs it through the runtime and mock host: plugins add <=5 ms to start and first frame (also after an engine or CPU change, with 0 SIGILL and 0 strikes), panels blit with no layout calls and answer a click within 100 ms, idle workers stay under 1% of a core, and 20 effects open cold with true frames within StartupRestore plus two rounds. A 20-effect, 10-package chain at 1080p and 4K proves 0 intermediate and 0 hand-off CPU copies, with lent writes trapping. The app areas reuse the fixture for their in-app runs.",
+   "accept": [
+    "lcargo test -p craft-ext-broker --test startup -- --ignored on the Mac prints start delta <=5 ms, cold first event <=30 ms, idle worker CPU <1%, click answer <=100 ms for 30 panels, 20 effects true frames in StartupRestore+2 rounds",
+    "lcargo test -p craft-ext-worker --test zero_copy -- --ignored shows 0 intermediate and 0 hand-off copies at 1080p and 4K and a trap on a lent write"
+   ]
+  }
+ ]
+}
