@@ -33,6 +33,7 @@ pub enum GpuError {
     Binding { name: String, group: u32, binding: u32, reason: String },
     Quarantined(Digest),
     Overrun { digest: Digest, spent: Duration, budget: Duration },
+    LoopGuard(Digest),
     Graph(String),
     Device(String),
     DeviceLost,
@@ -48,6 +49,9 @@ impl fmt::Display for GpuError {
             Self::Quarantined(digest) => write!(f, "shader {digest} is quarantined"),
             Self::Overrun { digest, spent, budget } => {
                 write!(f, "shader {digest} overran the frame budget: {spent:?} spent of {budget:?}")
+            }
+            Self::LoopGuard(digest) => {
+                write!(f, "shader {digest} ran a loop past {} iterations and was stopped", guard::LOOP_ITERATIONS)
             }
             Self::Graph(reason) => write!(f, "graph refused: {reason}"),
             Self::Device(reason) => write!(f, "device error: {reason}"),

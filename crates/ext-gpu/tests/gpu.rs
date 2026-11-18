@@ -1,3 +1,5 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use craft_ext_gpu::{Digest, Gpu, GpuError, Graph, LOOP_ITERATIONS, Pass, Source};
@@ -35,6 +37,58 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 ";
 
+const LONG: &str = "
+@group(0) @binding(1) var dst: texture_storage_2d<rgba32float, write>;
+@group(1) @binding(0) var<uniform> tile: vec4<u32>;
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let p = id.xy + tile.xy;
+    var n = 0u;
+    for (var i = 0u; i < 40000u; i++) { n += 1u; }
+    for (var i = 0u; i < 40000u; i++) { n += 1u; }
+    for (var y = 0u; y < 257u; y++) { for (var x = 0u; x < 257u; x++) { n += 1u; } }
+    textureStore(dst, p, vec4(f32(n), 0.0, 0.0, 1.0));
+}
+";
+
+const HALF: &str = "
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var dst: texture_storage_2d<rgba16float, write>;
+@group(1) @binding(0) var<uniform> tile: vec4<u32>;
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let p = id.xy + tile.xy;
+    if (p.x >= tile.z || p.y >= tile.w) { return; }
+    textureStore(dst, p, textureLoad(src, p, 0));
+}
+";
+
+const BLUR: &str = "
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var dst: texture_storage_2d<rgba32float, write>;
+@group(0) @binding(2) var smp: sampler;
+@group(1) @binding(0) var<uniform> tile: vec4<u32>;
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let p = id.xy + tile.xy;
+    if (p.x >= tile.z || p.y >= tile.w) { return; }
+    let uv = (vec2<f32>(p) + vec2(0.0, 0.5)) / vec2<f32>(tile.zw);
+    textureStore(dst, p, textureSampleLevel(src, smp, uv, 0.0));
+}
+";
+
+const SCRATCH: &str = "
+@group(0) @binding(1) var dst: texture_storage_2d<rgba32float, write>;
+@group(0) @binding(2) var<storage, read_write> acc: array<f32>;
+@group(1) @binding(0) var<uniform> tile: vec4<u32>;
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let p = id.xy + tile.xy;
+    acc[0] = 1.0;
+    textureStore(dst, p, vec4(acc[0]));
+}
+";
+
 const SPIN: &str = "
 @group(0) @binding(1) var dst: texture_storage_2d<rgba32float, write>;
 @group(1) @binding(0) var<uniform> tile: vec4<u32>;
@@ -48,11 +102,19 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 ";
 
 fn gpu() -> (Gpu, wgpu::Device, wgpu::Queue) {
+    let (device, queue) = device();
+    (Gpu::new(device.clone(), queue.clone(), Arc::new(AtomicBool::new(false))), device, queue)
+}
+
+fn device() -> (wgpu::Device, wgpu::Queue) {
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::METAL, ..wgpu::InstanceDescriptor::new_without_display_handle() });
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
-    (Gpu::new(device.clone(), queue.clone()), device, queue)
+    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap()
+}
+
+fn single(shader: Digest, inputs: Vec<Source>, scratch: Vec<u64>) -> Graph {
+    Graph { passes: vec![Pass { shader, entry: "main".into(), inputs, params: vec![], scratch }] }
 }
 
 fn texture(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
@@ -163,16 +225,105 @@ fn a_two_pass_graph_matches_its_cpu_reference() {
 }
 
 #[test]
-fn an_unbounded_loop_stops_at_the_guard() {
+fn an_unbounded_loop_stops_at_the_guard_and_is_quarantined() {
     let (mut gpu, device, queue) = gpu();
     let spin = gpu.load(SPIN).unwrap();
     let output = texture(&device, 64, 64);
-    let graph = Graph { passes: vec![Pass { shader: spin, entry: "main".into(), inputs: vec![], params: vec![], scratch: vec![] }] };
-    gpu.run(&graph, &[], &output, Duration::from_secs(5)).unwrap();
+    let error = gpu.run(&single(spin, vec![], vec![]), &[], &output, Duration::from_secs(5)).unwrap_err();
+    assert_eq!(error, GpuError::LoopGuard(spin));
+    assert_eq!(error.to_string(), format!("shader {spin} ran a loop past 65536 iterations and was stopped"));
+    assert!(gpu.is_quarantined(&spin));
     let pixels = read(&device, &queue, &output);
     assert_eq!(LOOP_ITERATIONS, 65_536);
     assert_eq!(pixels[0], [65_536.0, 2.0, 3.0, 4.0]);
     assert_eq!(pixels[64 * 64 - 1], [65_536.0, 2.0, 3.0, 4.0]);
+}
+
+#[test]
+fn long_legitimate_loops_each_run_to_completion() {
+    let (mut gpu, device, queue) = gpu();
+    let long = gpu.load(LONG).unwrap();
+    let output = texture(&device, 16, 16);
+    let report = gpu.run(&single(long, vec![], vec![]), &[], &output, Duration::from_secs(5)).unwrap();
+    assert_eq!(report.submits.len(), 1);
+    assert_eq!(report.passes.len(), 1);
+    let pixels = read(&device, &queue, &output);
+    assert_eq!(pixels[0], [146_049.0, 0.0, 0.0, 1.0]);
+    assert_eq!(pixels[255], [146_049.0, 0.0, 0.0, 1.0]);
+    assert!(!gpu.is_quarantined(&long));
+}
+
+#[test]
+fn a_sampler_filters_a_half_float_pass_and_refuses_an_unfilterable_input() {
+    let (mut gpu, device, queue) = gpu();
+    let half = gpu.load(HALF).unwrap();
+    let blur = gpu.load(BLUR).unwrap();
+    let input = texture(&device, WIDTH, HEIGHT);
+    upload(&queue, &input);
+    let view = input.create_view(&wgpu::TextureViewDescriptor::default());
+    let output = texture(&device, WIDTH, HEIGHT);
+    assert_eq!(
+        gpu.run(&single(blur, vec![Source::Input(0)], vec![]), &[&view], &output, Duration::from_secs(5)).unwrap_err().to_string(),
+        "graph refused: pass 0: input Input(0) is Rgba32Float, which this device cannot filter, and the shader declares a sampler"
+    );
+    assert!(!gpu.is_quarantined(&blur));
+    let graph = Graph {
+        passes: vec![
+            Pass { shader: half, entry: "main".into(), inputs: vec![Source::Input(0)], params: vec![], scratch: vec![] },
+            Pass { shader: blur, entry: "main".into(), inputs: vec![Source::Pass(0)], params: vec![], scratch: vec![] },
+        ],
+    };
+    gpu.run(&graph, &[&view], &output, Duration::from_secs(5)).unwrap();
+    let pixels = read(&device, &queue, &output);
+    let mut worst = 0.0f32;
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            let left = source_pixel(x.saturating_sub(1), y);
+            let here = source_pixel(x, y);
+            let got = pixels[(y * WIDTH + x) as usize];
+            for c in 0..4 {
+                worst = worst.max((got[c] - (left[c] + here[c]) / 2.0).abs());
+            }
+        }
+    }
+    assert!(worst < 2e-3, "worst error {worst}");
+}
+
+#[test]
+fn scratch_past_the_device_limit_is_refused_without_quarantine() {
+    let (mut gpu, device, _) = gpu();
+    let scratch = gpu.load(SCRATCH).unwrap();
+    let output = texture(&device, 16, 16);
+    let error = gpu.run(&single(scratch, vec![], vec![200 << 20]), &[], &output, Duration::from_secs(5)).unwrap_err();
+    assert_eq!(error.to_string(), "graph refused: pass 0: scratch buffer @binding(2) is 209715200 bytes, outside 4 to 134217728");
+    assert!(!gpu.is_quarantined(&scratch));
+    gpu.run(&single(scratch, vec![], vec![1024]), &[], &output, Duration::from_secs(5)).unwrap();
+}
+
+#[test]
+fn a_lost_device_quarantines_nothing_and_an_adopted_device_renders() {
+    let (device, queue) = device();
+    let lost = Arc::new(AtomicBool::new(false));
+    let mut gpu = Gpu::new(device.clone(), queue.clone(), Arc::clone(&lost));
+    let shape = gpu.load(SHAPE).unwrap();
+    lost.store(true, Ordering::Release);
+    assert!(gpu.is_lost());
+    assert_eq!(gpu.load(GAIN), Err(GpuError::DeviceLost));
+    assert!(!gpu.is_quarantined(&Digest::of(GAIN)));
+    let output = texture(&device, WIDTH, HEIGHT);
+    let view = output.create_view(&wgpu::TextureViewDescriptor::default());
+    assert_eq!(gpu.run(&single(shape, vec![Source::Input(0)], vec![]), &[&view], &output, Duration::from_secs(5)), Err(GpuError::DeviceLost));
+    let (device, queue) = self::device();
+    gpu.adopt(device.clone(), queue.clone(), Arc::new(AtomicBool::new(false)));
+    assert!(!gpu.is_lost());
+    let gain = gpu.load(GAIN).unwrap();
+    let input = texture(&device, WIDTH, HEIGHT);
+    upload(&queue, &input);
+    let view = input.create_view(&wgpu::TextureViewDescriptor::default());
+    let output = texture(&device, WIDTH, HEIGHT);
+    gpu.run(&chain(gain, shape), &[&view], &output, Duration::from_secs(5)).unwrap();
+    let pixels = read(&device, &queue, &output);
+    assert_eq!(pixels[0], [0.25, 0.5, 0.75, 0.5]);
 }
 
 #[test]
@@ -209,8 +360,7 @@ fn a_forced_overrun_quarantines_the_digest_and_the_next_frame_renders() {
     assert!(gpu.is_quarantined(&gain));
     assert_eq!(gpu.load(GAIN), Err(GpuError::Quarantined(gain)));
     assert_eq!(gpu.run(&chain(gain, shape), &[&view], &output, Duration::from_secs(5)), Err(GpuError::Quarantined(gain)));
-    let next = Graph { passes: vec![Pass { shader: shape, entry: "main".into(), inputs: vec![Source::Input(0)], params: vec![], scratch: vec![] }] };
-    gpu.run(&next, &[&view], &output, Duration::from_secs(5)).unwrap();
+    gpu.run(&single(shape, vec![Source::Input(0)], vec![]), &[&view], &output, Duration::from_secs(5)).unwrap();
     let pixels = read(&device, &queue, &output);
     assert_eq!(pixels[0], [0.0, 0.0, 1.0, 0.5]);
     assert!(!gpu.is_quarantined(&shape));
