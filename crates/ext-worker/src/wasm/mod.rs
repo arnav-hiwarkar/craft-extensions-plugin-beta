@@ -1,6 +1,6 @@
 #[allow(unsafe_code)]
 mod cache;
-mod fault;
+pub(crate) mod fault;
 mod host;
 mod instance;
 mod json;

@@ -1,5 +1,6 @@
 use super::fault::{INTERNAL, INVALID, NOT_FOUND};
 use super::legacy::Run;
+use crate::services;
 use craft_ext_core::limits::LIMITS;
 use craft_ext_ipc::{Cancel, Level};
 use std::time::Instant;
@@ -128,12 +129,22 @@ pub fn linker(engine: &Engine) -> Result<Linker<Data>, String> {
         }
     })
     .and_then(|l| {
-        l.func_wrap("craft", "call", |mut caller: Caller<'_, Data>, op: i32, op_len: i32, _args: i32, _args_len: i32| -> i64 {
+        l.func_wrap("craft", "call", |mut caller: Caller<'_, Data>, op: i32, op_len: i32, args: i32, args_len: i32| -> i64 {
             let Some(memory) = memory(&mut caller) else { return i64::from(INTERNAL) };
             let op = match length(op_len, OP_BYTES).and_then(|n| read(&caller, memory, op, n)).map(String::from_utf8) {
                 Ok(Ok(op)) => op,
                 _ => return i64::from(INVALID),
             };
+            if services::owns(&op) {
+                let args = match length(args_len, LIMITS.payload_bytes).and_then(|n| read(&caller, memory, args, n)) {
+                    Ok(args) => args,
+                    Err(code) => return i64::from(code),
+                };
+                let (deadline, cancel) = (caller.data().deadline, caller.data().cancel.clone());
+                let (code, reply) = services::wasm_call(&op, &args, memory.data_mut(&mut caller), deadline, &cancel);
+                caller.data_mut().pending = Some(reply);
+                return code;
+            }
             let reply = serde_json::json!({ "error": NOT_FOUND, "message": format!("this worker has no operation {op}") });
             caller.data_mut().pending = serde_json::to_vec(&reply).ok();
             i64::from(NOT_FOUND)

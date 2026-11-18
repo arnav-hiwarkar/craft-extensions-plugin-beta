@@ -3,6 +3,7 @@ mod cbor;
 mod memory;
 mod package;
 
+use crate::services;
 use craft_ext_core::manifest::v2::{Engine as Runtimes, Manifest};
 use craft_ext_ipc::{Engine, Error as IpcError, Fault, Format, Level, Session};
 use memory::Lent;
@@ -35,6 +36,7 @@ pub fn load(manifest: &[u8], package: &[u8]) -> Result<Box<dyn Engine>, String> 
 enum Out {
     Log(Level, String),
     Request(u64, String, Vec<u8>),
+    Service(u64, String, String),
 }
 
 #[derive(Default)]
@@ -84,6 +86,7 @@ impl Watch {
 }
 
 struct Js {
+    package: Package,
     state: Rc<RefCell<State>>,
     hooks: Persistent<Object<'static>>,
     exports: Persistent<Object<'static>>,
@@ -118,12 +121,12 @@ impl Js {
                 }
                 PromiseState::Pending => return Err("the entry module waits on the host while loading; call the host from a handler".into()),
             };
-            if state.borrow().outbox.iter().any(|out| matches!(out, Out::Request(..))) {
+            if state.borrow().outbox.iter().any(|out| matches!(out, Out::Request(..) | Out::Service(..))) {
                 return Err("the entry module calls the host while loading; call the host from a handler".into());
             }
             Ok((Persistent::save(&ctx, hooks), Persistent::save(&ctx, exports)))
         })?;
-        Ok(Js { state, hooks, exports, watch, context, runtime })
+        Ok(Js { package, state, hooks, exports, watch, context, runtime })
     }
 
     fn run(
@@ -134,13 +137,13 @@ impl Js {
     ) -> Result<Vec<u8>, Fault> {
         self.watch.arm(session, deadline);
         self.state.borrow_mut().lent.open(session);
-        let (state, watch) = (&self.state, &self.watch);
+        let (state, watch, package) = (&self.state, &self.watch, &self.package);
         let (hooks, exports) = (self.hooks.clone(), self.exports.clone());
         let result = self.context.with(|ctx| {
             let hooks = hooks.restore(&ctx).map_err(|e| fault(-7, e.to_string()))?;
             let exports = exports.restore(&ctx).map_err(|e| fault(-7, e.to_string()))?;
             let result = start(&ctx, &hooks, &exports)
-                .and_then(|value| pump(&ctx, state, watch, session, &hooks, value))
+                .and_then(|value| pump(&ctx, Pump { state, watch, package }, session, &hooks, value))
                 .map_err(|f| watch.fault().unwrap_or(f));
             state.borrow_mut().lent.close(&ctx);
             if result.is_err() {
@@ -183,14 +186,14 @@ impl Engine for Js {
     }
 }
 
-fn pump<'js>(
-    ctx: &Ctx<'js>,
-    state: &RefCell<State>,
-    watch: &Watch,
-    session: &mut Session<'_>,
-    hooks: &Object<'js>,
-    value: Value<'js>,
-) -> Result<Vec<u8>, Fault> {
+struct Pump<'a> {
+    state: &'a RefCell<State>,
+    watch: &'a Watch,
+    package: &'a Package,
+}
+
+fn pump<'js>(ctx: &Ctx<'js>, pump: Pump<'_>, session: &mut Session<'_>, hooks: &Object<'js>, value: Value<'js>) -> Result<Vec<u8>, Fault> {
+    let Pump { state, watch, package } = pump;
     let promise = value.into_promise().ok_or_else(|| fault(-7, "the handler did not return a promise"))?;
     let settle: Function = hooks.get("settle").map_err(|e| caught(ctx, e))?;
     let mut outstanding = BTreeSet::new();
@@ -199,7 +202,17 @@ fn pump<'js>(
         if let Some(fault) = watch.fault() {
             return Err(fault);
         }
-        flush(state, session, &mut outstanding);
+        let served = flush(state, session, &mut outstanding, &|| watch.fault(), package);
+        if !served.is_empty() {
+            for (id, result) in served {
+                let value = result.and_then(|json| ctx.json_parse(json).map_err(|e| caught(ctx, e)));
+                match value {
+                    Ok(value) => settle.call::<_, ()>((id as f64, true, value)).map_err(|e| caught(ctx, e))?,
+                    Err(failure) => settle.call::<_, ()>((id as f64, false, reason(ctx, &failure)?)).map_err(|e| caught(ctx, e))?,
+                }
+            }
+            continue;
+        }
         let done = promise.state() != PromiseState::Pending;
         if done && outstanding.is_empty() {
             return finish(ctx, &promise);
@@ -232,8 +245,11 @@ fn finish<'js>(ctx: &Ctx<'js>, promise: &Promise<'js>) -> Result<Vec<u8>, Fault>
     }
 }
 
-fn flush(state: &RefCell<State>, session: &mut Session<'_>, outstanding: &mut BTreeSet<u64>) {
+type Served = Vec<(u64, Result<String, Fault>)>;
+
+fn flush(state: &RefCell<State>, session: &mut Session<'_>, outstanding: &mut BTreeSet<u64>, stop: &services::Stop<'_>, package: &Package) -> Served {
     let outbox = std::mem::take(&mut state.borrow_mut().outbox);
+    let mut served = Vec::new();
     for out in outbox {
         match out {
             Out::Log(level, text) => {
@@ -244,8 +260,18 @@ fn flush(state: &RefCell<State>, session: &mut Session<'_>, outstanding: &mut BT
                     outstanding.insert(id);
                 }
             }
+            Out::Service(id, method, args) => {
+                let read = |name: &str| package.source(name);
+                let mut leases = services::Leases { session, package: &read };
+                let result = serde_json::from_str(&args)
+                    .map_err(|e| fault(-1, format!("{method}: the arguments are not JSON: {e}")))
+                    .and_then(|args| services::call(&method, &args, &mut leases, stop))
+                    .and_then(|value| serde_json::to_string(&value).map_err(|e| fault(-7, e.to_string())));
+                served.push((id, result));
+            }
         }
     }
+    served
 }
 
 fn host<'js>(ctx: &Ctx<'js>, state: &Rc<RefCell<State>>) -> rquickjs::Result<Object<'js>> {
@@ -254,11 +280,17 @@ fn host<'js>(ctx: &Ctx<'js>, state: &Rc<RefCell<State>>) -> rquickjs::Result<Obj
     host.set(
         "send",
         Function::new(ctx.clone(), move |ctx: Ctx<'js>, method: String, args: Value<'js>| -> rquickjs::Result<f64> {
-            let bytes = cbor::encode(&args).map_err(|e| Exception::throw_type(&ctx, &e))?;
-            let mut state = sending.borrow_mut();
-            state.next += 1;
-            let id = state.next;
-            state.outbox.push(Out::Request(id, method, bytes));
+            let id = {
+                let mut state = sending.borrow_mut();
+                state.next += 1;
+                state.next
+            };
+            let out = if services::owns(&method) {
+                Out::Service(id, method, ctx.json_stringify(args)?.map(|text| text.to_string()).transpose()?.unwrap_or_else(|| "null".into()))
+            } else {
+                Out::Request(id, method, cbor::encode(&args).map_err(|e| Exception::throw_type(&ctx, &e))?)
+            };
+            sending.borrow_mut().outbox.push(out);
             Ok(id as f64)
         })?,
     )?;
