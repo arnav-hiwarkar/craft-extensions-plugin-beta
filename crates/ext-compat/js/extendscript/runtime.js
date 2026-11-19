@@ -1,6 +1,7 @@
 import { files, utf8 } from "craft:extendscript/files";
 import { UnitValue } from "craft:extendscript/units";
 import { XML, XMLList } from "craft:extendscript/xml";
+import { decode, isJsxbin } from "craft:extendscript/jsxbin";
 import { scriptui } from "craft:scriptui";
 
 const RealDate = Date;
@@ -31,8 +32,6 @@ const bindable = (name) => {
   }
 };
 
-export const isJsxbin = (text) => /^﻿?\s*@JSXBIN@/.test(String(text));
-
 const message = (error) => (error instanceof Error ? `${error.name}: ${error.message}` : String(error));
 
 const keyOf = (op, args) => `${op} ${JSON.stringify(args, (_, value) => (value instanceof Uint8Array ? `bytes:${value.length}` : value))}`;
@@ -45,7 +44,7 @@ const folderOf = (path) => {
 const pathsAt = (dir) => files({ cwd: () => dir, step: () => ({ ok: false, value: null }) }).normalize;
 
 async function expand(text, path, read, includePaths, depth) {
-  if (isJsxbin(text)) throw new Error(`${path} is a compiled .jsxbin script, which this runtime cannot decode yet; run its .jsx source`);
+  if (isJsxbin(text)) return decode(text, path);
   if (depth > MAX_INCLUDE_DEPTH) throw new Error(`#include nests deeper than ${MAX_INCLUDE_DEPTH} files at ${path}`);
   const resolve = pathsAt(folderOf(path));
   const out = [];
@@ -192,8 +191,7 @@ function environment(io, options, path) {
       const reply = io.step("fs.read", { path: target });
       if (!reply.ok) throw new Error(`$.evalFile cannot read ${target}: ${reply.value && reply.value.message}`);
       const text = typeof reply.value === "string" ? reply.value : utf8.decode(reply.value);
-      if (isJsxbin(text)) throw new Error(`${target} is a compiled .jsxbin script, which this runtime cannot decode yet; run its .jsx source`);
-      return scope.evaluate(text, self);
+      return scope.evaluate(isJsxbin(text) ? decode(text, target) : text, self);
     },
     toString: () => "[object $]",
   };

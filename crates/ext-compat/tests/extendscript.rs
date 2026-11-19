@@ -260,17 +260,6 @@ fn the_value_of_the_last_expression_is_the_result() {
 }
 
 #[test]
-fn a_jsxbin_script_is_refused_with_a_clear_error() {
-    let es = seeded();
-    let result = es.run("@JSXBIN@ES@2.0@MyBbyBn0AB", json!({ "path": "~/tool.jsxbin" }));
-    assert_eq!(result["state"], "done");
-    assert_eq!(
-        result["errors"],
-        json!(["Error: ~/tool.jsxbin is a compiled .jsxbin script, which this runtime cannot decode yet; run its .jsx source"])
-    );
-}
-
-#[test]
 fn a_missing_include_fails_closed() {
     let es = seeded();
     let result = es.run("#include \"nowhere.jsx\"\n$.writeln(1);", json!({ "path": "~/a.jsx" }));
@@ -419,7 +408,7 @@ fn file_dialogs_go_through_fs_pick() {
 #[test]
 fn every_prelude_is_named_for_the_worker() {
     let names: Vec<&str> = PRELUDES.iter().map(|(name, _)| *name).collect();
-    assert_eq!(names, ["extendscript", "extendscript/files", "extendscript/units", "extendscript/xml", "scriptui"]);
+    assert_eq!(names, ["extendscript", "extendscript/files", "extendscript/units", "extendscript/xml", "extendscript/jsxbin", "scriptui"]);
 }
 
 #[test]
