@@ -2,7 +2,6 @@ const STATE = Symbol("ae.state");
 const INDEX = Symbol("ae.index");
 const CHILD = Symbol("ae.child");
 const TOKEN = Symbol("ae.token");
-export const CLOSE = Symbol.for("craft.ae.close");
 const INTEGER = /^(?:0|[1-9]\d*)$/;
 
 export class UnsupportedError extends Error {
@@ -44,119 +43,47 @@ const camel = (text) => {
   return words.map((word, i) => (i === 0 ? word.charAt(0).toLowerCase() : word.charAt(0).toUpperCase()) + word.slice(1)).join("");
 };
 
-class Pending {
-  constructor(step, path) {
-    this.step = step;
-    this.path = path;
-    this.state = "queued";
-    this.value = undefined;
-  }
-}
-
 const pointer = (value, path) => path.split("/").slice(1).reduce((at, key) => (at === null || at === undefined ? undefined : at[key]), value);
 
 function host(io) {
-  const queue = [];
-  const waiting = [];
   const cache = new Map();
   const items = new Map();
   const layers = new Map();
-  let depth = 0;
-  let reshaped = false;
 
   const call = (op, args) => {
     const reply = io.step(op, args);
     if (reply.ok) return reply.value;
-    const error = new Error(`${op === "app.run" ? args.id : op}: ${reply.value && reply.value.message !== undefined ? reply.value.message : "failed"}`);
+    const error = new Error(`${args.id}: ${reply.value && reply.value.message !== undefined ? reply.value.message : "failed"}`);
     error.code = reply.value ? reply.value.code : undefined;
     throw error;
   };
 
-  const flush = () => {
-    if (queue.length === 0) return;
-    const steps = queue.splice(0);
-    const settling = waiting.splice(0);
-    reshaped = false;
-    cache.clear();
-    try {
-      const results = call("app.batch", { steps });
-      for (const pending of settling) {
-        pending.value = pointer(results[pending.step], pending.path);
-        pending.state = "done";
-      }
-    } catch (error) {
-      for (const pending of settling) pending.state = "failed";
-      throw error;
-    }
-  };
-
-  const id = (value) => {
-    if (!(value instanceof Pending)) return value;
-    if (value.state === "queued") flush();
-    if (value.state !== "done") throw new Error("this object was made in an undo group whose edits failed");
-    return value.value;
-  };
-
-  const fill = (value, grouped) => {
-    if (value instanceof Pending) return grouped && value.state === "queued" ? { $step: value.step, path: value.path } : id(value);
-    if (Array.isArray(value)) return value.map((entry) => fill(entry, grouped));
-    if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, fill(entry, grouped)]));
-    return value;
-  };
-
   const self = {
-    id,
-    edit(command, args, how = {}) {
-      if (depth > 0) {
-        queue.push({ op: "app.run", args: { id: command, args: fill(args, true) } });
-        if (how.reshapes !== false) reshaped = true;
-        if (how.result === undefined) return null;
-        const pending = new Pending(queue.length - 1, how.result);
-        waiting.push(pending);
-        return pending;
-      }
-      const value = call("app.run", { id: command, args: fill(args, false) });
+    edit(command, args, result) {
       cache.clear();
-      return how.result === undefined ? value : pointer(value, how.result);
+      const value = call("app.run", { id: command, args });
+      return result === undefined ? value : pointer(value, result);
     },
-    read(command, args, shape = false) {
-      if (queue.length > 0 && (!shape || reshaped)) flush();
-      const filled = fill(args, false);
-      const key = JSON.stringify([command, filled]);
-      if (!cache.has(key)) cache.set(key, call("app.run", { id: command, args: filled }));
+    read(command, args) {
+      const key = JSON.stringify([command, args]);
+      if (!cache.has(key)) cache.set(key, call("app.run", { id: command, args }));
       return cache.get(key);
     },
-    begin() {
-      depth++;
+    summary() {
+      return self.read("project.summary", {});
     },
-    end() {
-      if (depth === 0) return;
-      depth--;
-      if (depth === 0) flush();
-    },
-    close() {
-      depth = 0;
-      flush();
-    },
-    summary(shape = true) {
-      return self.read("project.summary", {}, shape);
-    },
-    item(ref, Kind) {
-      if (ref instanceof Pending && ref.state === "queued") return make(Kind, { h: self, id: ref });
-      const known = id(ref);
+    item(known, Kind) {
       if (!items.has(known)) {
-        const info = self.summary().items.find((entry) => entry.id === known);
+        const info = Kind ? null : self.summary().items.find((entry) => entry.id === known);
         if (!info && !Kind) throw new Error(`project item ${known} no longer exists`);
         items.set(known, make(Kind ?? itemKind(info.type), { h: self, id: known }));
       }
       return items.get(known);
     },
-    layer(comp, ref, Kind) {
-      if (ref instanceof Pending && ref.state === "queued") return make(Kind, { h: self, comp, id: ref });
-      const known = id(ref);
+    layer(comp, known, Kind) {
       const key = `${comp.id}:${known}`;
       if (!layers.has(key)) {
-        const entry = comp[STATE].info(true).layers.find((layer) => layer.id === known);
+        const entry = Kind ? null : comp[STATE].info().layers.find((layer) => layer.id === known);
         if (!entry && !Kind) throw new Error(`layer ${known} no longer exists`);
         layers.set(key, make(Kind ?? layerKind(entry.type), { h: self, comp, id: known }));
       }
@@ -203,17 +130,9 @@ class Application extends Base {
     return false;
   }
 
-  beginUndoGroup() {
-    this[STATE].h.begin();
-  }
+  beginUndoGroup() {}
 
-  endUndoGroup() {
-    this[STATE].h.end();
-  }
-
-  [CLOSE]() {
-    this[STATE].h.close();
-  }
+  endUndoGroup() {}
 }
 
 class Project extends Base {
@@ -231,7 +150,7 @@ class Project extends Base {
 
   get activeItem() {
     const { h } = this[STATE];
-    const active = h.summary(false).activeComp;
+    const active = h.summary().activeComp;
     return active === null || active === undefined ? null : h.item(active);
   }
 
@@ -249,8 +168,7 @@ class ItemCollection extends Base {
     const { h, folder } = this[STATE];
     const all = h.summary().items;
     if (folder === undefined) return all;
-    const parent = h.id(folder);
-    return all.filter((entry) => (entry.parent ?? null) === parent);
+    return all.filter((entry) => (entry.parent ?? null) === folder);
   }
 
   get length() {
@@ -263,23 +181,23 @@ class ItemCollection extends Base {
     return this[STATE].h.item(list[index - 1].id);
   }
 
-  place(ref, Kind) {
+  place(known, Kind) {
     const { h, folder } = this[STATE];
-    if (folder !== undefined && folder !== null) h.edit("project.move", { items: [ref], folder });
-    return h.item(ref, Kind);
+    if (folder !== undefined && folder !== null) h.edit("project.move", { items: [known], folder });
+    return h.item(known, Kind);
   }
 
   addComp(name, width, height, pixelAspect, duration, frameRate) {
-    const ref = this[STATE].h.edit(
+    const known = this[STATE].h.edit(
       "comp.new",
       { name: String(name), width: Math.round(Number(width)), height: Math.round(Number(height)), pixelAspect: Number(pixelAspect), duration: Number(duration), frameRate: Number(frameRate), open: false },
-      { result: "/comp" },
+      "/comp",
     );
-    return this.place(ref, CompItem);
+    return this.place(known, CompItem);
   }
 
   addFolder(name) {
-    return this.place(this[STATE].h.edit("project.newFolder", { name: String(name) }, { result: "/folder" }), FolderItem);
+    return this.place(this[STATE].h.edit("project.newFolder", { name: String(name) }, "/folder"), FolderItem);
   }
 }
 
@@ -287,13 +205,12 @@ const itemKind = (type) => (type === "Composition" ? CompItem : type === "Folder
 
 class Item extends Base {
   get id() {
-    return this[STATE].h.id(this[STATE].id);
+    return this[STATE].id;
   }
 
-  info(shape = false) {
-    const { h } = this[STATE];
+  info() {
     const known = this.id;
-    const found = h.summary(shape).items.find((entry) => entry.id === known);
+    const found = this[STATE].h.summary().items.find((entry) => entry.id === known);
     if (!found) throw new Error(`project item ${known} no longer exists`);
     return found;
   }
@@ -303,21 +220,26 @@ class Item extends Base {
   }
 
   set name(value) {
-    this[STATE].h.edit("project.rename", { item: this[STATE].id, name: String(value) });
+    this[STATE].h.edit("project.rename", { item: this.id, name: String(value) });
   }
 
   get typeName() {
-    const type = this.info(true).type;
+    const type = this.info().type;
     return type === "Composition" || type === "Folder" ? type : "Footage";
   }
 
   get parentFolder() {
-    const parent = this.info(true).parent;
+    const parent = this.info().parent;
     return parent === null || parent === undefined ? make(FolderItem, { h: this[STATE].h, id: null }) : this[STATE].h.item(parent, FolderItem);
   }
 
+  set parentFolder(folder) {
+    if (!(folder instanceof FolderItem)) throw new TypeError("Item.parentFolder must be a FolderItem");
+    this[STATE].h.edit("project.move", { items: [this.id], folder: folder[STATE].id });
+  }
+
   remove() {
-    this[STATE].h.edit("project.delete", { items: [this[STATE].id] });
+    this[STATE].h.edit("project.delete", { items: [this.id] });
   }
 }
 
@@ -362,7 +284,7 @@ class FootageItem extends AVItem {}
 class CompItem extends AVItem {
   constructor(token, state) {
     const comp = super(token, state);
-    state.info = (shape = false) => state.h.read("comp.info", { comp: state.id }, shape);
+    state.info = () => state.h.read("comp.info", { comp: state.id });
     return comp;
   }
 
@@ -396,7 +318,7 @@ class CompItem extends AVItem {
 
   set workAreaStart(value) {
     const [start, end] = this[STATE].info().workArea;
-    this[STATE].h.edit("comp.workArea", { comp: this[STATE].id, start: Number(value), end: Number(value) + end - start }, { reshapes: false });
+    this[STATE].h.edit("comp.workArea", { comp: this.id, start: Number(value), end: Number(value) + end - start });
   }
 
   get workAreaDuration() {
@@ -406,11 +328,11 @@ class CompItem extends AVItem {
 
   set workAreaDuration(value) {
     const start = this[STATE].info().workArea[0];
-    this[STATE].h.edit("comp.workArea", { comp: this[STATE].id, start, end: start + Number(value) }, { reshapes: false });
+    this[STATE].h.edit("comp.workArea", { comp: this.id, start, end: start + Number(value) });
   }
 
   get numLayers() {
-    return this[STATE].info(true).layers.length;
+    return this[STATE].info().layers.length;
   }
 
   get layers() {
@@ -419,8 +341,15 @@ class CompItem extends AVItem {
 
   layer(key) {
     if (typeof key === "number") return this.layers[INDEX](key);
-    const found = this[STATE].info(true).layers.find((entry) => entry.name === String(key));
+    const found = this[STATE].info().layers.find((entry) => entry.name === String(key));
     return found ? this[STATE].h.layer(this, found.id) : null;
+  }
+
+  get selectedLayers() {
+    const { h } = this[STATE];
+    const summary = h.summary();
+    if (summary.activeComp !== this.id) return [];
+    return (summary.selectedLayers ?? []).map((known) => h.layer(this, known));
   }
 
   get markerProperty() {
@@ -437,16 +366,16 @@ class LayerCollection extends Base {
 
   [INDEX](index) {
     const { h, comp } = this[STATE];
-    const list = comp[STATE].info(true).layers;
+    const list = comp[STATE].info().layers;
     if (!(index >= 1 && index <= list.length)) throw outOfRange("LayerCollection", index, list.length);
     return h.layer(comp, list[index - 1].id);
   }
 
   created(command, args, Kind, duration) {
     const { h, comp } = this[STATE];
-    const ref = h.edit(command, { comp: comp[STATE].id, ...args }, { result: "/layer" });
-    if (duration !== undefined && duration !== null) h.edit("layer.timing", { comp: comp[STATE].id, layers: [ref], out: Number(duration) });
-    return h.layer(comp, ref, Kind);
+    const known = h.edit(command, { comp: comp.id, ...args }, "/layer");
+    if (duration !== undefined && duration !== null) h.edit("layer.timing", { comp: comp.id, layers: [known], out: Number(duration) });
+    return h.layer(comp, known, Kind);
   }
 
   addSolid(color, name, width, height, pixelAspect, duration) {
@@ -466,9 +395,19 @@ class LayerCollection extends Base {
     return this.created("layer.newText", { text: text === undefined ? "" : String(text) }, TextLayer);
   }
 
+  addShape() {
+    return this.created("layer.newShape", { kind: "none" }, ShapeLayer);
+  }
+
+  addCamera(name, centerPoint) {
+    const args = { name: String(name) };
+    if (centerPoint !== undefined) args.poi = [Number(centerPoint[0]), Number(centerPoint[1]), 0];
+    return this.created("layer.newCamera", args, CameraLayer);
+  }
+
   add(item, duration) {
     if (!(item instanceof AVItem)) throw new TypeError("LayerCollection.add needs a CompItem or FootageItem");
-    return this.created("layer.addItem", { item: item[STATE].id, time: 0 }, AVLayer, duration);
+    return this.created("layer.addItem", { item: item.id, time: 0 }, AVLayer, duration);
   }
 }
 
@@ -483,31 +422,30 @@ const locate = (tree, path) => {
 
 class Layer extends Base {
   args(extra) {
-    return { comp: this[STATE].comp[STATE].id, layer: this[STATE].id, ...extra };
+    return { comp: this[STATE].comp.id, layer: this.id, ...extra };
   }
 
   many(extra) {
-    return { comp: this[STATE].comp[STATE].id, layers: [this[STATE].id], ...extra };
+    return { comp: this[STATE].comp.id, layers: [this.id], ...extra };
   }
 
-  entry(shape = false) {
-    const { h, comp } = this[STATE];
-    const known = h.id(this[STATE].id);
-    const found = comp[STATE].info(shape).layers.find((layer) => layer.id === known);
+  entry() {
+    const known = this.id;
+    const found = this[STATE].comp[STATE].info().layers.find((layer) => layer.id === known);
     if (!found) throw new Error(`layer ${known} no longer exists`);
     return found;
   }
 
-  tree(shape) {
-    return this[STATE].h.read("layer.tree", this.args(), shape).properties;
+  tree() {
+    return this[STATE].h.read("layer.tree", this.args()).properties;
   }
 
   get id() {
-    return this[STATE].h.id(this[STATE].id);
+    return this[STATE].id;
   }
 
   get index() {
-    return this.entry(true).index;
+    return this.entry().index;
   }
 
   get name() {
@@ -523,7 +461,7 @@ class Layer extends Base {
   }
 
   set inPoint(value) {
-    this[STATE].h.edit("layer.timing", this.many({ in: Number(value) }), { reshapes: false });
+    this[STATE].h.edit("layer.timing", this.many({ in: Number(value) }));
   }
 
   get outPoint() {
@@ -531,7 +469,7 @@ class Layer extends Base {
   }
 
   set outPoint(value) {
-    this[STATE].h.edit("layer.timing", this.many({ out: Number(value) }), { reshapes: false });
+    this[STATE].h.edit("layer.timing", this.many({ out: Number(value) }));
   }
 
   get startTime() {
@@ -539,17 +477,17 @@ class Layer extends Base {
   }
 
   set startTime(value) {
-    this[STATE].h.edit("layer.timing", this.many({ start: Number(value) }), { reshapes: false });
+    this[STATE].h.edit("layer.timing", this.many({ start: Number(value) }));
   }
 
   get parent() {
-    const parent = this.entry(true).parent;
+    const parent = this.entry().parent;
     return parent === null || parent === undefined ? null : this[STATE].h.layer(this[STATE].comp, parent);
   }
 
   set parent(layer) {
     if (layer !== null && !(layer instanceof Layer)) throw new TypeError("Layer.parent must be a layer or null");
-    this[STATE].h.edit("layer.setParent", this.many({ parent: layer === null ? null : layer[STATE].id }));
+    this[STATE].h.edit("layer.setParent", this.many({ parent: layer === null ? null : layer.id }));
   }
 
   get containingComp() {
@@ -557,7 +495,7 @@ class Layer extends Base {
   }
 
   get nullLayer() {
-    return this.entry(true).type === "Null";
+    return this.entry().type === "Null";
   }
 
   get marker() {
@@ -605,9 +543,9 @@ class CameraLayer extends Layer {}
 class LightLayer extends Layer {}
 
 class PropertyBase extends Base {
-  node(shape = true) {
+  node() {
     const { layer, path } = this[STATE];
-    const found = locate(layer.tree(shape), path);
+    const found = locate(layer.tree(), path);
     if (!found) throw new Error(`property ${path} no longer exists on layer ${layer.id}`);
     return found;
   }
@@ -655,29 +593,130 @@ class PropertyGroup extends PropertyBase {
     const found = (this.node().children ?? []).find((child) => camel(child.name) === key);
     return found ? this.wrap(found) : null;
   }
+
+  addProperty(name) {
+    const { h, layer, path } = this[STATE];
+    if (path !== "effects") throw new UnsupportedError(`PropertyGroup.addProperty on ${this.name}`);
+    return make(PropertyGroup, { h, layer, path: h.edit("effect.apply", layer.many({ effect: String(name) }), "/paths/0") });
+  }
 }
 
+export class TextDocument {
+  constructor(text) {
+    this.text = text === undefined ? "" : String(text);
+    return guard(this);
+  }
+
+  toString() {
+    return this.text;
+  }
+}
+
+const number = (value, what) => {
+  const found = Number(value);
+  if (typeof value === "boolean" || Array.isArray(value) || Number.isNaN(found)) throw new TypeError(`${what} must be a number`);
+  return found;
+};
+
+const DIMENSIONS = { vec2: 2, vec3: 3 };
+
 class Property extends PropertyBase {
+  sample(extra) {
+    return this[STATE].h.read("prop.get", this.args(extra));
+  }
+
+  composition() {
+    return this[STATE].layer[STATE].comp;
+  }
+
+  unsupported(type, member) {
+    return new UnsupportedError(`Property.${member} on a ${type} property`);
+  }
+
+  fromEngine(raw, info, member) {
+    switch (info.type) {
+      case "scalar":
+      case "bool":
+      case "string":
+        return raw;
+      case "vec2":
+      case "vec3":
+      case "color":
+        return raw.slice();
+      case "enum":
+        return raw + 1;
+      case "text":
+        return new TextDocument(raw);
+      case "layer": {
+        if (raw === null || raw === undefined) return 0;
+        const found = this.composition()[STATE].info().layers.find((entry) => entry.id === raw);
+        return found ? found.index : 0;
+      }
+      default:
+        throw this.unsupported(info.type, member);
+    }
+  }
+
+  toEngine(value, info, member) {
+    switch (info.type) {
+      case "scalar":
+        return number(value, `${this.name} value`);
+      case "bool":
+        return typeof value === "boolean" ? value : number(value, `${this.name} value`) !== 0;
+      case "string":
+        return String(value);
+      case "vec2":
+      case "vec3": {
+        const size = DIMENSIONS[info.type];
+        if (!Array.isArray(value)) throw new TypeError(`${this.name} value must be an array of ${size} numbers`);
+        if (value.length !== size && !(size === 3 && value.length === 2)) throw new RangeError(`${this.name} value must have ${size} dimensions, not ${value.length}`);
+        return Array.from({ length: size }, (_, i) => (i < value.length ? number(value[i], `${this.name} value`) : 0));
+      }
+      case "color": {
+        if (!Array.isArray(value) || value.length < 3 || value.length > 4) throw new TypeError(`${this.name} value must be an array of 3 or 4 numbers`);
+        const parts = value.map((part) => number(part, `${this.name} value`));
+        return parts.length === 3 ? [...parts, 1] : parts;
+      }
+      case "enum": {
+        const choice = number(value, `${this.name} value`);
+        const count = (info.options ?? []).length;
+        if (!(Number.isInteger(choice) && choice >= 1 && choice <= count)) throw new RangeError(`${this.name} value ${choice} is out of range 1..${count}`);
+        return choice - 1;
+      }
+      case "text":
+        return value instanceof TextDocument ? value.text : String(value);
+      case "layer": {
+        if (value instanceof Layer) return value.id;
+        const index = number(value, `${this.name} value`);
+        return index === 0 ? null : this.composition().layer(index).id;
+      }
+      default:
+        throw this.unsupported(info.type, member);
+    }
+  }
+
   get value() {
-    const read = this[STATE].h.read("prop.get", this.args());
-    return read.evaluated ?? read.value;
+    const info = this.sample();
+    return this.fromEngine(info.evaluated ?? info.value, info, "value");
   }
 
   valueAtTime(time, preExpression) {
-    const read = this[STATE].h.read("prop.get", this.args({ time: Number(time) }));
-    return preExpression ? read.value : (read.evaluated ?? read.value);
+    const info = this.sample({ time: Number(time) });
+    return this.fromEngine(preExpression ? info.value : (info.evaluated ?? info.value), info, "valueAtTime");
   }
 
   setValue(value) {
-    this[STATE].h.edit("prop.set", this.args({ value }), { reshapes: false });
+    const info = this.sample();
+    this[STATE].h.edit("prop.set", this.args({ value: this.toEngine(value, info, "setValue") }));
   }
 
   setValueAtTime(time, value) {
-    this[STATE].h.edit("prop.addKey", this.args({ time: Number(time), timeBase: "comp", value }), { reshapes: false });
+    const info = this.sample();
+    this[STATE].h.edit("prop.addKey", this.args({ time: Number(time), timeBase: "comp", value: this.toEngine(value, info, "setValueAtTime") }));
   }
 
   keys() {
-    return this.node(false).keys ?? [];
+    return this.node().keys ?? [];
   }
 
   key(index) {
@@ -695,12 +734,12 @@ class Property extends PropertyBase {
   }
 
   keyValue(index) {
-    return this.key(index).value;
+    return this.fromEngine(this.key(index).value, this.node(), "keyValue");
   }
 
   addKey(time) {
     const at = Number(time);
-    this[STATE].h.edit("prop.addKey", this.args({ time: at, timeBase: "comp" }), { reshapes: false });
+    this[STATE].h.edit("prop.addKey", this.args({ time: at, timeBase: "comp" }));
     const layer = this[STATE].layer;
     return this.keys().findIndex((key) => Math.abs(layer.compTime(key.time) - at) < 1e-6) + 1;
   }
@@ -708,7 +747,7 @@ class Property extends PropertyBase {
   removeKey(index) {
     this.key(index);
     const { h, layer } = this[STATE];
-    h.edit("keys.delete", { comp: layer[STATE].comp[STATE].id, __keys: [{ layer: layer[STATE].id, prop: this.node().uid, index: index - 1 }] }, { reshapes: false });
+    h.edit("keys.delete", { comp: this.composition().id, __keys: [{ layer: layer.id, prop: this.node().uid, index: index - 1 }] });
   }
 
   get isTimeVarying() {
@@ -720,11 +759,11 @@ class Property extends PropertyBase {
   }
 
   get expression() {
-    return this.node(false).expression ?? "";
+    return this.node().expression ?? "";
   }
 
   set expression(text) {
-    this[STATE].h.edit("prop.setExpression", this.args({ expression: String(text) }), { reshapes: false });
+    this[STATE].h.edit("prop.setExpression", this.args({ expression: String(text) }));
   }
 
   get expressionEnabled() {
@@ -732,7 +771,7 @@ class Property extends PropertyBase {
   }
 
   set expressionEnabled(value) {
-    this[STATE].h.edit("prop.setExpression", this.args({ enabled: Boolean(value) }), { reshapes: false });
+    this[STATE].h.edit("prop.setExpression", this.args({ enabled: Boolean(value) }));
   }
 }
 
@@ -755,7 +794,7 @@ export class MarkerValue {
 class MarkerProperty extends Base {
   args(extra) {
     const { comp, layer } = this[STATE];
-    return { comp: comp[STATE].id, ...(layer ? { layer: layer[STATE].id } : {}), ...extra };
+    return { comp: comp.id, ...(layer ? { layer: layer.id } : {}), ...extra };
   }
 
   list() {
@@ -799,13 +838,12 @@ class MarkerProperty extends Base {
     this[STATE].h.edit(
       "markers.set",
       this.args({ time: at, duration: Number(value.duration), comment: value.comment, chapter: value.chapter, url: value.url, frameTarget: value.frameTarget, ...where }),
-      { reshapes: false },
     );
   }
 
   removeKey(index) {
     this.at(index);
-    this[STATE].h.edit("markers.delete", this.args({ index: index - 1 }), { reshapes: false });
+    this[STATE].h.edit("markers.delete", this.args({ index: index - 1 }));
   }
 }
 
@@ -831,11 +869,11 @@ class RenderQueue extends Base {
   }
 
   render() {
-    this[STATE].h.edit("renderQueue.render", { wait: true }, { reshapes: false });
+    this[STATE].h.edit("renderQueue.render", { wait: true });
   }
 
   stopRendering() {
-    this[STATE].h.edit("renderQueue.stop", {}, { reshapes: false });
+    this[STATE].h.edit("renderQueue.stop", {});
   }
 }
 
@@ -854,7 +892,7 @@ class RenderQueueItemCollection extends Base {
     if (!(comp instanceof CompItem)) throw new TypeError("RenderQueue.items.add needs a CompItem");
     const { h, queue } = this[STATE];
     const before = new Set(queue.list().map((entry) => entry.id));
-    h.edit("renderQueue.add", { comp: comp[STATE].id });
+    h.edit("renderQueue.add", { comp: comp.id });
     const added = queue.list().find((entry) => !before.has(entry.id));
     if (!added) throw new Error("renderQueue.add did not add an item");
     return make(RenderQueueItem, { h, id: added.id });
@@ -878,7 +916,7 @@ class RenderQueueItem extends Base {
   }
 
   set render(value) {
-    this[STATE].h.edit("renderQueue.setRender", { item: this[STATE].id, render: Boolean(value) }, { reshapes: false });
+    this[STATE].h.edit("renderQueue.setRender", { item: this[STATE].id, render: Boolean(value) });
   }
 
   remove() {
@@ -904,6 +942,7 @@ export function dom(io) {
     PropertyGroup,
     Property,
     MarkerValue,
+    TextDocument,
     UnsupportedError,
   };
 }
