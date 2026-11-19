@@ -1,0 +1,12 @@
+{
+  "name": "Rename Layers",
+  "id": "1001001",
+  "api": "1.0.0",
+  "main": "code.js",
+  "editorType": ["figma"],
+  "menu": [
+    { "name": "Number selected layers", "command": "number" },
+    { "separator": true },
+    { "name": "Lowercase every layer", "command": "lowercase" }
+  ]
+}

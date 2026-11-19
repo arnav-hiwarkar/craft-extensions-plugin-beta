@@ -25,9 +25,11 @@ fn main() {
     }
     let result = if args.first().is_some_and(|s| s == "catalogue") {
         craft_ext_cli::catalogue::run(&args[1..])
+    } else if args.first().is_some_and(|s| s == "figma") {
+        craft_ext_compat_figma::cli(&args[1..]).map_err(|e| Usage(e).into())
     } else if args.is_empty() || args[0] == "--help" {
         Ok(serde_json::json!(
-            "craft-ext plugin --app <id> … | new | build | check | test | pack | dev | catalogue <check|build|sign|keygen>; use <command> --help"
+            "craft-ext plugin --app <id> … | new | build | check | test | pack | dev | catalogue <check|build|sign|keygen> | figma convert <figma-folder> <out>; use <command> --help"
         ))
     } else {
         craft_ext_cli::author::run(&args)

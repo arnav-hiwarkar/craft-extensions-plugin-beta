@@ -523,6 +523,7 @@ dependencies = [
 name = "craft-ext-cli"
 version = "0.1.0"
 dependencies = [
+ "craft-ext-compat-figma",
  "craft-ext-core",
  "craft-ext-gpu",
  "craft-ext-host",
@@ -549,6 +550,18 @@ dependencies = [
  "craft-ext-core",
  "rquickjs",
  "serde_json",
+]
+
+[[package]]
+name = "craft-ext-compat-figma"
+version = "0.1.0"
+dependencies = [
+ "craft-ext-compat",
+ "craft-ext-core",
+ "rquickjs",
+ "serde_json",
+ "tempfile",
+ "toml 1.2.1+spec-1.1.0",
 ]
 
 [[package]]

@@ -1,0 +1,10 @@
+{
+  "name": "Swap Colours",
+  "id": "1001003",
+  "api": "1.0.0",
+  "main": "code.js",
+  "menu": [
+    { "name": "Swap red for blue", "command": "swap" },
+    { "name": "Styles", "menu": [{ "name": "Make a style from the selection", "command": "make-style" }] }
+  ]
+}

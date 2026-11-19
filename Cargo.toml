@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ext-cli", "crates/ext-ui", "crates/ext-core", "crates/ext-host", "crates/ext-manager", "crates/ext-store", "crates/guest", "crates/ext-kernels", "crates/native-sdk", "crates/ext-ipc", "crates/ext-worker", "crates/ext-runtime", "crates/ext-gpu", "crates/ext-compat", "crates/pshost", "crates/aehost", "xtask"]
+members = ["crates/ext-cli", "crates/ext-ui", "crates/ext-core", "crates/ext-host", "crates/ext-manager", "crates/ext-store", "crates/guest", "crates/ext-kernels", "crates/native-sdk", "crates/ext-ipc", "crates/ext-worker", "crates/ext-runtime", "crates/ext-gpu", "crates/ext-compat", "crates/ext-compat-figma", "crates/pshost", "crates/aehost", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,6 +16,7 @@ craft-ext-ipc = { path = "crates/ext-ipc" }
 craft-ext-runtime = { path = "crates/ext-runtime" }
 craft-ext-gpu = { path = "crates/ext-gpu" }
 craft-ext-compat = { path = "crates/ext-compat" }
+craft-ext-compat-figma = { path = "crates/ext-compat-figma" }
 craft-ext-store = { path = "crates/ext-store" }
 craft-media = { path = "../craft-libs/crates/media", default-features = false, features = ["isobmff"] }
 postcard = { version = "1.1", default-features = false, features = ["use-std"] }

@@ -1,0 +1,17 @@
+<h2>Rectangle Maker</h2>
+<p>Count: <input id="count" value="5"></p>
+<button id="create">Create</button>
+<button id="cancel">Cancel</button>
+<script>
+  onmessage = (event) => {
+    const msg = event.data.pluginMessage;
+    if (msg.type === "init") document.getElementById("count").value = msg.count;
+  };
+  document.getElementById("create").onclick = () => {
+    const count = parseInt(document.getElementById("count").value, 10);
+    parent.postMessage({ pluginMessage: { type: "create", count } }, "*");
+  };
+  document.getElementById("cancel").onclick = () => {
+    parent.postMessage({ pluginMessage: { type: "cancel" } }, "*");
+  };
+</script>

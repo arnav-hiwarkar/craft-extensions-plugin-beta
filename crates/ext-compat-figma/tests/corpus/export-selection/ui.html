@@ -1,0 +1,19 @@
+<html>
+  <head><title>Export</title></head>
+  <body>
+    <script>
+      onmessage = (event) => {
+        const { type, files } = event.data.pluginMessage;
+        if (type !== "files") return;
+        for (const file of files) {
+          const blob = file.bytes ? new Blob([new Uint8Array(file.bytes)]) : new Blob([file.text]);
+          const link = document.createElement("a");
+          link.href = URL.createObjectURL(blob);
+          link.download = file.name;
+          link.click();
+        }
+        parent.postMessage({ pluginMessage: { type: "saved", count: files.length } }, "*");
+      };
+    </script>
+  </body>
+</html>

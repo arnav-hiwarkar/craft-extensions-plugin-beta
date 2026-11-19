@@ -1,0 +1,7 @@
+{
+  "name": "Create Shapes",
+  "id": "1001002",
+  "api": "1.0.0",
+  "main": "code.js",
+  "editorType": ["figma", "figjam"]
+}
