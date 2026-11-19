@@ -1,4 +1,4 @@
-import { plan, UnsupportedError } from "craft:ps/descriptors";
+import { plan, settable, UnsupportedError } from "craft:ps/descriptors";
 
 const host = () => globalThis.craft;
 
@@ -16,7 +16,8 @@ const guard = (what, object) =>
       throw new UnsupportedError(`${what}.${key}`);
     },
     set(target, key, value) {
-      return Reflect.set(target, key, value, target);
+      if (typeof key === "symbol" || settable(target, key)) return Reflect.set(target, key, value, target);
+      throw new UnsupportedError(`${what}.${key}`, key in target ? "cannot be set" : "is not supported");
     },
   });
 

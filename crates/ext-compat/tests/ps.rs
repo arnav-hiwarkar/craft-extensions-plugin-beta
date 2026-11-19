@@ -8,7 +8,7 @@ use craft_ext_runtime::gate::{self, Activity, Call, Caller, Cx, Grants, Service}
 use craft_ext_runtime::host::{AppEvent, AppHost, Command, HookPoint, OpError, OpKind, OpSpec, PixelRegion, SurfaceChange};
 use rquickjs::loader::{BuiltinLoader, BuiltinResolver};
 use rquickjs::{Context, Function, Module, Runtime};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -48,6 +48,7 @@ struct Doc {
     active: u64,
     channels: Vec<String>,
     selection: Option<[i64; 4]>,
+    dirty: bool,
 }
 
 struct PhotoCraft {
@@ -92,7 +93,17 @@ impl PhotoCraft {
     fn open(&mut self, name: &str, width: u64, height: u64) {
         let (id, layer) = (self.fresh(), self.fresh());
         let background = Layer { id: layer, name: "Background".into(), visible: true, opacity: 100.0, bounds: [0, 0, width as i64, height as i64] };
-        self.docs.push(Doc { id, name: name.into(), width, height, layers: vec![background], active: layer, channels: Vec::new(), selection: None });
+        self.docs.push(Doc {
+            id,
+            name: name.into(),
+            width,
+            height,
+            layers: vec![background],
+            active: layer,
+            channels: Vec::new(),
+            selection: None,
+            dirty: false,
+        });
         self.active = self.docs.len() - 1;
     }
 
@@ -181,8 +192,10 @@ impl PhotoCraft {
                 Ok(Value::Null)
             }
             "file.close" => {
-                if args["save"] != "discard" {
-                    return Err(invalid("the document has unsaved changes; save it or explicitly discard them"));
+                match args["save"].as_str() {
+                    Some("ask") if self.doc()?.dirty => return Err(invalid("the document has unsaved changes; save it or explicitly discard them")),
+                    Some("ask" | "discard") => {}
+                    _ => return Err(invalid("`save` must be ask or discard")),
                 }
                 self.docs.remove(self.active);
                 self.active = 0;
@@ -285,6 +298,9 @@ impl AppHost for PhotoCraft {
 
     fn run(&mut self, id: &str, args: Value) -> Result<Value, OpError> {
         let value = self.edit(id, &args)?;
+        if !matches!(id, "file.new" | "file.close" | "document.activate") {
+            self.doc()?.dirty = true;
+        }
         self.edits.push((id.to_owned(), args));
         Ok(value)
     }
@@ -731,9 +747,54 @@ fn unsupported_members_and_unmodal_edits_fail_with_named_errors() {
     assert_eq!(outside, json!({ "error": "Error: batchPlay changes the document, so it must run inside core.executeAsModal" }));
     let unknown = ps.uxp("return require('photoshop').imaging.encodeImageData({});");
     assert_eq!(unknown, json!({ "error": "UnsupportedError: imaging.encodeImageData is not supported in PhotoCraft's Photoshop DOM" }));
+    let fill = ps.uxp(
+        "const { app, core } = require('photoshop'); return core.executeAsModal(async () => { app.activeDocument.layers[0].fillOpacity = 50; });",
+    );
+    assert_eq!(fill, json!({ "error": "UnsupportedError: Layer.fillOpacity is not supported in PhotoCraft's Photoshop DOM" }));
+    let id = ps.uxp("const { app } = require('photoshop'); app.activeDocument.id = 9;");
+    assert_eq!(id, json!({ "error": "UnsupportedError: Document.id cannot be set in PhotoCraft's Photoshop DOM" }));
     let module = ps.uxp("return require('os');");
     assert_eq!(module, json!({ "error": "UnsupportedError: require('os') is not available in PhotoCraft's Photoshop DOM" }));
     assert_eq!(ps.edits(), Vec::<(String, Value)>::new());
+}
+
+#[test]
+fn closing_a_changed_document_never_discards_it_unless_told_to() {
+    let ps = Ps::standard(64, 64);
+    let unsaved = "the document has unsaved changes; save it or explicitly discard them";
+    let jsx = ps.jsx("app.activeDocument.artLayers.add(); app.activeDocument.close(SaveOptions.SAVECHANGES);");
+    assert_eq!(jsx["errors"], json!(["UnsupportedError: saving a document while closing it is not supported in PhotoCraft's Photoshop DOM"]));
+    let jsx = ps.jsx("app.activeDocument.close();");
+    assert_eq!(jsx["errors"].as_array().unwrap().len(), 1, "{jsx}");
+    assert!(jsx["errors"][0].as_str().unwrap().ends_with(unsaved), "{jsx}");
+    let played =
+        ps.uxp("const { core, action } = require('photoshop'); return core.executeAsModal(() => action.batchPlay([{ _obj: 'close' }], {}));");
+    assert!(played["error"].as_str().unwrap().ends_with(unsaved), "{played}");
+    let asked = ps.uxp("const { core, action } = require('photoshop'); return core.executeAsModal(() => action.batchPlay([{ _obj: 'close', saving: { _enum: 'yesNo', _value: 'maybe' } }], {}));");
+    assert_eq!(asked, json!({ "error": "UnsupportedError: closing a document with saving maybe is not supported in PhotoCraft's Photoshop DOM" }));
+    assert_eq!(ps.world.borrow().app.docs.len(), 1);
+    let jsx = ps.jsx("app.activeDocument.close(SaveOptions.DONOTSAVECHANGES); app.documents.length;");
+    assert_eq!(jsx["errors"], json!([]), "{jsx}");
+    assert_eq!(ps.world.borrow().app.docs.len(), 0);
+    let closes: Vec<Value> = ps.edits().into_iter().filter(|(id, _)| id == "file.close").map(|(_, args)| args).collect();
+    assert_eq!(closes, [json!({ "save": "discard" })]);
+    let clean = Ps::standard(64, 64);
+    let jsx = clean.jsx("app.activeDocument.close();");
+    assert_eq!(jsx["errors"], json!([]), "{jsx}");
+    assert_eq!(clean.edits(), [("file.close".to_owned(), json!({ "save": "ask" }))]);
+}
+
+#[test]
+fn uxp_storage_with_a_write_only_grant_never_overwrites_a_file_it_cannot_read() {
+    let ps = Ps::new(64, 64, &["files.write:picked"]);
+    ps.world.borrow_mut().files.insert("/Users/me/Exports/notes.txt".into(), b"keep".to_vec());
+    let appended =
+        ps.uxp("const { storage } = require('uxp'); return new storage.File('/Users/me/Exports/notes.txt').write(' more', { append: true });");
+    assert_eq!(appended["error"].as_str().unwrap().split(": ").take(2).collect::<Vec<_>>(), ["Error", "fs.read"], "{appended}");
+    let created = ps
+        .uxp("const { storage } = require('uxp'); const folder = await storage.localFileSystem.getFolder(); return folder.createFile('notes.txt');");
+    assert_eq!(created["error"].as_str().unwrap().split(": ").take(2).collect::<Vec<_>>(), ["Error", "fs.stat"], "{created}");
+    assert_eq!(ps.world.borrow().files["/Users/me/Exports/notes.txt"], b"keep");
 }
 
 #[test]

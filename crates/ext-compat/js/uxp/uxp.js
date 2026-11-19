@@ -4,6 +4,13 @@ import { utf8 } from "craft:extendscript/files";
 
 const host = () => globalThis.craft;
 
+const NOT_FOUND = -3;
+
+const unless = (fallback) => (error) => {
+  if (error.code === NOT_FOUND) return fallback;
+  throw error;
+};
+
 const failure = (op, error) => Object.assign(new Error(`${op}: ${error && error.message !== undefined ? error.message : String(error)}`), { code: error ? error.code : undefined });
 
 const ask = (op, args) =>
@@ -80,7 +87,7 @@ export class File extends Entry {
   async write(data, options = {}) {
     let bytes = typeof data === "string" ? utf8.encode(data) : new Uint8Array(data instanceof ArrayBuffer ? data : data.buffer);
     if (options.append) {
-      const before = await bytesOf(await ask("fs.read", { path: this.nativePath }).catch(() => ""));
+      const before = await bytesOf(await ask("fs.read", { path: this.nativePath }).catch(unless("")));
       const joined = new Uint8Array(before.length + bytes.length);
       joined.set(before);
       joined.set(bytes, before.length);
@@ -114,10 +121,7 @@ export class Folder extends Entry {
   async createFile(name, options = {}) {
     const file = new File(join(this.nativePath, name));
     if (!options.overwrite) {
-      const exists = await ask("fs.stat", { path: file.nativePath }).then(
-        () => true,
-        () => false,
-      );
+      const exists = await ask("fs.stat", { path: file.nativePath }).then(() => true, unless(false));
       if (exists) throw new Error(`${file.nativePath} already exists`);
     }
     await file.write("");

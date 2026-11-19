@@ -1,5 +1,5 @@
 import { UnitValue } from "craft:extendscript/units";
-import { plan, UnsupportedError } from "craft:ps/descriptors";
+import { plan, settable, UnsupportedError } from "craft:ps/descriptors";
 import {
   ActionDescriptor,
   ActionList,
@@ -25,14 +25,6 @@ export const ChannelType = enumeration("ChannelType", ["COMPONENT", "MASKEDAREA"
 export const SelectionType = enumeration("SelectionType", ["REPLACE", "EXTEND", "DIMINISH", "INTERSECT"]);
 
 const KINDS = { pixel: LayerKind.NORMAL, text: LayerKind.TEXT, smart: LayerKind.SMARTOBJECT, fill: LayerKind.SOLIDFILL, gradient: LayerKind.GRADIENTFILL, pattern: LayerKind.PATTERNFILL };
-
-const settable = (target, key) => {
-  for (let at = target; at !== null; at = Object.getPrototypeOf(at)) {
-    const found = Object.getOwnPropertyDescriptor(at, key);
-    if (found) return found.writable === true || typeof found.set === "function";
-  }
-  return false;
-};
 
 const guard = (object) =>
   new Proxy(object, {
@@ -363,7 +355,8 @@ export function dom(io) {
 
     close(saving = SaveOptions.PROMPTTOSAVECHANGES) {
       if (call("document.info", {}).id !== this.#id) perform({ _obj: "select", _target: [{ _ref: "document", _id: this.#id }] });
-      perform({ _obj: "close", saving: { _enum: "yesNo", _value: saving === SaveOptions.DONOTSAVECHANGES ? "no" : "yes" } });
+      const answer = { [SaveOptions.DONOTSAVECHANGES]: "no", [SaveOptions.SAVECHANGES]: "yes" }[saving];
+      perform(answer === undefined ? { _obj: "close" } : { _obj: "close", saving: { _enum: "yesNo", _value: answer } });
     }
 
     flatten() {

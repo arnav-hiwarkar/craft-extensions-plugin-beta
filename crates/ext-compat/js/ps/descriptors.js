@@ -17,6 +17,16 @@ const percent = (value) => number(value, "opacity") / 100;
 
 const clean = (args) => Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined));
 
+export const settable = (target, key) => {
+  for (let at = target; at !== null; at = Object.getPrototypeOf(at)) {
+    const found = Object.getOwnPropertyDescriptor(at, key);
+    if (found) return found.writable === true || typeof found.set === "function";
+  }
+  return false;
+};
+
+const CLOSING = { no: { save: "discard" }, ask: { save: "ask" } };
+
 const targetEnum = (ref) => ref === undefined || (ref._enum === "ordinal" && ref._value === "targetEnum");
 
 const layerOf = (ref, find) => {
@@ -48,6 +58,17 @@ const selectionTo = (to) => {
     return ["select.rect", { x: left, y: top, width: right - left, height: bottom - top }];
   }
   throw new UnsupportedError("setting the selection to this value");
+};
+
+const closing = {
+  ids: ["file.close"],
+  plan: (d, ref) => {
+    if (!targetEnum(ref)) throw new UnsupportedError("closing a document that is not the active one");
+    const saving = d.saving === undefined ? "ask" : d.saving._value;
+    if (saving === "yes") throw new UnsupportedError("saving a document while closing it");
+    if (!Object.hasOwn(CLOSING, saving)) throw new UnsupportedError(`closing a document with saving ${saving}`);
+    return ["file.close", CLOSING[saving]];
+  },
 };
 
 const edits = {
@@ -88,13 +109,8 @@ const edits = {
       return ["layer.translate", { ...layerOf(ref, find), dx: number(to.horizontal ?? 0, "horizontal offset"), dy: number(to.vertical ?? 0, "vertical offset") }];
     },
   },
-  "close document": {
-    ids: ["file.close"],
-    plan: (d, ref) => {
-      if (!targetEnum(ref)) throw new UnsupportedError("closing a document that is not the active one");
-      return ["file.close", d.saving && d.saving._value === "no" ? { save: "discard" } : {}];
-    },
-  },
+  close: closing,
+  "close document": closing,
   gaussianBlur: { ids: ["filter.blur.gaussianBlur"], plan: (d) => ["filter.blur.gaussianBlur", { radius: number(d.radius, "radius") }] },
   invert: { ids: ["image.adjustments.invert"], plan: () => ["image.adjustments.invert", {}] },
   inverse: { ids: ["select.inverse"], plan: () => ["select.inverse", {}] },
