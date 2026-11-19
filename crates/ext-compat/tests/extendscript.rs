@@ -408,7 +408,27 @@ fn file_dialogs_go_through_fs_pick() {
 #[test]
 fn every_prelude_is_named_for_the_worker() {
     let names: Vec<&str> = PRELUDES.iter().map(|(name, _)| *name).collect();
-    assert_eq!(names, ["extendscript", "extendscript/files", "extendscript/units", "extendscript/xml", "extendscript/jsxbin", "figma", "scriptui", "ae", "ae/dom", "ae/cep"]);
+    assert_eq!(
+        names,
+        [
+            "extendscript",
+            "extendscript/files",
+            "extendscript/units",
+            "extendscript/xml",
+            "extendscript/jsxbin",
+            "figma",
+            "scriptui",
+            "ae",
+            "ae/dom",
+            "ae/cep",
+            "ps",
+            "ps/action",
+            "ps/descriptors",
+            "ps/dom",
+            "uxp",
+            "uxp/photoshop"
+        ]
+    );
 }
 
 #[test]
