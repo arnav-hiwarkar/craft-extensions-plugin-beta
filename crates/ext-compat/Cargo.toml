@@ -13,4 +13,5 @@ workspace = true
 [dev-dependencies]
 rquickjs.workspace = true
 craft-ext-core.workspace = true
+craft-ext-runtime.workspace = true
 serde_json.workspace = true

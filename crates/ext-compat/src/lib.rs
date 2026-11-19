@@ -6,4 +6,9 @@ pub const PRELUDES: &[(&str, &str)] = &[
     ("extendscript/jsxbin", include_str!("jsxbin/decode.js")),
     ("figma", include_str!("../../../sdk/js/figma-compat/figma.js")),
     ("scriptui", include_str!("../js/scriptui/scriptui.js")),
+    ("ae", include_str!("../js/ae/ae.js")),
+    ("ae/dom", include_str!("../js/ae/dom.js")),
+    ("ae/cep", include_str!("../js/ae/cep.js")),
 ];
+
+pub const CEP_PAGE: &str = include_str!("../js/ae/cep-page.js");
