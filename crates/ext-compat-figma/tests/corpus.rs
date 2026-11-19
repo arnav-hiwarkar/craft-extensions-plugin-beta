@@ -1,5 +1,5 @@
 use craft_ext_compat::PRELUDES;
-use craft_ext_compat_figma::{Command, Converted, ENTRY, SHELL, UI, convert};
+use craft_ext_compat_figma::{Command, Converted, ENTRY, convert};
 use craft_ext_core::manifest::MANIFEST_NAME;
 use rquickjs::loader::{BuiltinLoader, BuiltinResolver};
 use rquickjs::{Context, Module, Runtime};
@@ -76,8 +76,12 @@ impl FigCraft {
         self.json("globalThis.result")
     }
 
-    fn ui(&self, message: Value) -> Value {
-        self.invoke(UI, message)
+    fn focus(&self, page: &str, selected: Value) -> Value {
+        self.context.with(|ctx| {
+            ctx.eval::<(), _>(format!("focus({}, {selected})", json!(page))).unwrap_or_else(|_| panic!("{:?}", ctx.catch()));
+            while ctx.execute_pending_job() {}
+        });
+        self.json("globalThis.result")
     }
 
     fn app(&self) -> Value {
@@ -177,57 +181,69 @@ fn swap_colours_rewrites_red_fills_and_keeps_gradients() {
     );
 }
 
+const NO_WINDOW: &str = "FigmaUnsupportedError: figma.showUI is not supported in FigCraft: the plugin runtime has no operation that opens a plugin's HTML window from plugin code";
+
 #[test]
-fn export_selection_hands_png_and_svg_bytes_to_its_ui_and_closes_when_saved() {
+fn export_selection_stops_at_show_ui_with_a_named_error_before_touching_the_document() {
     let figcraft = FigCraft::corpus("export-selection", page(json!([rect("Logo", 0, json!(["#123456"]))])), json!(["Logo"]));
-    assert_eq!(figcraft.invoke("c_run", json!({})), json!({ "ok": { "closed": false, "message": null } }));
-    assert_eq!(figcraft.app()["shown"], json!([{ "surface": "window", "key": UI, "title": "Export Selection", "size": [300, 200] }]));
-    let html = std::fs::read_to_string(corpus("export-selection").join("ui.html")).unwrap();
-    let png: Vec<u8> = b"png:101@2".to_vec();
-    assert_eq!(
-        figcraft.ui(json!({ "figma": "open" })),
-        json!({ "ok": { "html": html, "messages": [{ "type": "files", "files": [
-        { "name": "Logo@2x.png", "bytes": png },
-        { "name": "Logo.svg", "text": "<svg data-layers=\"101\"/>" }
-    ] }] } })
-    );
-    assert_eq!(figcraft.ui(json!({ "figma": "poll" })), json!({ "ok": { "messages": [] } }));
-    assert_eq!(
-        figcraft.ui(json!({ "figma": "message", "pluginMessage": { "type": "saved", "count": 2 } })),
-        json!({ "ok": { "messages": [], "closed": true } })
-    );
-    assert_eq!(figcraft.app()["notes"], json!(["Exported 2 files"]));
-    assert_eq!(figcraft.ui(json!({ "figma": "poll" })), json!({ "ok": { "closed": true, "messages": [] } }));
+    assert_eq!(figcraft.invoke("c_run", json!({})), json!({ "error": NO_WINDOW }));
+    assert_eq!(figcraft.calls(), json!(LOAD));
+    assert_eq!(figcraft.app()["notes"], json!([]));
 }
 
 #[test]
-fn ui_panel_round_trips_messages_and_remembers_its_count() {
+fn ui_panel_stops_at_show_ui_with_a_named_error_before_touching_the_document() {
     let figcraft = FigCraft::corpus("ui-panel", page(json!([])), json!([]));
-    assert_eq!(figcraft.invoke("c_run", json!({})), json!({ "ok": { "closed": false, "message": null } }));
-    assert_eq!(figcraft.app()["shown"], json!([{ "surface": "window", "key": UI, "title": "Rectangles", "size": [240, 160] }]));
-    let opened = figcraft.ui(json!({ "figma": "open" }));
-    assert_eq!(opened["ok"]["messages"], json!([{ "type": "init", "count": 5 }]));
-    assert!(opened["ok"]["html"].as_str().unwrap().starts_with("<h2>Rectangle Maker</h2>"));
+    assert_eq!(figcraft.invoke("c_run", json!({})), json!({ "error": NO_WINDOW }));
+    assert_eq!(figcraft.calls(), json!(LOAD));
+    assert_eq!(figcraft.app()["layers"], json!([]));
+    assert_eq!(figcraft.app()["data"], json!({}));
+}
 
-    let created = figcraft.ui(json!({ "figma": "message", "pluginMessage": { "type": "create", "count": 2 } }));
-    assert_eq!(created, json!({ "ok": { "messages": [{ "type": "created", "ids": ["103", "104"] }], "closed": false } }));
+#[test]
+fn export_async_hands_png_bytes_and_svg_text_to_async_plugin_code() {
+    let figcraft = probe(
+        "(async () => {
+            const box = figma.currentPage.children[0];
+            const png = await box.exportAsync({ format: 'PNG', constraint: { type: 'SCALE', value: 2 } });
+            const svg = await box.exportAsync({ format: 'SVG_STRING' });
+            figma.closePlugin(String.fromCharCode(...png) + ' ' + svg);
+        })()",
+    );
+    assert_eq!(figcraft.invoke("c_run", json!({})), json!({ "ok": { "closed": true, "message": "png:101@2 <svg data-layers=\"101\"/>" } }));
+}
+
+#[test]
+fn selection_and_page_changes_after_the_command_reach_figma_on_with_fresh_state() {
+    let code = "figma.on('currentpagechange', () => figma.notify('page ' + figma.currentPage.name));
+        figma.on('selectionchange', () => {
+            const picked = figma.currentPage.selection;
+            if (picked.length === 0) return figma.closePlugin('bye');
+            for (const node of picked) node.name = node.name + '!';
+        });";
+    let layers = json!([rect("Box", 0, json!([])), rect("Other", 20, json!([]))]);
+    let figcraft = probe_with(code, layers, json!(["Box"]));
+    assert_eq!(figcraft.invoke("c_run", json!({})), json!({ "ok": { "closed": false, "message": null } }));
+    assert_eq!(figcraft.app()["subscribed"], json!(["selection.changed"]));
+    let mut expected: Vec<&str> = LOAD.to_vec();
+    expected.push("events.subscribe");
+    assert_eq!(figcraft.calls(), json!(expected));
+
+    assert_eq!(figcraft.focus("Page 1", json!(["Other"])), json!({ "ok": [{ "closed": false, "message": null }] }));
+    let names: Vec<Value> = figcraft.app()["layers"].as_array().unwrap().iter().map(|l| l["name"].clone()).collect();
+    assert_eq!(names, vec![json!("Box"), json!("Other!")]);
+    assert_eq!(figcraft.calls(), json!(["app.run page.list", "selection.get", "app.run node.set"]));
+
+    assert_eq!(figcraft.focus("Archive", json!(["Old"])), json!({ "ok": [{ "closed": false, "message": null }] }));
     let app = figcraft.app();
-    assert_eq!(
-        app["layers"],
-        json!([
-            { "name": "Rectangle", "type": "RECTANGLE", "x": 0, "y": 0, "width": 100, "height": 100, "fills": ["#ff8000"] },
-            { "name": "Rectangle", "type": "RECTANGLE", "x": 150, "y": 0, "width": 100, "height": 100, "fills": ["#ff8000"] }
-        ])
-    );
-    assert_eq!(app["selection"], json!(["Rectangle", "Rectangle"]));
-    assert_eq!(app["data"], json!({ "figma.clientStorage": { "count": 2 } }));
+    assert_eq!(app["page"], json!("Archive"));
+    assert_eq!(app["layers"][0]["name"], json!("Old!"));
+    assert_eq!(app["notes"], json!(["page Archive"]));
 
-    assert_eq!(figcraft.invoke("c_run", json!({})), json!({ "ok": { "closed": false, "message": null } }));
-    assert_eq!(figcraft.ui(json!({ "figma": "open" }))["ok"]["messages"], json!([{ "type": "init", "count": 2 }]));
-    assert_eq!(
-        figcraft.ui(json!({ "figma": "message", "pluginMessage": { "type": "cancel" } })),
-        json!({ "ok": { "messages": [], "closed": true } })
-    );
+    assert_eq!(figcraft.focus("Archive", json!([])), json!({ "ok": [{ "closed": true, "message": "bye" }] }));
+    assert_eq!(figcraft.app()["subscribed"], json!([]));
+    assert_eq!(figcraft.focus("Archive", json!(["Old!"])), json!({ "ok": [null] }));
+    assert_eq!(figcraft.app()["layers"][0]["name"], json!("Old!"));
 }
 
 #[test]
@@ -247,17 +263,21 @@ fn the_converter_writes_a_figcraft_package_with_one_command_per_menu_item() {
         manifest["contribution"][1],
         json!({
             "id": "make_style", "kind": "command", "contract": "figcraft.session@1.0", "label": "Make a style from the selection",
-            "permissions": ["document.read:document", "document.edit:document"], "optional_permissions": ["app.events", "files.write:picked"]
+            "permissions": ["document.read:document", "document.edit:document", "app.events"], "optional_permissions": ["files.write:picked"]
         })
     );
     assert_eq!(manifest["contribution"].as_array().unwrap().len(), 2);
-    assert!(!figcraft.package.path().join(SHELL).exists());
 
     let (with_ui, converted) = FigCraft::install(&corpus("ui-panel"), page(json!([])), json!([]));
     assert_eq!(converted.commands, vec![command("c_run", "", "Rectangle Maker")]);
-    let shell = std::fs::read_to_string(with_ui.package.path().join(SHELL)).unwrap();
-    assert!(shell.starts_with("<!doctype html>\n<html data-plugin=\"1001005\">"));
-    assert_eq!(converted.manifest.contribution(UI).map(|c| c.entry.clone()), Some(Some(SHELL.to_owned())));
+    let files: Vec<String> = std::fs::read_dir(with_ui.package.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    assert_eq!(files, vec![MANIFEST_NAME.to_owned(), ENTRY.to_owned()]);
+    assert_eq!(converted.manifest.contributions.len(), 1);
 }
 
 #[test]
@@ -278,10 +298,14 @@ fn the_converter_refuses_plugins_it_cannot_run() {
 }
 
 fn probe(code: &str) -> FigCraft {
+    probe_with(code, json!([rect("Box", 0, json!(["#ff0000"]))]), json!([]))
+}
+
+fn probe_with(code: &str, layers: Value, selected: Value) -> FigCraft {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("manifest.json"), json!({ "name": "Probe", "id": "77", "main": "code.js" }).to_string()).unwrap();
     std::fs::write(dir.path().join("code.js"), code).unwrap();
-    FigCraft::install(dir.path(), page(json!([rect("Box", 0, json!(["#ff0000"]))])), json!([])).0
+    FigCraft::install(dir.path(), page(layers), selected).0
 }
 
 #[test]
@@ -291,7 +315,19 @@ fn unsupported_calls_throw_an_error_that_names_the_call() {
         ("figma.currentPage.children[0].relativeTransform", "node.relativeTransform is not supported in FigCraft"),
         ("figma.on('documentchange', () => {})", "figma.on(\"documentchange\") is not supported in FigCraft"),
         ("figma.fooBar", "figma.fooBar is not supported in FigCraft: it is not part of the Figma plugin API FigCraft knows"),
-        ("figma.ui.reposition(0, 0)", "figma.ui.reposition is not supported in FigCraft"),
+        (
+            "figma.ui.postMessage({ type: 'hello' })",
+            "figma.ui is not supported in FigCraft: the plugin runtime has no operation that opens a plugin's HTML window from plugin code",
+        ),
+        ("(async () => { await null; figma.createVideoAsync(new Uint8Array()); })()", "figma.createVideoAsync is not supported in FigCraft"),
+        (
+            "async function main() { await figma.loadAllPagesAsync(); return figma.currentPage.children[0].relativeTransform; }\nmain().then(() => figma.closePlugin());",
+            "node.relativeTransform is not supported in FigCraft",
+        ),
+        (
+            "(async () => { const box = figma.currentPage.children[0]; await box.exportAsync({ format: 'JSON_REST_V1' }); figma.closePlugin(); })()",
+            "exportAsync({ format: \"JSON_REST_V1\" }) is not supported in FigCraft",
+        ),
         ("figma.currentPage.children[0].fills = [{ type: 'IMAGE', imageHash: 'x' }]", "node.fills with a IMAGE paint is not supported in FigCraft"),
         (
             "figma.currentPage.children[0].exportAsync({ format: 'JSON_REST_V1' })",
@@ -311,7 +347,7 @@ fn every_unsupported_api_in_the_coverage_table_throws_instead_of_returning_undef
         r#"coverage().filter((row) => row.status === "unsupported").filter((row) => {
             const event = /^figma\.on\("(.*)"\)$/.exec(row.api);
             const [owner, name] = [row.api.slice(0, row.api.lastIndexOf(".")), row.api.slice(row.api.lastIndexOf(".") + 1)];
-            const target = { figma, "figma.ui": figma.ui, "figma.viewport": figma.viewport, node: box }[owner];
+            const target = { figma, "figma.viewport": figma.viewport, node: box }[owner];
             try { event ? figma.on(event[1], () => {}) : target[name]; return true; } catch (e) { return e.name !== "FigmaUnsupportedError" || !e.message.startsWith(row.api + " is not supported"); }
         }).map((row) => row.api)"#,
     );

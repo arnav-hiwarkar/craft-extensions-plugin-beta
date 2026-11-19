@@ -2,7 +2,7 @@
 
 Generated from `figma.js` by `the_checked_in_coverage_table_matches_the_shim` in `crates/ext-compat-figma/tests/corpus.rs`; run it with `FIGMA_COVERAGE=write` to rewrite this file.
 
-107 covered, 91 unsupported. An unsupported call throws `FigmaUnsupportedError` naming the call; it never returns `undefined`.
+96 covered, 91 unsupported. An unsupported call throws `FigmaUnsupportedError` naming the call; it never returns `undefined`.
 
 | API | Status | Kind |
 |---|---|---|
@@ -31,8 +31,6 @@ Generated from `figma.js` by `the_checked_in_coverage_table_matches_the_shim` in
 | `figma.group` | covered | method |
 | `figma.notify` | covered | method |
 | `figma.closePlugin` | covered | method |
-| `figma.showUI` | covered | method |
-| `figma.ui` | covered | read-only property |
 | `figma.viewport` | covered | read-only property |
 | `figma.clientStorage` | covered | read-only property |
 | `figma.util` | covered | read-only property |
@@ -92,25 +90,16 @@ Generated from `figma.js` by `the_checked_in_coverage_table_matches_the_shim` in
 | `figma.payments` | unsupported | named FigmaUnsupportedError |
 | `figma.saveVersionHistoryAsync` | unsupported | named FigmaUnsupportedError |
 | `figma.setFileThumbnailNodeAsync` | unsupported | named FigmaUnsupportedError |
+| `figma.showUI` | unsupported | named FigmaUnsupportedError |
 | `figma.skipInvisibleInstanceChildren` | unsupported | named FigmaUnsupportedError |
 | `figma.subtract` | unsupported | named FigmaUnsupportedError |
 | `figma.teamLibrary` | unsupported | named FigmaUnsupportedError |
 | `figma.textreview` | unsupported | named FigmaUnsupportedError |
 | `figma.timer` | unsupported | named FigmaUnsupportedError |
+| `figma.ui` | unsupported | named FigmaUnsupportedError |
 | `figma.ungroup` | unsupported | named FigmaUnsupportedError |
 | `figma.union` | unsupported | named FigmaUnsupportedError |
 | `figma.variables` | unsupported | named FigmaUnsupportedError |
-| `figma.ui.postMessage` | covered | method |
-| `figma.ui.onmessage` | covered | property |
-| `figma.ui.on` | covered | method |
-| `figma.ui.once` | covered | method |
-| `figma.ui.off` | covered | method |
-| `figma.ui.show` | covered | method |
-| `figma.ui.hide` | covered | method |
-| `figma.ui.resize` | covered | method |
-| `figma.ui.close` | covered | method |
-| `figma.ui.getPosition` | unsupported | named FigmaUnsupportedError |
-| `figma.ui.reposition` | unsupported | named FigmaUnsupportedError |
 | `figma.viewport.center` | covered | property |
 | `figma.viewport.zoom` | covered | property |
 | `figma.viewport.bounds` | covered | read-only property |

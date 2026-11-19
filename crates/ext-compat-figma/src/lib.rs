@@ -4,10 +4,7 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
-pub const UI: &str = "figma_ui";
 pub const ENTRY: &str = "main.js";
-pub const SHELL: &str = "ui.html";
-const SHELL_SOURCE: &str = include_str!("../../../sdk/js/figma-compat/ui-shell.html");
 const CONTRACT: &str = "figcraft.session@1.0";
 const MAX_SOURCE: u64 = 8 << 20;
 const MAX_ID: usize = 40;
@@ -49,10 +46,9 @@ pub fn convert(source: &Path, out: &Path) -> Result<Converted, String> {
         }
         Some(other) => return Err(format!("ui is {other}, not a file path or a map of them")),
     };
-    let has_ui = html.is_some() || ui_files.is_some() || code.contains("showUI");
     let commands = commands(&figma, name)?;
     let id = format!("com.figma.p{}", slug(figma_id, '-').ok_or_else(|| format!("the Figma id {figma_id} has no letters or digits"))?);
-    let toml = manifest(&id, name, figma_id, &commands, has_ui)?;
+    let toml = manifest(&id, name, figma_id, &commands)?;
     let manifest = Manifest::parse(toml.as_bytes()).map_err(|e| format!("the converted manifest is invalid: {e}"))?;
     let spec = json!({
         "id": figma_id,
@@ -60,7 +56,6 @@ pub fn convert(source: &Path, out: &Path) -> Result<Converted, String> {
         "code": code,
         "html": html,
         "uiFiles": ui_files,
-        "ui": has_ui.then_some(UI),
     });
     let mut entry = format!("import {{ plugin }} from \"craft:figma\";\nconst figma = plugin({spec});\n");
     for (at, command) in commands.iter().enumerate() {
@@ -70,16 +65,10 @@ pub fn convert(source: &Path, out: &Path) -> Result<Converted, String> {
             command.contribution
         ));
     }
-    if has_ui {
-        entry.push_str(&format!("export const {UI} = figma.ui;\n"));
-    }
     std::fs::create_dir_all(out).map_err(|e| format!("{} cannot be created: {e}", out.display()))?;
     let write = |file: &str, body: &str| std::fs::write(out.join(file), body).map_err(|e| format!("{file} cannot be written: {e}"));
     write(MANIFEST_NAME, &toml)?;
     write(ENTRY, &entry)?;
-    if has_ui {
-        write(SHELL, &SHELL_SOURCE.replacen("<html>", &format!("<html data-plugin=\"{}\">", attribute(figma_id)), 1))?;
-    }
     Ok(Converted { manifest, commands })
 }
 
@@ -105,7 +94,7 @@ fn commands(figma: &Value, name: &str) -> Result<Vec<Command>, String> {
     if leaves.is_empty() {
         leaves.push((name.to_owned(), String::new()));
     }
-    let mut taken = BTreeSet::from([UI.to_owned()]);
+    let mut taken = BTreeSet::new();
     let mut out = Vec::new();
     for (label, command) in leaves {
         let base = slug(&command, '_')
@@ -135,8 +124,8 @@ fn flatten(menu: &Value, into: &mut Vec<(String, String)>) -> Result<(), String>
     Ok(())
 }
 
-fn manifest(id: &str, name: &str, figma_id: &str, commands: &[Command], has_ui: bool) -> Result<String, String> {
-    let mut contributions: Vec<Value> = commands
+fn manifest(id: &str, name: &str, figma_id: &str, commands: &[Command]) -> Result<String, String> {
+    let contributions: Vec<Value> = commands
         .iter()
         .map(|command| {
             json!({
@@ -144,14 +133,11 @@ fn manifest(id: &str, name: &str, figma_id: &str, commands: &[Command], has_ui: 
                 "kind": "command",
                 "contract": CONTRACT,
                 "label": command.label,
-                "permissions": ["document.read:document", "document.edit:document"],
-                "optional_permissions": ["app.events", "files.write:picked"],
+                "permissions": ["document.read:document", "document.edit:document", "app.events"],
+                "optional_permissions": ["files.write:picked"],
             })
         })
         .collect();
-    if has_ui {
-        contributions.push(json!({ "id": UI, "kind": "window", "contract": CONTRACT, "label": clip(name, 64), "entry": SHELL }));
-    }
     let manifest = json!({
         "schema": 3,
         "id": id,
@@ -183,10 +169,6 @@ fn slug(text: &str, gap: char) -> Option<String> {
     }
     let out = out.trim_matches(gap).to_owned();
     (!out.is_empty()).then_some(out)
-}
-
-fn attribute(text: &str) -> String {
-    text.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;")
 }
 
 fn utf8(bytes: Vec<u8>, path: &str) -> Result<String, String> {

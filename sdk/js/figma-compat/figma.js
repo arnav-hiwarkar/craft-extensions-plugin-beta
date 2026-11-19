@@ -5,6 +5,9 @@ const GEOMETRY = new Set(["RECTANGLE", "ELLIPSE", "POLYGON", "STAR", "LINE", "VE
 const CORNERS = new Set(["RECTANGLE", "FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
 const PASS_THROUGH = new Set(["GROUP", "BOOLEAN_OPERATION"]);
 const EVENTS = new Set(["run", "selectionchange", "currentpagechange", "close"]);
+const WATCHED = new Set(["selectionchange", "currentpagechange"]);
+const APP_EVENT = "selection.changed";
+const NO_WINDOW = "the plugin runtime has no operation that opens a plugin's HTML window from plugin code";
 const UNSUPPORTED_EVENTS = ["documentchange", "drop", "nodechange", "stylechange", "textreview", "timeradjust", "timerdone", "timerpause", "timerresume", "timerstart", "timerstop"];
 const QUIET_TICKS = 64;
 const STORAGE_KEY = "figma.clientStorage";
@@ -32,10 +35,9 @@ const UNSUPPORTED = {
     "currentUser", "exclude", "fileKey", "flatten", "getFileThumbnailNode", "getLocalEffectStyles", "getLocalEffectStylesAsync", "getLocalGridStyles",
     "getLocalGridStylesAsync", "getLocalTextStyles", "getLocalTextStylesAsync", "getSelectionColors", "hasMissingFont", "importComponentByKeyAsync",
     "importComponentSetByKeyAsync", "importStyleByKeyAsync", "intersect", "listAvailableFontsAsync", "openExternal", "parameters", "payments",
-    "saveVersionHistoryAsync", "setFileThumbnailNodeAsync", "skipInvisibleInstanceChildren", "subtract", "teamLibrary", "textreview", "timer",
-    "ungroup", "union", "variables",
+    "saveVersionHistoryAsync", "setFileThumbnailNodeAsync", "showUI", "skipInvisibleInstanceChildren", "subtract", "teamLibrary", "textreview",
+    "timer", "ui", "ungroup", "union", "variables",
   ],
-  "figma.ui": ["getPosition", "reposition"],
   "figma.viewport": ["slidesView"],
   node: [
     "absoluteRenderBounds", "absoluteTransform", "blendMode", "constraints", "effectStyleId", "effects", "exportSettings", "getPluginData",
@@ -46,6 +48,7 @@ const UNSUPPORTED = {
 };
 
 const UNSUPPORTED_SETS = Object.fromEntries(Object.entries(UNSUPPORTED).map(([path, names]) => [path, new Set(names)]));
+const UNSUPPORTED_WHY = { "figma.showUI": NO_WINDOW, "figma.ui": NO_WINDOW };
 
 const host = () => {
   const craft = globalThis.craft;
@@ -55,30 +58,54 @@ const host = () => {
 
 const request = (op, args) => (op.startsWith("run:") ? host().app.run(op.slice(4), args) : host().call(op, args));
 
+const forgiven = new WeakSet();
+
+const fault = (s, error) => {
+  if (!s.closed && error !== null && typeof error === "object" && !forgiven.has(error)) s.failure ??= error;
+  return error;
+};
+
+const guarded = (s, run) => {
+  try {
+    const out = run();
+    if (out instanceof Promise) out.catch((error) => fault(s, error));
+    return out;
+  } catch (error) {
+    throw fault(s, error);
+  }
+};
+
 const surface = (path, table, has, session, self) =>
   new Proxy(Object.create(null), {
     get(_, key) {
       if (typeof key === "symbol" || key === "then" || key === "toJSON") return undefined;
-      const entry = table[key];
-      if (entry && has(entry)) {
-        if (entry.call) return (...args) => entry.call(session, self, ...args);
-        if (entry.get) return entry.get(session, self);
-        throw unsupported(`reading ${path}.${key}`);
-      }
-      if (entry) return undefined;
-      throw unsupported(`${path}.${key}`, UNSUPPORTED_SETS[path]?.has(key) ? undefined : "it is not part of the Figma plugin API FigCraft knows");
+      return guarded(session, () => {
+        const entry = table[key];
+        if (entry && has(entry)) {
+          if (entry.call) return (...args) => guarded(session, () => entry.call(session, self, ...args));
+          if (entry.get) return entry.get(session, self);
+          throw unsupported(`reading ${path}.${key}`);
+        }
+        if (entry) return undefined;
+        const api = `${path}.${key}`;
+        throw unsupported(api, UNSUPPORTED_SETS[path]?.has(key) ? UNSUPPORTED_WHY[api] : "it is not part of the Figma plugin API FigCraft knows");
+      });
     },
     set(_, key, value) {
-      const entry = typeof key === "string" ? table[key] : undefined;
-      if (!entry?.set || !has(entry)) throw unsupported(`setting ${path}.${String(key)}`);
-      entry.set(session, self, value);
+      guarded(session, () => {
+        const entry = typeof key === "string" ? table[key] : undefined;
+        if (!entry?.set || !has(entry)) throw unsupported(`setting ${path}.${String(key)}`);
+        entry.set(session, self, value);
+      });
       return true;
     },
     has(_, key) {
       return typeof key === "string" && key in table && has(table[key]);
     },
     deleteProperty(_, key) {
-      throw unsupported(`deleting ${path}.${String(key)}`);
+      return guarded(session, () => {
+        throw unsupported(`deleting ${path}.${String(key)}`);
+      });
     },
   });
 
@@ -120,7 +147,8 @@ async function flush(s) {
       entry.resolve(await entry.run());
     } catch (error) {
       const failure = error instanceof FigmaUnsupportedError ? error : failed(entry.op ?? "figma", error);
-      if (!entry.soft) s.failure ??= failure;
+      if (entry.soft) forgiven.add(failure);
+      else s.failure ??= failure;
       entry.reject(failure);
     }
   }
@@ -810,82 +838,22 @@ const listen = (s, type, handler, once) => {
   if (!EVENTS.has(type)) throw unsupported(`figma.on("${type}")`);
   if (typeof handler !== "function") throw new TypeError(`figma.on("${type}") needs a function`);
   s.listeners.push({ type, handler, once });
+  if (WATCHED.has(type)) watch(s);
+};
+
+const watch = (s) => {
+  const state = s.state;
+  if (state.watching) return;
+  state.watching = call(s, "events.subscribe", { names: [APP_EVENT] });
+  state.watching.catch(() => (state.watching = null));
 };
 
 const emit = (s, type, payload) => {
   for (const listener of [...s.listeners]) {
     if (listener.type !== type) continue;
     if (listener.once) s.listeners.splice(s.listeners.indexOf(listener), 1);
-    listener.handler(payload);
+    guarded(s, () => listener.handler(payload));
   }
-};
-
-const ensureUi = (s, label) => {
-  if (s.ui.html === null) throw new Error(`${label} needs figma.showUI() first`);
-  return s.ui;
-};
-
-const showWindow = (s) => {
-  const ui = s.ui;
-  call(s, "ui.show", { surface: { surface: "window", key: s.spec.ui, title: ui.title, size: [ui.width, ui.height] } });
-};
-
-const UI = {
-  postMessage: {
-    call(s, _, message) {
-      alive(s);
-      ensureUi(s, "figma.ui.postMessage").outbox.push(message === undefined ? null : structured(message));
-    },
-  },
-  onmessage: {
-    get: (s) => s.ui.onmessage,
-    set(s, _, handler) {
-      if (handler !== null && handler !== undefined && typeof handler !== "function") throw new TypeError("figma.ui.onmessage takes a function");
-      s.ui.onmessage = handler ?? undefined;
-    },
-  },
-  on: { call: (s, _, type, handler) => uiListen(s, type, handler, false) },
-  once: { call: (s, _, type, handler) => uiListen(s, type, handler, true) },
-  off: {
-    call(s, _, type, handler) {
-      s.ui.listeners = s.ui.listeners.filter((listener) => listener.handler !== handler);
-    },
-  },
-  show: {
-    call(s) {
-      ensureUi(s, "figma.ui.show").visible = true;
-      showWindow(s);
-    },
-  },
-  hide: {
-    call(s) {
-      ensureUi(s, "figma.ui.hide").visible = false;
-      call(s, "ui.close", { surface: s.spec.ui });
-    },
-  },
-  resize: {
-    call(s, _, width, height) {
-      const ui = ensureUi(s, "figma.ui.resize");
-      ui.width = finite(width, "figma.ui.resize");
-      ui.height = finite(height, "figma.ui.resize");
-      if (ui.visible) showWindow(s);
-    },
-  },
-  close: {
-    call(s) {
-      if (s.ui.html === null) return;
-      s.ui.html = null;
-      s.ui.outbox = [];
-      call(s, "ui.close", { surface: s.spec.ui });
-    },
-  },
-};
-
-const uiListen = (s, type, handler, once) => {
-  const ui = s.ui;
-  if (type !== "message") throw unsupported(`figma.ui.on("${type}")`);
-  if (typeof handler !== "function") throw new TypeError("figma.ui.on needs a function");
-  ui.listeners.push({ handler, once });
 };
 
 const fit = (s, nodes) => {
@@ -1093,28 +1061,15 @@ const FIGMA = {
     call(s, _, message) {
       if (s.closed) return;
       if (message !== undefined) call(s, "ui.notify", { message: String(message) });
-      if (s.ui.html !== null) call(s, "ui.close", { surface: s.spec.ui });
+      if (s.state.watching) {
+        s.state.watching = null;
+        call(s, "events.unsubscribe", {}, { soft: true });
+      }
       emit(s, "close", undefined);
       s.closed = true;
       s.closeMessage = message === undefined ? null : String(message);
     },
   },
-  showUI: {
-    call(s, _, html, options = {}) {
-      alive(s);
-      if (!s.spec.ui) throw unsupported("figma.showUI", "the converted package has no UI window");
-      Object.assign(s.ui, {
-        html: String(html),
-        visible: options.visible !== false,
-        width: options.width ?? 300,
-        height: options.height ?? 200,
-        title: options.title ?? s.spec.name,
-        outbox: [],
-      });
-      showWindow(s);
-    },
-  },
-  ui: { get: (s) => surface("figma.ui", UI, () => true, s, null) },
   viewport: { get: (s) => surface("figma.viewport", VIEWPORT, () => true, s, null) },
   clientStorage: { get: (s) => surface("figma.clientStorage", CLIENT_STORAGE, () => true, s, null) },
   util: { get: (s) => surface("figma.util", UTIL, () => true, s, null) },
@@ -1158,8 +1113,9 @@ const FIGMA = {
   base64Decode: { call: (_, __, text) => base64Decode(text) },
 };
 
-async function open(spec, command) {
+async function open(state, spec, command) {
   const s = {
+    state,
     spec,
     command,
     queue: [],
@@ -1172,7 +1128,6 @@ async function open(spec, command) {
     nodes: new WeakMap(),
     temps: 0,
     listeners: [],
-    ui: { html: null, visible: false, width: 300, height: 200, title: spec.name, outbox: [], listeners: [], onmessage: undefined },
     styles: [],
     view: { cx: 0, cy: 0, zoom: 1, vw: 0, vh: 0 },
   };
@@ -1206,24 +1161,14 @@ const settled = async (state, s) => {
   return { closed: s.closed, message: s.closeMessage };
 };
 
-const deliver = async (s, message) => {
-  const ui = s.ui;
-  const handlers = [...(ui.onmessage ? [ui.onmessage] : []), ...ui.listeners.map((listener) => listener.handler)];
-  ui.listeners = ui.listeners.filter((listener) => !listener.once);
-  for (const handler of handlers) await handler(message, { origin: "craft-web://" + s.spec.id });
-};
-
 export function plugin(spec) {
-  const state = { session: null };
-  craftOn("app", (event) => appEvent(state, event));
+  const state = { session: null, watching: null };
+  const craft = host();
+  if (typeof craft.on === "function") craft.on("events", (frame) => appEvents(state, frame));
   return Object.freeze({
     command: (name) => async () => {
-      const previous = state.session;
-      if (previous && !previous.closed) {
-        state.session = null;
-        if (previous.ui.html !== null) await request("ui.close", { surface: spec.ui }).catch(() => null);
-      }
-      const s = await open(spec, name);
+      state.session = null;
+      const s = await open(state, spec, name);
       state.session = s;
       const globals = { figma: s.figma, __html__: spec.html, __uiFiles__: spec.uiFiles };
       for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
@@ -1236,52 +1181,32 @@ export function plugin(spec) {
       }
       return settled(state, s);
     },
-    ui: async (payload) => {
-      const s = state.session;
-      if (!s || s.ui.html === null) return { closed: true, messages: [] };
-      const ui = s.ui;
-      const take = () => ui.outbox.splice(0);
-      switch (payload && payload.figma) {
-        case "open":
-          return { html: ui.html, messages: take() };
-        case "poll":
-          return { messages: take() };
-        case "message": {
-          await deliver(s, payload.pluginMessage);
-          const done = await settled(state, s);
-          return { messages: take(), closed: done.closed };
-        }
-        default:
-          throw new TypeError(`the figma UI bridge does not know the message ${JSON.stringify(payload)}`);
-      }
-    },
   });
 }
 
-const craftOn = (name, handler) => {
-  const craft = globalThis.craft;
-  if (craft && typeof craft.on === "function") craft.on(name, handler);
-};
-
-async function appEvent(state, event) {
-  const s = state.session;
-  const kind = event && (event.type ?? event.name);
-  if (!s || s.closed || (kind !== "selection.changed" && kind !== "page.changed")) return;
-  if (kind === "selection.changed") {
-    const picked = await request("selection.get", {});
-    s.current.selection = (picked.ids ?? []).map((id) => s.records.get(String(id))).filter((rec) => rec && pageOf(rec) === s.current);
-    emit(s, "selectionchange", undefined);
-  } else {
-    const pages = await request("run:page.list", {});
-    const current = pages.find((page) => page.current);
-    const rec = current && s.records.get(String(current.id));
-    if (rec && rec !== s.current) {
-      await loadPage(s, rec);
-      s.current = rec;
-      emit(s, "currentpagechange", undefined);
-    }
+async function refresh(s) {
+  const [pages, picked] = await Promise.all([request("run:page.list", {}), request("selection.get", {})]);
+  const listed = pages.find((page) => page.current);
+  const page = listed && s.records.get(String(listed.id));
+  const moved = Boolean(page) && page !== s.current;
+  if (moved) {
+    if (page.children === null) await load(s, page);
+    s.current = page;
   }
-  await settled(state, s);
+  const before = s.current.selection;
+  const after = (picked.ids ?? []).map((id) => s.records.get(String(id))).filter((rec) => rec && !rec.removed && pageOf(rec) === s.current);
+  s.current.selection = after;
+  return { moved, picked: moved || after.length !== before.length || after.some((rec, at) => rec !== before[at]) };
+}
+
+async function appEvents(state, frame) {
+  const s = state.session;
+  const list = frame && Array.isArray(frame.events) ? frame.events : [];
+  if (!s || s.closed || !list.some((event) => event && event.name === APP_EVENT)) return null;
+  const { moved, picked } = await push(s, () => refresh(s), { op: "selection.get" });
+  if (moved) emit(s, "currentpagechange", undefined);
+  if (picked) emit(s, "selectionchange", undefined);
+  return settled(state, s);
 }
 
 export function coverage() {
@@ -1294,7 +1219,6 @@ export function coverage() {
     for (const name of UNSUPPORTED[path] ?? []) rows.push({ api: `${path}.${name}`, status: "unsupported", kind: "named FigmaUnsupportedError" });
   };
   add("figma", FIGMA);
-  add("figma.ui", UI);
   add("figma.viewport", VIEWPORT);
   add("figma.clientStorage", CLIENT_STORAGE);
   add("figma.util", UTIL);

@@ -1,4 +1,4 @@
-const doc = { nodes: new Map(), pages: [], current: null, selection: [], next: 100, styles: [], data: {}, calls: [], notes: [], shown: [] };
+const doc = { nodes: new Map(), pages: [], current: null, selection: [], next: 100, styles: [], data: {}, calls: [], notes: [], subscribed: [], listeners: [] };
 doc.view = { cx: 0, cy: 0, zoom: 1, vw: 1000, vh: 800 };
 const TYPES = { rectangle: "RECTANGLE", ellipse: "ELLIPSE", polygon: "POLYGON", star: "STAR", line: "LINE", text: "TEXT", frame: "FRAME", section: "SECTION", component: "COMPONENT" };
 const KEYS = new Set(["name", "visible", "locked", "opacity", "x", "y", "width", "height", "rotation", "fills", "strokes", "strokeWeight", "cornerRadius", "characters", "fontSize", "fontFamily", "fontStyle"]);
@@ -197,11 +197,15 @@ const call = {
     doc.notes.push(message);
     return null;
   },
-  "ui.show": (args) => {
-    doc.shown.push(args.surface);
+  "events.subscribe": ({ names }) => {
+    if (!names.every((name) => name === "selection.changed" || name === "document.changed")) throw Object.assign(new Error(`no event named ${names}`), { code: -1 });
+    doc.subscribed = [...names];
     return null;
   },
-  "ui.close": () => null,
+  "events.unsubscribe": () => {
+    doc.subscribed = [];
+    return null;
+  },
   "project.data.get": ({ key }) => doc.data[key] ?? null,
   "project.data.set": ({ key, value }) => {
     doc.data[key] = value;
@@ -223,7 +227,10 @@ const serve = (table, op, args) => {
 globalThis.craft = Object.freeze({
   call: (op, args) => serve(call, op, args),
   app: Object.freeze({ run: (id, args) => serve(run, id, args) }),
-  on: () => () => {},
+  on: (name, handler) => {
+    doc.listeners.push({ name, handler });
+    return () => {};
+  },
   log: () => {},
 });
 
@@ -259,8 +266,19 @@ globalThis.figcraft = () => ({
   selection: doc.selection.map((id) => node(id).name),
   view: doc.view,
   notes: doc.notes,
-  shown: doc.shown,
+  subscribed: doc.subscribed,
   styles: doc.styles.map((s) => ({ id: s.id, name: s.name, paints: s.paints.map((p) => p.color) })),
   data: doc.data,
 });
 globalThis.calls = () => doc.calls.splice(0);
+
+globalThis.focus = (page, names) => {
+  doc.current = doc.pages.find((p) => p.name === page);
+  doc.selection = names.map((name) => [...doc.nodes.values()].find((n) => n.name === name).id);
+  const frame = { events: doc.subscribed.includes("selection.changed") ? [{ name: "selection.changed", payload: { document: 1, ids: doc.selection, page: doc.current.id } }] : [] };
+  globalThis.result = undefined;
+  Promise.all(doc.listeners.filter((l) => l.name === "events").map((l) => l.handler(frame))).then(
+    (ok) => (globalThis.result = { ok }),
+    (e) => (globalThis.result = { error: `${e.name}: ${e.message}` }),
+  );
+};
