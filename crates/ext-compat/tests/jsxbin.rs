@@ -19,39 +19,48 @@ globalThis.craft = {
 
 const DRIVER: &str = r#"
 import { session } from "craft:extendscript";
+import { decode } from "craft:extendscript/jsxbin";
+globalThis.decoded = (source) => decode(source, "~/loop.jsxbin");
 globalThis.start = (source, options) => {
-  session(source, options).run().then((r) => { globalThis.result = r; }, (e) => { globalThis.result = { thrown: String(e) }; });
+  const alerts = [];
+  let calls = 0;
+  const globals = () => ({
+    alert: (text) => { alerts.push(String(text)); },
+    MyMethod: (n) => n * 2,
+    AnotherMethod: (text) => text.length,
+    callme: (n) => n - 2,
+    document: { getElementById: (id) => `#${id}` },
+    testMethod: () => {
+      if (++calls > 3) throw new Error("testMethod stops the loop");
+      return 60000;
+    },
+  });
+  session(source, { ...options, globals }).run().then(
+    (r) => { globalThis.result = { ...r, alerts }; },
+    (e) => { globalThis.result = { thrown: String(e) }; },
+  );
 };
 "#;
 
-const FUNCTIONS: &str = "@JSXBIN@ES@2.0@BBDMBzFjHjSjFjFjUBBzEjOjBjNjFCBBBbBCzBhLDCDFeHiIjFjMjMjPhMhAVCFeBhBDBBzDjBjEjEENnCzBjBFzBjCGBBBbBCDVFVGJBCDCDEVBBFeDiBjOjOnFeBhAEVECFdCFdDn";
-const FUNCTIONS_JSX: &str = r#"function greet(name) { return "Hello, " + name + "!"; }
-var add = function (a, b) { return a + b; };
-greet("Ann") + " " + add(2, 3);"#;
-
-const LOOPS: &str = "@JSXBIN@ES@2.0@BBIDBBzFjUjPjUjBjMBFdALBDBBzBjJCFdACzBhcDVCFdKQzChLhLEnVCBBCOBCzChdhdFVCFdFaBnnJBSzChLhdGVBVCDBBzBjOHFdAfBFbyBBCJBQEnVHOBCzBheIVHFdDKBnnDBCzEjLjFjZjTJFeAzBjPKWCBjBFdBBjCFdCGBDBBzBjLLnVKJBSGVJVLHBBBBJBSzChNhdMVBFdBCIVBFdhGJBEXADVBVHVJzEjKjPjJjONBFeBhMn";
-const LOOPS_JSX: &str = r#"var total = 0;
-for (var i = 0; i < 10; i++) { if (i == 5) continue; total += i; }
-var n = 0;
-while (true) { n++; if (n > 3) break; }
-var keys = "", o = { a: 1, b: 2 };
-for (var k in o) keys += k;
-do { total -= 1; } while (total > 38);
-[total, n, keys].join(",");"#;
-
-const TRY_CATCH: &str = "@JSXBIN@ES@2.0@BBFDBBzDjMjPjHBAAeBBBBdBEVzFiFjSjSjPjSCBFeEjCjPjPjNyyzBjFDBBBJBEXVBzEjQjVjTjIEBXVDzHjNjFjTjTjBjHjFFnyBBBJBEXVBEBFeEjEjPjOjFnDBBzFjQjPjJjOjUGWCBjYFdDFjUjIjFhAjZFdEJBEXVBEBCzBhKHXVGzBjYIRVGFeFjUjIjFhAjZnJBEXVBzEjKjPjJjOJBFeBjcn";
-const TRY_CATCH_JSX: &str = r#"var log = [];
-try { throw new Error("boom"); } catch (e) { log.push(e.message); } finally { log.push("done"); }
-var point = { x: 3, "the y": 4 };
-log.push(point.x * point["the y"]);
-log.join("|");"#;
-
-const STRINGS: &str = "@JSXBIN@ES@2.0@BBDMBzEjLjJjOjEBBzBjWCBBBcBPzGjUjZjQjFjPjGDVCDnFeGjOjVjNjCjFjSBbBFeBjOnFeGjTjUjSjJjOjHBbBFeBjTyBbBFeBhfJBEXVzBhEEzHjXjSjJjUjFjMjOFBCzBhLGCGEVBBFdBnEVBBFeBjYnEVBBFannJBUEXZCjChLBjHzEjUjFjTjUHBFeHjBjCnJ2DhGhCKjDnFd8AAAAAAnYlfFdA";
-const STRINGS_JSX: &str = r#"function kind(v) {
-  switch (typeof v) { case "number": return "n"; case "string": return "s"; default: return "?"; }
+macro_rules! samples {
+    ($version:literal: $($name:ident),* $(,)?) => {
+        &[$((
+            stringify!($name),
+            include_str!(concat!("../src/jsxbin/samples/", $version, "/", stringify!($name), ".jsx")),
+            include_str!(concat!("../src/jsxbin/samples/", $version, "/", stringify!($name), ".jsxbin")),
+        )),*]
+    };
 }
-$.writeln(kind(1) + kind("x") + kind(null));
-/b+/g.test("ab\u00e9\u2603\x22\nc") ? -1.5 : 0;"#;
+
+type Sample = (&'static str, &'static str, &'static str);
+
+const V2: &[Sample] = samples!("v2.0": arrays, assignment_operators, binary_arithmetic_operators, binary_bitwise_operators, comparison_operators, conditional_operator, do_while_loop, exceptions, for_in_loop, for_loop, functions, if_statement, labels, logical_operators, methods, number_systems, objects, regex, strings, switch_statement, unary_arithmetic_operators, unary_bitwise_operators, unicode_string, variables, while_loop, with_statement, xml);
+
+const V1: &[Sample] = samples!("v1.0": arrays, assignment_operators, binary_bitwise_operators, comparison_operators, conditional_operator, do_while_loop, exceptions, for_in_loop, for_loop, functions, if_statement, labels, logical_operators, methods, objects, regex, strings, switch_statement, unary_arithmetic_operators, unary_bitwise_operators, unicode_string, variables, while_loop, with_statement, xml);
+
+const NOT_ES_SOURCE: &[&str] = &["conditional_operator", "exceptions", "objects", "strings", "variables", "xml"];
+
+const NEVER_ENDS: &[&str] = &["do_while_loop"];
 
 struct Es {
     context: Context,
@@ -89,56 +98,114 @@ impl Es {
             serde_json::from_str(&text).unwrap()
         })
     }
+
+    fn decode(&self, source: &str) -> String {
+        self.context.with(|ctx| ctx.eval(format!("decoded({})", json!(source))).unwrap())
+    }
 }
 
-fn done(output: &str, value: Value) -> Value {
-    json!({ "state": "done", "output": output, "value": value, "errors": [], "windows": [] })
+fn sample(samples: &[Sample], name: &str) -> (&'static str, &'static str) {
+    let (_, jsx, jsxbin) = samples.iter().find(|(n, _, _)| *n == name).unwrap();
+    (jsx, jsxbin)
+}
+
+fn decoded(samples: &[Sample], name: &str) -> Value {
+    Es::new(json!({})).run(sample(samples, name).1, &format!("~/{name}.jsxbin"))
+}
+
+fn finished(alerts: Value, errors: Value) -> Value {
+    json!({ "state": "done", "output": "", "errors": errors, "windows": [], "alerts": alerts })
+}
+
+fn ran(alerts: Value, value: Value) -> Value {
+    json!({ "state": "done", "output": "", "value": value, "errors": [], "windows": [], "alerts": alerts })
 }
 
 fn failed(error: &str) -> Value {
-    json!({ "state": "done", "output": "", "errors": [error], "windows": [] })
+    finished(json!([]), json!([error]))
 }
 
-fn round_trip(jsxbin: &str, jsx: &str) -> Value {
-    let es = Es::new(json!({}));
-    let decoded = es.run(jsxbin, "~/script.jsxbin");
-    assert_eq!(decoded, es.run(jsx, "~/script.jsx"));
-    decoded
-}
-
-#[test]
-fn functions_decode_and_run_like_their_source() {
-    assert_eq!(round_trip(FUNCTIONS, FUNCTIONS_JSX), done("", json!("Hello, Ann! 5")));
+fn assert_runs_like_source(samples: &[Sample]) {
+    for (name, jsx, jsxbin) in samples.iter().filter(|(name, _, _)| !NOT_ES_SOURCE.contains(name) && !NEVER_ENDS.contains(name)) {
+        let compiled = Es::new(json!({})).run(jsxbin, &format!("~/{name}.jsxbin"));
+        assert_eq!(compiled, Es::new(json!({})).run(jsx, &format!("~/{name}.jsx")), "{name}");
+    }
 }
 
 #[test]
-fn loops_decode_and_run_like_their_source() {
-    assert_eq!(round_trip(LOOPS, LOOPS_JSX), done("", json!("38,4,ab")));
+fn every_toolkit_compiled_v2_sample_runs_like_its_source() {
+    assert_runs_like_source(V2);
 }
 
 #[test]
-fn try_catch_and_objects_decode_and_run_like_their_source() {
-    assert_eq!(round_trip(TRY_CATCH, TRY_CATCH_JSX), done("", json!("boom|done|12")));
+fn every_toolkit_compiled_v1_sample_runs_like_its_source() {
+    assert_runs_like_source(V1);
 }
 
 #[test]
-fn strings_switches_and_regexps_decode_and_run_like_their_source() {
-    assert_eq!(round_trip(STRINGS, STRINGS_JSX), done("ns?\n", json!(-1.5)));
+fn compiled_functions_and_methods_run() {
+    assert_eq!(decoded(V2, "functions"), finished(json!([]), json!(["TypeError: not a function"])));
+    assert_eq!(decoded(V2, "methods"), finished(json!(["foo1/2 a-Yb-Z", "m1/m3/m4 a-Xa-Xc-X"]), json!(["TypeError: not a function"])));
+    assert_eq!(decoded(V1, "methods"), finished(json!(["foo1/2 a-Yb-Z", "m1/m3/m4 a-Xa-Xc-X"]), json!(["TypeError: not a function"])));
+}
+
+#[test]
+fn compiled_loops_and_labels_run() {
+    let inner = ["b = 0", "b = 1", "b = 2", "b = 4", "b = 5"];
+    let mut alerts = vec![];
+    for a in 0..4 {
+        alerts.push(format!("a = {a}"));
+        alerts.extend(inner.iter().map(|b| b.to_string()));
+    }
+    alerts.extend(["Hello".to_string(), "World".to_string()]);
+    alerts.extend((0..10).map(|a| format!("a = {a}")));
+    assert_eq!(decoded(V2, "labels"), finished(json!(alerts), json!([])));
+    assert_eq!(decoded(V2, "while_loop"), ran(json!([]), json!(1)));
+    assert_eq!(decoded(V2, "for_loop"), finished(json!([]), json!(["Error: testMethod stops the loop"])));
+}
+
+#[test]
+fn compiled_try_catch_objects_and_strings_run() {
+    assert_eq!(decoded(V2, "exceptions"), finished(json!([]), json!(["Error: test error throw"])));
+    assert_eq!(decoded(V2, "for_in_loop"), ran(json!([]), json!("fifty")));
+    assert_eq!(decoded(V2, "assignment_operators"), ran(json!([]), json!("[object Object]")));
+    assert_eq!(decoded(V2, "regex"), ran(json!([]), json!("ratutum")));
+    assert_eq!(decoded(V2, "binary_arithmetic_operators"), ran(json!([]), json!(232)));
 }
 
 #[test]
 fn included_and_evaluated_jsxbin_files_run() {
-    let es = Es::new(json!({ "~/lib/functions.jsxbin": FUNCTIONS }));
-    assert_eq!(es.run("#include \"lib/functions.jsxbin\"\ngreet(\"Bo\");", "~/main.jsx"), done("", json!("Hello, Bo!")));
-    assert_eq!(es.run("$.evalFile(\"~/lib/functions.jsxbin\");", "~/main.jsx"), done("", json!("Hello, Ann! 5")));
+    let (_, library) = sample(V2, "methods");
+    let es = Es::new(json!({ "~/lib/methods.jsxbin": library }));
+    assert_eq!(
+        es.run("#include \"lib/methods.jsxbin\"\n", "~/main.jsx"),
+        finished(json!(["foo1/2 a-Yb-Z", "m1/m3/m4 a-Xa-Xc-X"]), json!(["TypeError: not a function"]))
+    );
+    assert_eq!(
+        es.run("try { $.evalFile(\"~/lib/methods.jsxbin\"); } catch (e) {}\nnew Foo(1).pyz() + px.call({ prefix: \"q-\" });", "~/main.jsx"),
+        ran(json!(["foo1/2 a-Yb-Z", "m1/m3/m4 a-Xa-Xc-X"]), json!("a-Yq-X"))
+    );
+}
+
+#[test]
+fn a_compiled_do_while_loop_decodes_to_its_loop() {
+    assert_eq!(
+        Es::new(json!({})).decode(sample(V2, "do_while_loop").1),
+        "var cond, test1;\nvar cond = \"50\";\nvar test1 = \"test\";\ndo {\n(test1 = \"nothing\");\n} while (cond);"
+    );
+}
+
+#[test]
+fn e4x_syntax_fails_with_a_named_error() {
+    assert_eq!(decoded(V2, "xml"), failed("JsxbinError: ~/xml.jsxbin: the script uses E4X XML syntax, which this runtime does not run at offset 33"));
 }
 
 #[test]
 fn an_unknown_node_fails_with_a_named_error() {
     let es = Es::new(json!({}));
     assert_eq!(
-        es.run("@JSXBIN@ES@2.0@BBBq", "~/odd.jsxbin"),
-        failed("JsxbinError: ~/odd.jsxbin: the jsxbin node \"q\" is not one this decoder knows at offset 4")
+        es.run("@JSXBIN@ES@2.0@MyBbyBn0ABJAnAvzBjBBf0DzACByB", "~/odd.jsxbin"),
+        failed("JsxbinError: ~/odd.jsxbin: the jsxbin node \"v\" is not one this decoder knows at offset 15")
     );
 }
 
@@ -146,8 +213,8 @@ fn an_unknown_node_fails_with_a_named_error() {
 fn an_unknown_version_fails_with_a_named_error() {
     let es = Es::new(json!({}));
     assert_eq!(
-        es.run("@JSXBIN@ES@1.0@BBA", "~/old.jsxbin"),
-        failed("JsxbinError: ~/old.jsxbin is jsxbin version 1.0, and this decoder reads version 2.0")
+        es.run("@JSXBIN@ES@3.0@MyBn0DzABByB", "~/new.jsxbin"),
+        failed("JsxbinError: ~/new.jsxbin is jsxbin version 3.0, and this decoder reads versions 1.0 and 2.0")
     );
 }
 
@@ -155,7 +222,16 @@ fn an_unknown_version_fails_with_a_named_error() {
 fn a_symbol_used_before_its_definition_fails_with_a_named_error() {
     let es = Es::new(json!({}));
     assert_eq!(
-        es.run("@JSXBIN@ES@2.0@BBBJBVC", "~/broken.jsxbin"),
-        failed("JsxbinError: ~/broken.jsxbin: symbol 2 is used before it is defined at offset 7")
+        es.run("@JSXBIN@ES@2.0@MyBbyBn0ABJAnAjCf0DzACByB", "~/broken.jsxbin"),
+        failed("JsxbinError: ~/broken.jsxbin: symbol 2 is used before it is defined at offset 16")
+    );
+}
+
+#[test]
+fn a_truncated_file_fails_with_a_named_error() {
+    let es = Es::new(json!({}));
+    assert_eq!(
+        es.run("@JSXBIN@ES@2.0@MyBbyBn0AB", "~/cut.jsxbin"),
+        failed("JsxbinError: ~/cut.jsxbin: the count 1 does not fit the data at offset 10")
     );
 }
