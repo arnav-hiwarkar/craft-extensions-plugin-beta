@@ -296,6 +296,10 @@ impl<A: AppHost> Runtime<A> {
 
     pub fn stop_all(&mut self) {
         self.supervisor.stop_all();
+        self.services.retain(|_| false);
+        for (plugin, problem) in self.services.present(&mut self.host) {
+            self.problems.push((plugin, problem));
+        }
         let stopped = OpError::new(Code::Cancelled, "plugins were stopped");
         for running in self.actions.values_mut() {
             running.txn.end(&mut self.host, stopped.clone());
@@ -326,6 +330,8 @@ impl<A: AppHost> Runtime<A> {
     fn refresh(&mut self) {
         if matches!(self.view.refresh_if_changed(), Ok(true)) && !self.safe_mode {
             (self.plugins, self.problems) = load::load(&self.store, &self.view, &self.app);
+            let plugins = &self.plugins;
+            self.services.retain(|plugin| plugins.contains_key(plugin));
         }
         let revoked = OpError::denied("permissions changed while this was running");
         for running in self.actions.values_mut() {

@@ -212,3 +212,64 @@ fn contributions_report_their_kind_and_command_actions_only_reach_commands() {
     let refused = runtime.dispatch(action("run", ActionKind::Tool)).unwrap_err();
     assert_eq!(refused.message, "run is not a contribution that takes tool actions");
 }
+
+#[test]
+fn turning_a_plugin_off_retracts_its_surfaces_and_menu() {
+    let harness = Harness::new();
+    let plugin = harness.install("org.example.mine", &idle(), &[]);
+    let mut runtime = harness.runtime(Shell::default());
+    let show = json!({ "surface": { "surface": "overlay", "key": "guides", "target": "viewport" }, "rev": 1, "tree": { "type": "separator" } });
+    let menu = json!({ "items": [{ "command": "run", "label": "Run", "place": { "app": ["Plugins"] }, "shortcut": "Cmd+Shift+J" }] });
+    assert_eq!(call(&mut runtime, &plugin, "ui.show", show), Ok(Value::Null));
+    assert_eq!(call(&mut runtime, &plugin, "ui.menu", menu), Ok(Value::Null));
+    runtime.host_mut().presented.clear();
+
+    harness.store().set_enabled(&testkit::app(), &plugin, "run", false).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    runtime.pump(BUDGET);
+    assert_eq!(
+        runtime.host().presented,
+        vec![(plugin.clone(), SurfaceChange::Close { key: "guides".into() }), (plugin.clone(), SurfaceChange::Menu(vec![]))]
+    );
+    runtime.pump(BUDGET);
+    assert_eq!(runtime.host().presented.len(), 2);
+}
+
+#[test]
+fn stopping_all_plugins_retracts_their_surfaces() {
+    let harness = Harness::new();
+    let plugin = harness.install("org.example.mine", &idle(), &[]);
+    let mut runtime = harness.runtime(Shell::default());
+    let show = json!({ "surface": { "surface": "overlay", "key": "guides", "target": "viewport" }, "rev": 1, "tree": { "type": "separator" } });
+    assert_eq!(call(&mut runtime, &plugin, "ui.show", show), Ok(Value::Null));
+    runtime.host_mut().presented.clear();
+
+    runtime.stop_all();
+    assert_eq!(runtime.host().presented, vec![(plugin.clone(), SurfaceChange::Close { key: "guides".into() })]);
+}
+
+#[test]
+fn fs_read_over_the_inline_limit_is_refused_and_ranged_reads_serve_it() {
+    let harness = Harness::new();
+    let plugin = harness.install("org.example.reader", &idle(), &["files.read:picked"]);
+    let folder = harness.root().join("docs");
+    std::fs::create_dir_all(&folder).unwrap();
+    let large = folder.join("large.bin");
+    std::fs::write(&large, vec![7u8; 70_000]).unwrap();
+    let large = large.canonicalize().unwrap();
+    let mut runtime = harness.runtime(Shell { chosen: Some(large.clone()), ..Shell::default() });
+    let shown = large.to_string_lossy().into_owned();
+    assert_eq!(call(&mut runtime, &plugin, "fs.pick", json!({ "mode": "open" })), Ok(json!({ "path": shown })));
+
+    for _ in 0..2 {
+        let refused = call(&mut runtime, &plugin, "fs.read", json!({ "path": shown })).unwrap_err();
+        assert_eq!(
+            (refused.code, refused.message.as_str()),
+            (Code::Budget, "fs.read: 70000 bytes is more than the 65536 a reply carries; fs.read takes an offset and length")
+        );
+    }
+    let tail = call(&mut runtime, &plugin, "fs.read", json!({ "path": shown, "offset": 65_536, "length": 65_536 })).unwrap();
+    assert_eq!(tail, json!({ "data": vec![7u8; 70_000 - 65_536] }));
+    let head = call(&mut runtime, &plugin, "fs.read", json!({ "path": shown, "offset": 0, "length": 65_536 })).unwrap();
+    assert_eq!(head["data"].as_array().map(Vec::len), Some(65_536));
+}

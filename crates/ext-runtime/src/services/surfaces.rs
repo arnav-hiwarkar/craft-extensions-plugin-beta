@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 struct Owned {
+    caller: Identity,
     surfaces: PluginSurfaces,
     shown: BTreeMap<String, (u64, Node)>,
     menu: Vec<MenuItem>,
@@ -26,10 +27,12 @@ impl Surfaces {
     pub(crate) fn serve(&mut self, caller: &Identity, op: &str, args: Value) -> Result<Value, OpError> {
         let owner = caller.plugin.as_str();
         let owned = self.owned.entry(caller.plugin.clone()).or_insert_with(|| Owned {
+            caller: caller.clone(),
             surfaces: PluginSurfaces::new(owner),
             shown: BTreeMap::new(),
             menu: Vec::new(),
         });
+        owned.caller.clone_from(caller);
         let change = match op {
             "ui.show" => {
                 let spec: SurfaceSpec = field(op, &args, "surface")?;
@@ -96,6 +99,20 @@ impl Surfaces {
         };
         self.pending.push((caller.clone(), change));
         Ok(json!(null))
+    }
+
+    pub(crate) fn retain(&mut self, running: impl Fn(&ExtensionId) -> bool) {
+        let gone: Vec<ExtensionId> = self.owned.keys().filter(|plugin| !running(plugin)).cloned().collect();
+        for plugin in gone {
+            let Some(owned) = self.owned.remove(&plugin) else { continue };
+            self.keys.release(plugin.as_str());
+            for spec in owned.surfaces.all() {
+                self.pending.push((owned.caller.clone(), SurfaceChange::Close { key: spec.key().to_owned() }));
+            }
+            if !owned.menu.is_empty() {
+                self.pending.push((owned.caller, SurfaceChange::Menu(Vec::new())));
+            }
+        }
     }
 
     pub(crate) fn take(&mut self) -> Vec<(Identity, SurfaceChange)> {

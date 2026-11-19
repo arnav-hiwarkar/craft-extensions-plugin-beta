@@ -1,7 +1,7 @@
 mod surfaces;
 
 use crate::caller::Identity;
-use crate::files::{Dialogs, Files, Pick};
+use crate::files::{Dialogs, Files, INLINE_BYTES, Pick};
 use crate::host::{AppHost, Code, OpError};
 use craft_ext_core::id::ExtensionId;
 use serde_json::Value;
@@ -32,8 +32,27 @@ impl Services {
     pub(crate) fn serve<H: AppHost>(&mut self, host: &mut H, caller: &Identity, op: &str, args: Value) -> Result<Value, OpError> {
         match op.split_once('.').map(|(service, _)| service) {
             Some("ui") => self.surfaces.serve(caller, op, args),
-            Some("fs" | "media") => self.files.serve(&caller.plugin, op, &args, &mut Picker { host, caller }),
+            Some("fs" | "media") => self.files(host, caller, op, &args),
             _ => Err(OpError::new(Code::Unsupported, format!("{op} is not served in this app yet"))),
+        }
+    }
+
+    pub(crate) fn retain(&mut self, running: impl Fn(&ExtensionId) -> bool) {
+        self.surfaces.retain(running);
+    }
+
+    fn files<H: AppHost>(&mut self, host: &mut H, caller: &Identity, op: &str, args: &Value) -> Result<Value, OpError> {
+        let served = self.files.serve(&caller.plugin, op, args, &mut Picker { host, caller })?;
+        match served.get("lease").and_then(Value::as_u64) {
+            Some(lease) => {
+                self.files.release(&caller.plugin, lease);
+                let bytes = served.get("bytes").and_then(Value::as_u64).unwrap_or_default();
+                Err(OpError::new(
+                    Code::Budget,
+                    format!("{op}: {bytes} bytes is more than the {INLINE_BYTES} a reply carries; fs.read takes an offset and length"),
+                ))
+            }
+            None => Ok(served),
         }
     }
 
