@@ -1,11 +1,15 @@
 use crate::caller::Identity;
+use crate::files::Pick;
 use craft_ext_core::classes::ClassTable;
 use craft_ext_core::contract::Provided;
-use craft_ext_core::id::ExtensionId;
 use craft_ext_core::permission::Permission;
-use craft_ext_core::ui::Node;
+use craft_ext_core::ui::handles::Overlay;
+use craft_ext_core::ui::menu::MenuItem;
+use craft_ext_core::ui::surface::SurfaceSpec;
+use craft_ext_core::ui::tree::Node;
 use serde_json::{Value, json};
 use std::fmt;
+use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
@@ -125,6 +129,15 @@ pub struct AppEvent {
     pub payload: Value,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum SurfaceChange {
+    Show { spec: SurfaceSpec, rev: u64, tree: Node },
+    Update { key: String, rev: u64, tree: Node },
+    Overlay { key: String, rev: u64, overlay: Overlay },
+    Close { key: String },
+    Menu(Vec<MenuItem>),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HookPoint {
     pub name: &'static str,
@@ -147,7 +160,13 @@ pub trait AppHost {
     fn abort(&mut self);
     fn read_pixels(&self, region: &PixelRegion, into: &mut [u8]) -> Result<(), OpError>;
     fn write_pixels(&mut self, region: &PixelRegion, from: &[u8]) -> Result<(), OpError>;
-    fn present(&mut self, plugin: &ExtensionId, surface: &str, tree: Node) -> Result<(), OpError>;
+    fn present(&mut self, caller: &Identity, change: SurfaceChange) -> Result<(), OpError>;
+    fn pick(&mut self, _caller: &Identity, _mode: Pick, _title: &str) -> Option<PathBuf> {
+        None
+    }
+    fn service(&mut self, op: &str, _args: Value) -> Result<Value, OpError> {
+        Err(OpError::new(Code::Unsupported, format!("{op} is served by the plugin runtime, not the app")))
+    }
     fn poll_events(&mut self, into: &mut Vec<AppEvent>);
     fn hook_points(&self) -> &[HookPoint];
     fn gpu(&self) -> Option<&Self::Gpu>;

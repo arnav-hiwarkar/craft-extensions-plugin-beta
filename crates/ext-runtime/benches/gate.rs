@@ -1,10 +1,10 @@
 use craft_ext_core::classes::ClassTable;
 use craft_ext_core::id::ExtensionId;
 use craft_ext_core::permission::Permission;
-use craft_ext_core::ui::Node;
 use craft_ext_core::version::Version;
+use craft_ext_runtime::caller::Identity;
 use craft_ext_runtime::gate::{self, Activity, Caller, Cx, Grants};
-use craft_ext_runtime::host::{AppEvent, AppHost, Command, HookPoint, OpError, OpKind, OpSpec, PixelRegion};
+use craft_ext_runtime::host::{AppEvent, AppHost, Command, HookPoint, OpError, OpKind, OpSpec, PixelRegion, SurfaceChange};
 use serde_json::{Value, json};
 use std::hint::black_box;
 use std::time::{Duration, Instant};
@@ -58,7 +58,7 @@ impl AppHost for App {
         Ok(())
     }
 
-    fn present(&mut self, _plugin: &ExtensionId, _surface: &str, _tree: Node) -> Result<(), OpError> {
+    fn present(&mut self, _caller: &Identity, _change: SurfaceChange) -> Result<(), OpError> {
         Ok(())
     }
 

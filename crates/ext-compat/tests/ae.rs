@@ -2,10 +2,10 @@ use craft_ext_compat::{CEP_PAGE, PRELUDES};
 use craft_ext_core::classes::{ClassTable, CommandClass};
 use craft_ext_core::id::ExtensionId;
 use craft_ext_core::permission::Permission;
-use craft_ext_core::ui::Node;
 use craft_ext_core::version::Version;
+use craft_ext_runtime::caller::Identity;
 use craft_ext_runtime::gate::{self, Activity, Caller, Cx, Grants};
-use craft_ext_runtime::host::{AppEvent, AppHost, Code, Command, HookPoint, OpError, OpSpec, PixelRegion};
+use craft_ext_runtime::host::{AppEvent, AppHost, Code, Command, HookPoint, OpError, OpSpec, PixelRegion, SurfaceChange};
 use rquickjs::loader::{BuiltinLoader, BuiltinResolver};
 use rquickjs::{Context, Function, Module, Runtime};
 use serde_json::{Value, json};
@@ -350,7 +350,7 @@ impl AppHost for EffectCraft {
         Err(OpError::new(Code::Unsupported, "no pixels"))
     }
 
-    fn present(&mut self, _plugin: &ExtensionId, _surface: &str, _tree: Node) -> Result<(), OpError> {
+    fn present(&mut self, _caller: &Identity, _change: SurfaceChange) -> Result<(), OpError> {
         Ok(())
     }
 

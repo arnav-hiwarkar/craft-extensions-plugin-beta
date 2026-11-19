@@ -7,9 +7,11 @@ pub use inbox::Wake;
 use crate::caller::{Acting, Identity};
 use crate::gate::{self, Activity, Caller, Cx, Grants};
 use crate::host::{AppHost, Code, OpError};
+use crate::services::Services;
 use crate::supervisor::{self, Config, Context, Crash, Key, Supervisor};
 use crate::txn::Txn;
 use craft_ext_core::id::{AppId, ExtensionId};
+use craft_ext_core::manifest::v2::Kind;
 use craft_ext_core::permission::Permission;
 use craft_ext_core::version::Version;
 use craft_ext_ipc::Fault;
@@ -72,6 +74,15 @@ impl ActionKind {
         }
     }
 
+    fn serves(self, kind: Kind) -> bool {
+        match self {
+            Self::Command => kind == Kind::Command,
+            Self::Tool => kind == Kind::Tool,
+            Self::Hook => kind == Kind::Hook,
+            Self::UiEvent => matches!(kind, Kind::Command | Kind::Panel | Kind::Window | Kind::Overlay | Kind::Tool | Kind::Menu),
+        }
+    }
+
     fn context(self) -> Context {
         match self {
             Self::Command => Context::Command,
@@ -79,6 +90,14 @@ impl ActionKind {
             Self::Hook => Context::Hook,
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Contribution {
+    pub plugin: ExtensionId,
+    pub id: String,
+    pub label: String,
+    pub kind: Kind,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -131,6 +150,7 @@ pub struct Runtime<A: AppHost> {
     next: u64,
     outcomes: Vec<Outcome>,
     activity: Activity,
+    services: Services,
 }
 
 impl<A: AppHost> Runtime<A> {
@@ -140,6 +160,7 @@ impl<A: AppHost> Runtime<A> {
         let store = Store::at(&options.store);
         let safe_mode = safe_mode(options.safe_mode);
         let (plugins, problems) = if safe_mode { Default::default() } else { load::load(&store, &view, &options.app) };
+        let services = Services::open(&options.store.join("files").join(format!("{}.json", options.app.as_str())))?;
         let (inbox, inbound) = Inbox::new(options.wake);
         let serve: Arc<dyn supervisor::Serve> = inbox.clone();
         let provided = host.provided();
@@ -161,6 +182,7 @@ impl<A: AppHost> Runtime<A> {
             next: 1,
             outcomes: Vec::new(),
             activity: Activity::default(),
+            services,
         })
     }
 
@@ -176,8 +198,18 @@ impl<A: AppHost> Runtime<A> {
         self.safe_mode
     }
 
-    pub fn contributions(&self) -> Vec<(ExtensionId, String, String)> {
-        self.plugins.iter().flat_map(|(id, loaded)| loaded.contributions.iter().map(|(c, label)| (id.clone(), c.clone(), label.clone()))).collect()
+    pub fn contributions(&self) -> Vec<Contribution> {
+        self.plugins
+            .iter()
+            .flat_map(|(plugin, loaded)| {
+                loaded.contributions.iter().map(|(id, (label, kind))| Contribution {
+                    plugin: plugin.clone(),
+                    id: id.clone(),
+                    label: label.clone(),
+                    kind: *kind,
+                })
+            })
+            .collect()
     }
 
     pub fn problems(&self) -> &[(ExtensionId, String)] {
@@ -198,8 +230,11 @@ impl<A: AppHost> Runtime<A> {
 
     pub fn dispatch(&mut self, action: Action) -> Result<ActionId, OpError> {
         let loaded = self.plugins.get(&action.plugin).ok_or_else(|| OpError::not_found(&format!("plugin {}", action.plugin.as_str())))?;
-        let label =
+        let (label, kind) =
             loaded.contributions.get(&action.contribution).ok_or_else(|| OpError::not_found(&format!("contribution {}", action.contribution)))?;
+        if !action.kind.serves(*kind) {
+            return Err(OpError::invalid(format!("{} is not a contribution that takes {} actions", action.contribution, action.kind.name())));
+        }
         let key = loaded.plugin.key.clone();
         if !Grants::live(&self.view, &key.id, key.version) {
             return Err(OpError::denied("this plugin has been turned off"));
@@ -252,6 +287,9 @@ impl<A: AppHost> Runtime<A> {
         later.append(&mut self.queue);
         self.queue = later;
         let owner = self.owner();
+        for (plugin, problem) in self.services.present(&mut self.host) {
+            self.problems.push((plugin, problem));
+        }
         let waiting = self.queue.iter().filter(|item| matches!(item, Inbound::Call { .. })).count();
         Frame { ran, waiting, repaint: self.queue.iter().any(|item| !held(item, owner)) }
     }
@@ -322,7 +360,7 @@ impl<A: AppHost> Runtime<A> {
         };
         let wire = loaded.wire;
         let json = wire.json(args).map_err(|e| fault(&e))?;
-        let Runtime { host, view, activity, actions, .. } = self;
+        let Runtime { host, view, activity, actions, services, .. } = self;
         let view = &*view;
         let mut identity = Identity {
             plugin: key.id.clone(),
@@ -341,7 +379,7 @@ impl<A: AppHost> Runtime<A> {
                 }
                 identity.contribution = Some(running.contribution.clone());
                 let caller = &running.caller;
-                let mut host = Acting { host, caller: &identity };
+                let mut host = Acting { host, caller: &identity, services };
                 running.txn.run(&mut host, |host| gate::admit(&*host, &mut Cx { caller, grants: view, activity }, method, &json)?.execute(host, view))
             }
             None => {
@@ -353,9 +391,10 @@ impl<A: AppHost> Runtime<A> {
                     generation: view.generation(&key.id),
                 };
                 let mut txn = Txn::new(caller.label.clone());
-                let mut host = Acting { host, caller: &identity };
-                let result = txn
-                    .run(&mut host, |host| gate::admit(&*host, &mut Cx { caller: &caller, grants: view, activity }, method, &json)?.execute(host, view));
+                let mut host = Acting { host, caller: &identity, services };
+                let result = txn.run(&mut host, |host| {
+                    gate::admit(&*host, &mut Cx { caller: &caller, grants: view, activity }, method, &json)?.execute(host, view)
+                });
                 txn.finish(&mut host, result)
             }
         };

@@ -6,6 +6,7 @@ pub mod hooks;
 pub mod host;
 pub mod launch;
 pub mod runtime;
+pub mod services;
 pub mod supervisor;
 pub mod testkit;
 pub mod txn;

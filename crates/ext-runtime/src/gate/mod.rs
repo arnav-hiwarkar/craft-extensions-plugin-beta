@@ -3,7 +3,7 @@ mod batch;
 
 pub use activity::{Activity, Entry};
 
-use crate::host::{AppHost, Code, OpError, none};
+use crate::host::{AppHost, OpError, none};
 use craft_ext_core::classes::{Access, CommandClass};
 use craft_ext_core::id::ExtensionId;
 use craft_ext_core::limits::LIMITS;
@@ -59,8 +59,11 @@ pub struct Admitted {
 
 type Rule = fn(&Value) -> Vec<Permission>;
 
-fn ui_window(_: &Value) -> Vec<Permission> {
-    vec![Permission::UiWindow]
+fn shown(args: &Value) -> Vec<Permission> {
+    match args.pointer("/surface/surface").and_then(Value::as_str) {
+        Some("window") => vec![Permission::UiWindow],
+        _ => Vec::new(),
+    }
 }
 
 fn files_read(_: &Value) -> Vec<Permission> {
@@ -88,13 +91,12 @@ fn document_edit(_: &Value) -> Vec<Permission> {
 }
 
 static SERVICE_OPS: &[(&str, Service, Rule)] = &[
-    ("ui.show", Service::Ui, none),
+    ("ui.show", Service::Ui, shown),
     ("ui.update", Service::Ui, none),
     ("ui.close", Service::Ui, none),
     ("ui.menu", Service::Ui, none),
     ("ui.tool", Service::Ui, none),
     ("ui.overlay", Service::Ui, none),
-    ("ui.window", Service::Ui, ui_window),
     ("fs.pick", Service::Fs, pick),
     ("fs.read", Service::Fs, files_read),
     ("fs.list", Service::Fs, files_read),
@@ -250,6 +252,6 @@ fn run_one<H: AppHost>(host: &mut H, call: Call) -> Result<Value, OpError> {
             Ok(json!({ "id": command.id, "label": command.label, "class": class.name(), "params": command.params }))
         }
         Call::Batch(_) => Err(OpError::invalid("app.batch: a step cannot be app.batch")),
-        Call::Service { op, .. } => Err(OpError::new(Code::Unsupported, format!("{op} is served by the runtime, not the app"))),
+        Call::Service { op, args, .. } => host.service(op, args),
     }
 }

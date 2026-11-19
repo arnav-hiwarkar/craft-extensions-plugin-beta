@@ -97,7 +97,7 @@ pub struct Page {
 impl Page {
     pub fn open<A: AppHost>(runtime: &Runtime<A>, plugin: &ExtensionId, contribution: &str) -> Result<Page, OpError> {
         let not_web = || OpError::invalid(format!("{} has no web panel {contribution}", plugin.as_str()));
-        if !runtime.contributions().iter().any(|(id, c, _)| id == plugin && c == contribution) {
+        if !runtime.contributions().iter().any(|c| c.plugin == *plugin && c.id == contribution) {
             return Err(not_web());
         }
         let root = runtime.package(plugin).ok_or_else(not_web)?.to_path_buf();

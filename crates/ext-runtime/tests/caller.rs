@@ -4,11 +4,10 @@ use craft_ext_core::classes::ClassTable;
 use craft_ext_core::contract::Provided;
 use craft_ext_core::id::ExtensionId;
 use craft_ext_core::permission::{DocScope, Permission};
-use craft_ext_core::ui::Node;
 use craft_ext_core::version::Version;
 use craft_ext_ipc::Fault;
 use craft_ext_runtime::caller::Identity;
-use craft_ext_runtime::host::{AppEvent, AppHost, Code, Command, HookPoint, OpError, OpKind, OpSpec, PixelRegion};
+use craft_ext_runtime::host::{AppEvent, AppHost, Code, Command, HookPoint, OpError, OpKind, OpSpec, PixelRegion, SurfaceChange};
 use craft_ext_runtime::runtime::{Action, ActionKind, BUDGET};
 use craft_ext_runtime::supervisor::{Config, Context, Key, Plugin, Process, Serve, Supervisor};
 use craft_ext_runtime::testkit::{self, EDIT, End, FakeApp, Harness, legacy_plugin, pump_until, submit};
@@ -91,8 +90,8 @@ impl AppHost for DataApp {
         self.app.write_pixels(region, from)
     }
 
-    fn present(&mut self, plugin: &ExtensionId, surface: &str, tree: Node) -> Result<(), OpError> {
-        self.app.present(plugin, surface, tree)
+    fn present(&mut self, caller: &Identity, change: SurfaceChange) -> Result<(), OpError> {
+        self.app.present(caller, change)
     }
 
     fn poll_events(&mut self, into: &mut Vec<AppEvent>) {

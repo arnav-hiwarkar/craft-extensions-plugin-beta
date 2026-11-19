@@ -1,7 +1,6 @@
-use crate::host::{AppEvent, AppHost, Code, Command, HookPoint, OpError, OpSpec, PixelRegion};
+use crate::caller::Identity;
+use crate::host::{AppEvent, AppHost, Code, Command, HookPoint, OpError, OpSpec, PixelRegion, SurfaceChange};
 use craft_ext_core::classes::ClassTable;
-use craft_ext_core::id::ExtensionId;
-use craft_ext_core::ui::Node;
 use serde_json::Value;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -156,8 +155,12 @@ impl<H: AppHost> AppHost for Nested<'_, H> {
         self.host.write_pixels(region, from)
     }
 
-    fn present(&mut self, plugin: &ExtensionId, surface: &str, tree: Node) -> Result<(), OpError> {
-        self.host.present(plugin, surface, tree)
+    fn present(&mut self, caller: &Identity, change: SurfaceChange) -> Result<(), OpError> {
+        self.host.present(caller, change)
+    }
+
+    fn service(&mut self, op: &str, args: Value) -> Result<Value, OpError> {
+        self.host.service(op, args)
     }
 
     fn poll_events(&mut self, into: &mut Vec<AppEvent>) {

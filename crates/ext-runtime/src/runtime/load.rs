@@ -2,7 +2,7 @@ use super::wire::Wire;
 use crate::supervisor::{Key, Plugin, Process};
 use craft_ext_core::id::{AppId, ExtensionId};
 use craft_ext_core::manifest::MANIFEST_NAME;
-use craft_ext_core::manifest::v2::{Engine, Manifest};
+use craft_ext_core::manifest::v2::{Engine, Kind, Manifest};
 use craft_ext_core::permission::Permission;
 use craft_ext_ipc::EngineKind;
 use craft_ext_store::Store;
@@ -16,7 +16,7 @@ pub(crate) struct Loaded {
     pub(crate) name: String,
     pub(crate) wire: Wire,
     pub(crate) declared: Arc<[Permission]>,
-    pub(crate) contributions: BTreeMap<String, String>,
+    pub(crate) contributions: BTreeMap<String, (String, Kind)>,
 }
 
 pub(crate) type Problems = Vec<(ExtensionId, String)>;
@@ -61,7 +61,7 @@ fn one(store: &Store, app: &AppId, (id, version, dir, _, enabled): EnabledReleas
     };
     let data = store.private_dir(app, &id);
     std::fs::create_dir_all(&data).map_err(|e| format!("the data folder {} cannot be made: {e}", data.display()))?;
-    let contributions = parsed.contributions.iter().filter(|c| enabled.contains(&c.id)).map(|c| (c.id.clone(), c.label.clone())).collect();
+    let contributions = parsed.contributions.iter().filter(|c| enabled.contains(&c.id)).map(|c| (c.id.clone(), (c.label.clone(), c.kind))).collect();
     Ok(Some(Loaded {
         plugin: Plugin { key: Key { id, version }, package: dir, data, process },
         name: parsed.name.clone(),

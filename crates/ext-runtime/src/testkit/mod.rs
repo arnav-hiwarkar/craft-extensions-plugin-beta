@@ -3,14 +3,14 @@ mod zip;
 
 pub use wasm::{End, legacy_plugin};
 
-use crate::host::{AppEvent, AppHost, Code, Command, HookPoint, OpError, OpSpec, PixelRegion};
+use crate::caller::Identity;
+use crate::host::{AppEvent, AppHost, Code, Command, HookPoint, OpError, OpSpec, PixelRegion, SurfaceChange};
 use crate::runtime::{BUDGET, Options, Outcome, Runtime};
 use craft_ext_core::classes::ClassTable;
 use craft_ext_core::id::{AppId, ExtensionId};
 use craft_ext_core::manifest::MANIFEST_NAME;
 use craft_ext_core::permission::Permission;
 use craft_ext_core::tier::Tier;
-use craft_ext_core::ui::Node;
 use craft_ext_ipc::Fault;
 use craft_ext_store::Store;
 use craft_ext_store::state::Origin;
@@ -110,7 +110,7 @@ impl AppHost for FakeApp {
         Err(OpError::new(Code::Unsupported, "the fake app has no pixels"))
     }
 
-    fn present(&mut self, _plugin: &ExtensionId, _surface: &str, _tree: Node) -> Result<(), OpError> {
+    fn present(&mut self, _caller: &Identity, _change: SurfaceChange) -> Result<(), OpError> {
         Ok(())
     }
 

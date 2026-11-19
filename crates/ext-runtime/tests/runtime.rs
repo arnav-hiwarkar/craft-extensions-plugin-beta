@@ -1,7 +1,8 @@
 use craft_ext_core::id::ExtensionId;
+use craft_ext_core::manifest::v2::Kind;
 use craft_ext_core::permission::Permission;
 use craft_ext_runtime::host::{Code, OpError};
-use craft_ext_runtime::runtime::{Action, ActionId, ActionKind, BUDGET, Outcome, Runtime};
+use craft_ext_runtime::runtime::{Action, ActionId, ActionKind, BUDGET, Contribution, Outcome, Runtime};
 use craft_ext_runtime::testkit::{self, EDIT, End, FakeApp, Harness, legacy_plugin, pump_until, settle, submit};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -26,7 +27,7 @@ fn new_loads_the_enabled_contributions_and_safe_mode_loads_none() {
     let harness = Harness::new();
     let plugin = harness.install("org.example.listed", &legacy_plugin(&[], End::Return), &[EDIT]);
     let runtime = harness.runtime(FakeApp::new());
-    assert_eq!(runtime.contributions(), vec![(plugin.clone(), "run".to_string(), "Run".to_string())]);
+    assert_eq!(runtime.contributions(), vec![Contribution { plugin: plugin.clone(), id: "run".into(), label: "Run".into(), kind: Kind::Command }]);
     assert!(runtime.problems().is_empty());
     let mut safe = Runtime::new(FakeApp::new(), harness.options(true)).unwrap();
     assert!(safe.safe_mode());

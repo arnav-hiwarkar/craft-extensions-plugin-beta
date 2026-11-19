@@ -1,9 +1,9 @@
-use crate::host::{AppEvent, AppHost, Command, HookPoint, OpError, OpSpec, PixelRegion};
+use crate::host::{AppEvent, AppHost, Command, HookPoint, OpError, OpSpec, PixelRegion, SurfaceChange};
+use crate::services::Services;
 use craft_ext_core::classes::ClassTable;
 use craft_ext_core::contract::Provided;
 use craft_ext_core::id::ExtensionId;
 use craft_ext_core::permission::Permission;
-use craft_ext_core::ui::Node;
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,6 +18,7 @@ pub struct Identity {
 pub(crate) struct Acting<'a, H> {
     pub(crate) host: &'a mut H,
     pub(crate) caller: &'a Identity,
+    pub(crate) services: &'a mut Services,
 }
 
 impl<H: AppHost> AppHost for Acting<'_, H> {
@@ -63,8 +64,12 @@ impl<H: AppHost> AppHost for Acting<'_, H> {
         self.host.write_pixels(region, from)
     }
 
-    fn present(&mut self, plugin: &ExtensionId, surface: &str, tree: Node) -> Result<(), OpError> {
-        self.host.present(plugin, surface, tree)
+    fn present(&mut self, caller: &Identity, change: SurfaceChange) -> Result<(), OpError> {
+        self.host.present(caller, change)
+    }
+
+    fn service(&mut self, op: &str, args: Value) -> Result<Value, OpError> {
+        self.services.serve(self.host, self.caller, op, args)
     }
 
     fn poll_events(&mut self, into: &mut Vec<AppEvent>) {
