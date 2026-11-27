@@ -84,7 +84,7 @@
         "helper_spawns": 0,
         "host_calls": {},
         "host_kernel_passes": 0,
-        "instantiations": 1,
+        "instantiations": 2,
         "module_compiles": 1,
         "module_loads": 1,
         "pixels_from_plugin": 4096,
