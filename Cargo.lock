@@ -245,6 +245,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-ext-cli"
+version = "0.1.0"
+dependencies = [
+ "craft-plugin",
+ "craft-plugin-host",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zip",
+]
+
+[[package]]
 name = "craft-ext-core"
 version = "0.1.0"
 dependencies = [
