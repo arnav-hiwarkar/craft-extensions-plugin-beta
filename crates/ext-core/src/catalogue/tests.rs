@@ -63,7 +63,8 @@ fn a_signed_index_is_refused_when_tampered_replayed_expired_or_from_the_future()
     }
     assert_eq!(open_index(&data, sig.as_bytes(), &keys, NOW, 8), Err(SignedIndexError::Index(CatalogueError::Rollback { serial: 7, accepted: 8 })));
     assert_eq!(open_index(&data, sig.as_bytes(), &keys, NOW + 3600, 0), Err(SignedIndexError::Index(CatalogueError::Expired)));
-    assert_eq!(open_index(&data, sig.as_bytes(), &keys, NOW - 61, 0), Err(SignedIndexError::Index(CatalogueError::FromTheFuture)));
+    assert_eq!(open_index(&data, sig.as_bytes(), &keys, NOW - 61 - CLOCK_SKEW, 0), Err(SignedIndexError::Index(CatalogueError::FromTheFuture)));
+    assert!(open_index(&data, sig.as_bytes(), &keys, NOW - 61, 0).is_ok(), "a clock a little behind the catalogue is allowed");
     let stranger = SecretKey::from_seed([4; 32]).sign(&data);
     assert_eq!(open_index(&data, stranger.as_bytes(), &keys, NOW, 0), Err(SignedIndexError::Signature(SignatureError::Mismatch)));
 }
