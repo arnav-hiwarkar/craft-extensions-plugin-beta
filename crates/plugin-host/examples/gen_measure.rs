@@ -1,3 +1,4 @@
+use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -21,14 +22,14 @@ fn plugin(wasm: bool) -> Plugin {
     std::fs::create_dir_all(&dir).unwrap();
     let (built, file) = match wasm {
         true => (probe().join("wasm32-unknown-unknown/release"), "probe.wasm".to_string()),
-        false => (probe().join("release"), libloading::library_filename("probe").into_string().unwrap()),
+        false => (probe().join("release"), format!("{DLL_PREFIX}probe{DLL_SUFFIX}")),
     };
     let _ = std::fs::remove_file(dir.join(&file));
     std::fs::copy(built.join(&file), dir.join(&file)).unwrap();
     let entry = if wasm { json!({"wasm": file}) } else { json!({"native": {native_target(): file}}) };
     let manifest = json!({"id": "bench.gen-measure", "name": "Gen Measure", "version": "1", "entry": entry});
     std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
-    Plugin::load(&Bundle::open(&dir).unwrap(), Default::default(), dir.join("data"), Limits::default()).unwrap()
+    Plugin::load(&Bundle::open(&dir).unwrap(), Default::default(), dir.with_extension("data"), Limits::default()).unwrap()
 }
 
 fn cx(whole: bool, drawn: bool) -> RenderCx {

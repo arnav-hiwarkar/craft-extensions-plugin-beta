@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -21,7 +22,7 @@ fn built(subject: &Subject, wasm: bool) -> PathBuf {
     if wasm {
         release.join("wasm32-unknown-unknown/release").join(format!("{}.wasm", subject.library))
     } else {
-        release.join("release").join(libloading::library_filename(subject.library))
+        release.join("release").join(format!("{DLL_PREFIX}{}{DLL_SUFFIX}", subject.library))
     }
 }
 
@@ -36,7 +37,7 @@ fn load(scratch: &Path, subject: &Subject, wasm: bool) -> Plugin {
     let manifest = json!({"id": format!("bench.{}", subject.library.replace('_', "-")), "name": subject.name, "version": "1", "entry": entry});
     std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
     let bundle = Bundle::open(&dir).unwrap();
-    Plugin::load(&bundle, Default::default(), dir.join("data"), Limits::default()).unwrap()
+    Plugin::load(&bundle, Default::default(), dir.with_extension("data"), Limits::default()).unwrap()
 }
 
 fn defaults(plugin: &Plugin, effect: &str, size: [u32; 2]) -> BTreeMap<String, Value> {

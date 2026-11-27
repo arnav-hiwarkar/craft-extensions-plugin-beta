@@ -33,6 +33,39 @@ enum Kind {
     Native,
 }
 
+fn native_filename() -> String {
+    format!("{}probe{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX)
+}
+
+fn prepare_native_helper() {
+    static BUILT: OnceLock<()> = OnceLock::new();
+    BUILT.get_or_init(|| {
+        if std::env::var_os("CRAFT_PLUGIN_HELPER").is_some() {
+            return;
+        }
+        let test = std::env::current_exe().unwrap();
+        let dir = test.parent().unwrap();
+        let helper = dir.join("craft-plugin-helper");
+        if helper.is_file() {
+            return;
+        }
+        let target = probe_dir().join("target");
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugin-helper/Cargo.toml");
+        let status = Command::new(env!("CARGO"))
+            .args(["build", "--quiet", "-p", "craft-plugin-helper", "--manifest-path"])
+            .arg(manifest)
+            .env("CARGO_TARGET_DIR", &target)
+            .status()
+            .unwrap();
+        assert!(status.success(), "the native helper builds");
+        let staged = tempfile::NamedTempFile::new_in(dir).unwrap();
+        std::fs::copy(target.join("debug/craft-plugin-helper"), staged.path()).unwrap();
+        if let Err(error) = staged.persist_noclobber(&helper) {
+            assert_eq!(error.error.kind(), std::io::ErrorKind::AlreadyExists);
+        }
+    });
+}
+
 fn bundle(kind: Kind, permissions: &[&str]) -> (tempfile::TempDir, Bundle) {
     static BUILT: OnceLock<()> = OnceLock::new();
     BUILT.get_or_init(|| {
@@ -41,10 +74,13 @@ fn bundle(kind: Kind, permissions: &[&str]) -> (tempfile::TempDir, Bundle) {
     });
     let dir = tempfile::tempdir().unwrap();
     let release = probe_dir().join("target");
-    let native_file = libloading::library_filename("probe").into_string().unwrap();
+    let native_file = native_filename();
     let (entry, file, built) = match kind {
         Kind::Wasm => (json!({"wasm": "probe.wasm"}), "probe.wasm", release.join("wasm32-unknown-unknown/release/probe.wasm")),
-        Kind::Native => (json!({"native": {native_target(): native_file}}), native_file.as_str(), release.join("release").join(&native_file)),
+        Kind::Native => {
+            prepare_native_helper();
+            (json!({"native": {native_target(): native_file}}), native_file.as_str(), release.join("release").join(&native_file))
+        }
     };
     std::fs::copy(&built, dir.path().join(file)).unwrap();
     let manifest = json!({"id": "test.probe", "name": "Probe", "version": "1.0.0", "entry": entry, "permissions": permissions});
@@ -77,7 +113,8 @@ fn open(dir: tempfile::TempDir, bundle: Bundle) -> Loaded {
     let data = tempfile::tempdir().unwrap();
     let grants = bundle.manifest.permissions.clone();
     let limits = Limits { interactive: Duration::from_millis(400), work: Duration::from_millis(400) };
-    let plugin = Plugin::load(&bundle, grants, data.path().join("data"), limits).unwrap();
+    let digest = bundle.digest().unwrap();
+    let plugin = Plugin::open_with_protected_paths(&bundle, &digest, grants, data.path().join("data"), limits, Vec::new()).unwrap();
     Loaded { _dir: dir, data, plugin }
 }
 
@@ -1070,10 +1107,12 @@ fn a_plugin_with_file_access_cannot_touch_the_apps_plugin_folders() {
         let running = registry.running(&installed);
         let grants = registry.grants(&running).unwrap();
         let limits = Limits { interactive: Duration::from_millis(400), work: Duration::from_millis(400) };
-        let plugin = Plugin::load(&running, grants, registry.data_dir("test.probe"), limits).unwrap();
         let compiled = root.path().join(".data/.compiled");
         std::fs::create_dir_all(&compiled).unwrap();
         let consent = root.path().join("state.json");
+        let digest = running.digest().unwrap();
+        let plugin =
+            Plugin::open_with_protected_paths(&running, &digest, grants, registry.data_dir("test.probe"), limits, vec![consent.clone()]).unwrap();
         let before = std::fs::read_to_string(&consent).unwrap();
         let entry = running.entry_path().unwrap();
         let attempt = |command: &str, target: &Path| {

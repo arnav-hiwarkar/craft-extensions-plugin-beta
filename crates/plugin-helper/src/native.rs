@@ -1,0 +1,107 @@
+#![allow(unsafe_code)]
+
+use std::io::{self, Read};
+use std::os::fd::FromRawFd;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+
+use craft_plugin::{ABI, Pixel};
+use libloading::Library;
+
+use crate::abi::{self, Alloc, Free};
+use crate::wire::{self, Kind};
+
+type Host = unsafe extern "C" fn(usize, *const u8, usize, *const u8, usize, *mut [usize; 4]);
+type Call = unsafe extern "C" fn(usize, *const u8, usize, *mut u8, usize, *mut [usize; 2]);
+
+struct Guest {
+    call: Call,
+    alloc: Alloc,
+    free: Free,
+    _library: Library,
+}
+
+impl Guest {
+    fn load(path: &Path) -> Result<Self, String> {
+        let failed = |e: libloading::Error| format!("{}: {e}", path.display());
+        // SAFETY: the OS sandbox is in place before loading the library, and the ABI exports use the SDK signatures.
+        unsafe {
+            let library = Library::new(path).map_err(failed)?;
+            let abi = *library.get::<unsafe extern "C" fn() -> u32>(b"craft_plugin_abi\0").map_err(failed)?;
+            let found = abi();
+            if found != ABI {
+                return Err(format!("plugin speaks ABI {found}, this app speaks ABI {ABI}"));
+            }
+            let init = *library.get::<unsafe extern "C" fn(Host)>(b"craft_plugin_init\0").map_err(failed)?;
+            let call = *library.get::<Call>(b"craft_plugin_call\0").map_err(failed)?;
+            let alloc = *library.get::<Alloc>(b"craft_plugin_alloc\0").map_err(failed)?;
+            let free = *library.get::<Free>(b"craft_plugin_free\0").map_err(failed)?;
+            init(abi::host_call);
+            Ok(Self { call, alloc, free, _library: library })
+        }
+    }
+
+    fn serve(&self, socket: &mut UnixStream) -> io::Result<()> {
+        loop {
+            let header = wire::read_header(&mut *socket)?;
+            if header.kind != Kind::Call || !header.bulk.is_multiple_of(size_of::<Pixel>()) {
+                return Err(wire::invalid("expected a call with whole pixels"));
+            }
+            let request = wire::read_bytes(&mut *socket, header.json)?;
+            let mut pixels = vec![[0.0; 4]; header.bulk / size_of::<Pixel>()];
+            socket.read_exact(bytemuck::cast_slice_mut(&mut pixels))?;
+            let mut failure = None;
+            let mut respond = |request: &[u8], bulk: &[u8]| match host_call(socket, request, bulk) {
+                Ok(reply) => reply,
+                Err(error) => {
+                    failure = Some(error);
+                    (Vec::new(), Vec::new())
+                }
+            };
+            let reply = abi::invoke(&request, &mut pixels, &mut respond, (self.alloc, self.free), |ctx, req, json, pixels, len, out| {
+                // SAFETY: invoke keeps the context, slices and out pointer valid and aligned until the call returns.
+                unsafe { (self.call)(ctx, req, json, pixels, len, out) }
+            });
+            if let Some(error) = failure {
+                return Err(error);
+            }
+            wire::write_message(&mut *socket, Kind::Reply, &reply, &[bytemuck::cast_slice(&pixels)])?;
+        }
+    }
+}
+
+fn host_call(socket: &mut UnixStream, request: &[u8], bulk: &[u8]) -> io::Result<(Vec<u8>, Vec<u8>)> {
+    wire::write_message(&mut *socket, Kind::HostCall, request, &[bulk])?;
+    let header = wire::read_header(&mut *socket)?;
+    if header.kind != Kind::HostReply {
+        return Err(wire::invalid("expected a host reply"));
+    }
+    Ok((wire::read_bytes(&mut *socket, header.json)?, wire::read_bytes(socket, header.bulk)?))
+}
+
+pub(crate) fn run() -> io::Result<()> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let [launch, entry, bundle, data, parent] = args.as_slice() else {
+        return Err(wire::invalid("expected helper launch arguments"));
+    };
+    if launch != "--craft-plugin-helper" {
+        return Err(wire::invalid("expected a helper launch"));
+    }
+    let parent = parent.to_str().and_then(|value| value.parse().ok()).ok_or_else(|| wire::invalid("invalid parent pid"))?;
+    // SAFETY: the launcher passed its exclusive end of the Unix socket as descriptor zero.
+    let mut socket = unsafe { UnixStream::from_raw_fd(0) };
+    let bundle = PathBuf::from(bundle);
+    let data = PathBuf::from(data);
+    let loaded = crate::sandbox::apply(&bundle, &data, parent).and_then(|warning| Guest::load(Path::new(entry)).map(|guest| (guest, warning)));
+    match loaded {
+        Ok((guest, warning)) => {
+            let warning = serde_json::to_vec(&warning)?;
+            wire::write_message(&mut socket, Kind::Ready, &warning, &[])?;
+            guest.serve(&mut socket)
+        }
+        Err(message) => {
+            let reply = serde_json::to_vec(&message)?;
+            wire::write_message(&mut socket, Kind::LoadError, &reply, &[])
+        }
+    }
+}

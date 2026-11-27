@@ -1,3 +1,4 @@
+use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
 use std::path::Path;
 use std::time::Instant;
 
@@ -17,14 +18,14 @@ fn plugin(wasm: bool) -> Plugin {
     let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/probe/target");
     let (from, file) = match wasm {
         true => (built.join("wasm32-unknown-unknown/release"), "probe.wasm".to_string()),
-        false => (built.join("release"), libloading::library_filename("probe").into_string().unwrap()),
+        false => (built.join("release"), format!("{DLL_PREFIX}probe{DLL_SUFFIX}")),
     };
     let _ = std::fs::remove_file(dir.join(&file));
     std::fs::copy(from.join(&file), dir.join(&file)).unwrap();
     let entry = if wasm { json!({"wasm": file}) } else { json!({"native": {native_target(): file}}) };
     let manifest = json!({"id": "bench.host-calls", "name": "Host Calls", "version": "1", "entry": entry});
     std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
-    Plugin::load(&Bundle::open(&dir).unwrap(), Default::default(), dir.join("data"), Limits::default()).unwrap()
+    Plugin::load(&Bundle::open(&dir).unwrap(), Default::default(), dir.with_extension("data"), Limits::default()).unwrap()
 }
 
 fn render_ms(plugin: &Plugin, calls: u64) -> f64 {

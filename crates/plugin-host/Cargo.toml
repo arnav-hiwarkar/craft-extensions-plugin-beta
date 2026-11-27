@@ -7,7 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [lints.rust]
-unsafe_code = "deny"
+unsafe_code = "forbid"
 
 [lints.clippy]
 cognitive_complexity = "deny"
@@ -30,13 +30,13 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 tempfile = { version = "3.27", optional = true }
 
 [features]
-testing = ["dep:image", "dep:tempfile"]
+testing = ["dep:image", "dep:tempfile", "craft-plugin-helper/testing"]
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-libloading = "0.8"
+craft-plugin-helper = { path = "../plugin-helper", default-features = false, features = ["wasm-cache"] }
+scoped-tls-hkt = "0.1.5"
 wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation"] }
 same-file = "1.0"
-getrandom = "0.3"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1", features = ["fs", "process"] }
@@ -45,7 +45,6 @@ rustix = { version = "1.1", features = ["fs", "process"] }
 craft-plugin-host = { path = ".", features = ["testing"] }
 tempfile = "3.27"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-libloading = "0.8"
 
 [[test]]
 name = "it"

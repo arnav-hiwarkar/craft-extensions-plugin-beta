@@ -83,6 +83,7 @@ pub(crate) struct Forwarded {
     pub task: Arc<Slot>,
     pub request: Vec<u8>,
     pub bulk: Vec<u8>,
+    pub deadline: Option<Instant>,
     pub reply: Sender<(Vec<u8>, Bulk)>,
 }
 
@@ -169,7 +170,7 @@ impl Tasks {
         });
     }
 
-    pub fn forward(&self, task: &Arc<Slot>, request: &[u8], bulk: &[u8]) -> Result<(Vec<u8>, Bulk), String> {
+    pub fn forward(&self, task: &Arc<Slot>, request: &[u8], bulk: &[u8], deadline: Option<Instant>) -> Result<(Vec<u8>, Bulk), String> {
         let (reply, answer) = channel();
         {
             let mut queue = lock(&self.queue);
@@ -182,9 +183,12 @@ impl Tasks {
             if task.cancelled() {
                 return Err("cancelled".into());
             }
-            queue.push_back(Forwarded { task: task.clone(), request: request.to_vec(), bulk: bulk.to_vec(), reply });
+            queue.push_back(Forwarded { task: task.clone(), request: request.to_vec(), bulk: bulk.to_vec(), deadline, reply });
         }
-        answer.recv().map_err(|_| "cancelled".into())
+        match deadline {
+            Some(deadline) => answer.recv_timeout(deadline.saturating_duration_since(Instant::now())).map_err(|e| e.to_string()),
+            None => answer.recv().map_err(|_| "cancelled".into()),
+        }
     }
 
     pub fn take_queue(&self) -> Vec<Forwarded> {
@@ -209,7 +213,7 @@ mod tests {
         let (bound, slot) = tasks.add("edit", Some(closed.clone())).unwrap();
         let (free, _) = tasks.add("edit", None).unwrap();
         closed.store(true, Ordering::Release);
-        assert_eq!(tasks.forward(&slot, b"{}", &[]).err(), Some("the project this task started in was closed".to_string()));
+        assert_eq!(tasks.forward(&slot, b"{}", &[], None).err(), Some("the project this task started in was closed".to_string()));
         tasks.cancel_orphans();
         slot.finish(Ok(serde_json::Value::Null));
         let status = |id: u64| tasks.list().into_iter().find(|state| state.id == id).map(|state| state.status);
