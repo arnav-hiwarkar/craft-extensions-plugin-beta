@@ -28,9 +28,11 @@ pub const DOWNLOADS_DIR: &str = "downloads";
 /// `<suite>/catalogue/`: the verified catalogue cache.
 pub const CATALOGUE_DIR: &str = "catalogue";
 const ORIGINS_DIR: &str = ".origins";
+const ORIGIN_FILE: &str = ".origin.json";
 const STATE_FILE: &str = "state.json";
 const STATE_LOCK: &str = "state.lock";
 const RUNS_DIR: &str = ".runs";
+const SNAPSHOTS_DIR: &str = ".snapshots";
 const UNCLEAN_EXIT: &str = "the app closed unexpectedly while it ran unsandboxed";
 const DATA_DIR: &str = ".data";
 const UNPACKING_DIR: &str = ".unpacking";
@@ -99,7 +101,8 @@ fn revoked_text(severity: Severity) -> &'static str {
     }
 }
 
-/// Where an installed plugin came from, kept beside the bundle (outside its digest).
+/// Where an installed plugin came from, kept inside the bundle folder (outside its digest) so the
+/// bundle and its origin are published by one rename.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Origin {
     pub source: Source,
@@ -135,7 +138,17 @@ pub struct Bundle {
     pub manifest: Manifest,
     pub mode: RunMode,
     protected_paths: Option<Vec<PathBuf>>,
+    roots: Option<Roots>,
     quarantine: Option<Quarantine>,
+}
+
+/// The folders a registry designates for a running bundle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Roots {
+    /// The plugins folder: the one protected folder a plugin's data folder may sit inside.
+    pub plugins: PathBuf,
+    /// This app's private, protected folder of verified copies that native helpers run from.
+    pub snapshots: PathBuf,
 }
 
 impl Bundle {
@@ -144,11 +157,16 @@ impl Bundle {
         let text = std::fs::read_to_string(&file).map_err(|e| BundleError::Io(file, e))?;
         let manifest = Manifest::parse(&text)?;
         let mode = manifest.mode(false);
-        Ok(Bundle { dir: dir.to_path_buf(), manifest, mode, protected_paths: None, quarantine: None })
+        Ok(Bundle { dir: dir.to_path_buf(), manifest, mode, protected_paths: None, roots: None, quarantine: None })
     }
 
     pub fn protected_paths(&self) -> Option<&[PathBuf]> {
         self.protected_paths.as_deref()
+    }
+
+    /// The registry-designated folders, for a bundle from [`Registry::running`].
+    pub fn roots(&self) -> Option<&Roots> {
+        self.roots.as_ref()
     }
 
     pub fn quarantine(&self, reason: &str) -> Result<(), BundleError> {
@@ -190,7 +208,27 @@ impl Bundle {
             String::from_utf8(text).map_err(|e| BundleError::Io(dir.join(MANIFEST_FILE), std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
         let manifest = Manifest::parse(&text)?;
         let mode = manifest.mode(false);
-        Ok((Bundle { dir: dir.to_path_buf(), manifest, mode, protected_paths: None, quarantine: None }, digest))
+        Ok((Bundle { dir: dir.to_path_buf(), manifest, mode, protected_paths: None, roots: None, quarantine: None }, digest))
+    }
+
+    /// Copies the bundle into the new private folder `into` and returns the copy, only if the copy has
+    /// `digest`; otherwise the copy is removed.
+    pub fn snapshot(&self, into: &Path, digest: &str) -> Result<Bundle, BundleError> {
+        let io = |e| BundleError::Io(into.to_path_buf(), e);
+        into.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| private_dir(into)).map_err(io)?;
+        let copied = copy_dir(&self.dir, into).map_err(io).and_then(|()| Bundle::read(into));
+        match copied {
+            Ok((copy, found)) if found == digest => Ok(copy.with_mode(self.mode)),
+            Ok((copy, found)) => {
+                let _ = std::fs::remove_dir_all(into);
+                let why = format!("approved {digest:.12}, found {} {found:.12}", copy.manifest.version);
+                Err(BundleError::Refused(self.manifest.id.clone(), Refusal::Changed(why)))
+            }
+            Err(error) => {
+                let _ = std::fs::remove_dir_all(into);
+                Err(error)
+            }
+        }
     }
 
     /// The entry file's bytes, only if the bundle still has the digest it was started with.
@@ -271,7 +309,16 @@ impl Registry {
 
     fn with_dirs(root: PathBuf, state: PathBuf, generation: PathBuf, apps: Option<PathBuf>) -> Registry {
         let consents = read_state(&state);
-        Registry { root, state, generation, apps, consents, revocations: Vec::new(), run: None }
+        let registry = Registry { root, state, generation, apps, consents, revocations: Vec::new(), run: None };
+        if registry.interrupted() {
+            let _ = registry.lock_installs();
+        }
+        registry
+    }
+
+    fn interrupted(&self) -> bool {
+        let Ok(entries) = std::fs::read_dir(&self.root) else { return false };
+        entries.filter_map(|entry| entry.ok()).any(|entry| entry.file_name().to_string_lossy().starts_with(REPLACED_DIR))
     }
 
     /// The folder that holds the plugin bundles.
@@ -326,8 +373,15 @@ impl Registry {
     }
 
     pub fn origin(&self, id: &str) -> Option<Origin> {
-        let text = std::fs::read_to_string(self.root.join(ORIGINS_DIR).join(format!("{id}.json"))).ok()?;
+        let bundle = self.root.join(id);
+        let text = std::fs::read_to_string(bundle.join(ORIGIN_FILE))
+            .or_else(|_| if bundle.is_dir() { std::fs::read_to_string(self.legacy_origin(id)) } else { Err(std::io::ErrorKind::NotFound.into()) })
+            .ok()?;
         serde_json::from_str(&text).ok()
+    }
+
+    fn legacy_origin(&self, id: &str) -> PathBuf {
+        self.root.join(ORIGINS_DIR).join(format!("{id}.json"))
     }
 
     /// Uses these revocations (from the verified catalogue cache) at install, enable and load.
@@ -426,6 +480,7 @@ impl Registry {
     pub fn running(&self, bundle: &Bundle) -> Bundle {
         let mut running = bundle.clone().with_mode(self.mode(&bundle.manifest));
         running.protected_paths = Some(self.protected_paths(&bundle.manifest.id));
+        running.roots = Some(Roots { plugins: self.root.clone(), snapshots: self.state.join(SNAPSHOTS_DIR) });
         running
     }
 
@@ -449,7 +504,8 @@ impl Registry {
     }
 
     /// Holds the store's install lock, so one install or uninstall runs at a time across apps, and
-    /// removes staging folders an interrupted install left behind.
+    /// finishes what an interrupted install left behind: staging folders are removed, and a retired
+    /// bundle is put back when its live folder is missing or unreadable, otherwise removed.
     fn lock_installs(&self) -> Result<File, BundleError> {
         let lock = self.root.join(INSTALL_LOCK);
         let held = std::fs::create_dir_all(&self.root)
@@ -457,13 +513,34 @@ impl Registry {
             .and_then(|held| held.lock().map(|()| held))
             .map_err(|e| BundleError::Io(lock, e))?;
         let entries = std::fs::read_dir(&self.root).map_err(|e| BundleError::Io(self.root.clone(), e))?;
-        for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
+        let mut paths: Vec<PathBuf> = entries.filter_map(|entry| Some(entry.ok()?.path())).filter(|path| path.is_dir()).collect();
+        paths.sort();
+        for path in paths {
             let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-            if [UNPACKING_DIR, INSTALLING_DIR, REPLACED_DIR].iter().any(|prefix| name.starts_with(prefix)) && path.is_dir() {
+            if name.starts_with(REPLACED_DIR) {
+                self.finish_swap(&path)?;
+            } else if [UNPACKING_DIR, INSTALLING_DIR].iter().any(|prefix| name.starts_with(prefix)) {
                 std::fs::remove_dir_all(&path).map_err(|e| BundleError::Io(path, e))?;
             }
         }
         Ok(held)
+    }
+
+    fn finish_swap(&self, retired: &Path) -> Result<(), BundleError> {
+        let io = |path: &Path| {
+            let path = path.to_path_buf();
+            move |e| BundleError::Io(path, e)
+        };
+        let live = Bundle::open(retired).ok().map(|bundle| self.root.join(bundle.manifest.id)).filter(|live| Bundle::open(live).is_err());
+        match live {
+            Some(live) => {
+                if live.exists() {
+                    std::fs::remove_dir_all(&live).map_err(io(&live))?;
+                }
+                std::fs::rename(retired, &live).map_err(io(&live))
+            }
+            None => std::fs::remove_dir_all(retired).map_err(io(retired)),
+        }
     }
 
     fn install_from(&mut self, source: &Path, origin: Origin, check: impl FnOnce(&Bundle) -> Result<(), String>) -> Result<Bundle, BundleError> {
@@ -525,28 +602,24 @@ impl Registry {
         } else {
             copy_dir(source, &staging).map_err(io(&staging))?;
         }
-        let origins = self.root.join(ORIGINS_DIR);
-        let record = origins.join(format!("{}.json", incoming.manifest.id));
-        let previous = std::fs::read(&record).ok();
-        std::fs::create_dir_all(&origins)
-            .and_then(|()| write_atomically(&record, &serde_json::to_vec(&origin).unwrap_or_default()))
-            .map_err(io(&record))?;
-        let restore_origin = || match &previous {
-            Some(bytes) => write_atomically(&record, bytes),
-            None => std::fs::remove_file(&record),
-        };
+        let record = staging.join(ORIGIN_FILE);
+        if let Err(error) = write_origin(&record, &origin) {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(BundleError::Io(record, error));
+        }
         let replaces = target.exists();
         if replaces && let Err(error) = std::fs::rename(&target, &retired) {
-            restore_origin().map_err(io(&record))?;
+            let _ = std::fs::remove_dir_all(&staging);
             return Err(BundleError::Io(target, error));
         }
         if let Err(error) = std::fs::rename(&staging, &target) {
             if replaces {
                 std::fs::rename(&retired, &target).map_err(io(&target))?;
             }
-            restore_origin().map_err(io(&record))?;
+            let _ = std::fs::remove_dir_all(&staging);
             return Err(BundleError::Io(target, error));
         }
+        let _ = std::fs::remove_file(self.legacy_origin(&incoming.manifest.id));
         if replaces {
             std::fs::remove_dir_all(&retired).map_err(io(&retired))?;
         }
@@ -574,7 +647,7 @@ impl Registry {
         let held = self.lock_installs()?;
         let target = self.installed_dir(id)?;
         self.update(|consents| Ok(consents.remove(id)))?;
-        let _ = std::fs::remove_file(self.root.join(ORIGINS_DIR).join(format!("{id}.json")));
+        let _ = std::fs::remove_file(self.legacy_origin(id));
         std::fs::remove_dir_all(&target).map_err(|e| BundleError::Io(target, e))?;
         drop(held);
         self.bump_generation()
@@ -591,14 +664,15 @@ impl Registry {
         self.approve_expecting(bundle, Some(expected))
     }
 
-    fn approve_expecting(&mut self, bundle: &Bundle, expected: Option<&str>) -> Result<(), BundleError> {
-        let (bundle, digest) = match expected {
-            Some(_) => Bundle::read(&bundle.dir)?,
-            None => (bundle.clone(), bundle.digest()?),
-        };
+    fn approve_expecting(&mut self, shown: &Bundle, expected: Option<&str>) -> Result<(), BundleError> {
+        let (bundle, digest) = Bundle::read(&shown.dir)?;
         let manifest = &bundle.manifest;
         if let Some(expected) = expected.filter(|expected| *expected != digest) {
             let why = format!("shown {expected:.12}, found {digest:.12}");
+            return Err(BundleError::Refused(manifest.id.clone(), Refusal::Changed(why)));
+        }
+        if expected.is_none() && *manifest != shown.manifest {
+            let why = format!("its plugin.json changed, found {digest:.12}");
             return Err(BundleError::Refused(manifest.id.clone(), Refusal::Changed(why)));
         }
         let origin = self.origin(&manifest.id).unwrap_or_else(Origin::file);
@@ -705,9 +779,11 @@ impl Registry {
     }
 }
 
-fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let staging = path.with_extension("new");
-    std::fs::write(&staging, bytes).and_then(|()| std::fs::rename(&staging, path))
+fn write_origin(path: &Path, origin: &Origin) -> std::io::Result<()> {
+    if path.is_dir() {
+        std::fs::remove_dir_all(path)?;
+    }
+    std::fs::write(path, serde_json::to_vec(origin).unwrap_or_default())
 }
 
 fn read_state(root: &Path) -> BTreeMap<String, Consent> {
@@ -738,6 +814,9 @@ fn list_files(dir: &Path, prefix: &str, files: &mut Vec<String>) -> std::io::Res
         let entry = entry?;
         let kind = entry.file_type()?;
         let relative = format!("{prefix}{}", entry.file_name().to_string_lossy());
+        if relative == ORIGIN_FILE {
+            continue;
+        }
         if kind.is_dir() {
             list_files(&entry.path(), &format!("{relative}/"), files)?;
         } else if kind.is_file() {
@@ -745,6 +824,13 @@ fn list_files(dir: &Path, prefix: &str, files: &mut Vec<String>) -> std::io::Res
         }
     }
     Ok(())
+}
+
+fn private_dir(path: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(path)
 }
 
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {

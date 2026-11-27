@@ -215,9 +215,9 @@ impl<F: Fetch> Catalogue<F> {
         Self { fetcher, index_url: index_url.into(), keys, cache_dir: cache_dir.into() }
     }
 
-    /// The folder the index sits in, ending in `/`.
+    /// The folder the index sits in, without the trailing separator.
     pub fn base(&self) -> &str {
-        self.index_url.rsplit_once('/').map_or("", |(base, _)| base)
+        self.index_url.rsplit_once(['/', '\\']).map_or("", |(base, _)| base)
     }
 
     fn get(&self, url: &str, max: u64, dest: &Path) -> Result<(), MarketError> {
@@ -254,9 +254,16 @@ impl<F: Fetch> Catalogue<F> {
     }
 
     /// The last good index, verified again, with the clock ignored: the offline view.
+    /// [`MarketError::NoCache`] only when nothing was ever cached; a damaged cache is another error.
     pub fn cached(&self) -> Result<Index, MarketError> {
-        let snapshot = read_capped(&self.cache_dir.join(SNAPSHOT), MAX_INDEX_BYTES as u64 + MAX_SIGNATURE_BYTES).map_err(|_| MarketError::NoCache)?;
-        let split = snapshot.iter().position(|&c| c == b'\n').ok_or(MarketError::NoCache)?;
+        let snapshot = read_capped(&self.cache_dir.join(SNAPSHOT), MAX_INDEX_BYTES as u64 + MAX_SIGNATURE_BYTES).map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => MarketError::NoCache,
+            _ => MarketError::Io(e),
+        })?;
+        let split = snapshot
+            .iter()
+            .position(|&c| c == b'\n')
+            .ok_or_else(|| MarketError::Io(io::Error::new(io::ErrorKind::InvalidData, "the cached index has no signature line")))?;
         let (sig, rest) = snapshot.split_at(split);
         let bytes = rest.get(1..).unwrap_or_default();
         verify(bytes, sig, &self.keys).map_err(|e| MarketError::Index(SignedIndexError::Signature(e)))?;
@@ -287,8 +294,12 @@ impl<F: Fetch> Catalogue<F> {
     /// checks its size and archive sha256.
     pub fn download(&self, asset: &Asset, repo: &str, dir: &Path) -> Result<Download, MarketError> {
         check_asset_url(&asset.url, repo)?;
+        let file_index = self.index_url.starts_with("file://");
+        if !asset.url.contains("://") && !file_index {
+            return Err(MarketError::BadUrl("a relative asset URL needs a file catalogue".into()));
+        }
         let url = resolve_asset_url(&asset.url, self.base())?;
-        if url.starts_with("file://") && !self.index_url.starts_with("file://") {
+        if url.starts_with("file://") && !file_index {
             return Err(MarketError::BadUrl("a file asset needs a file catalogue".into()));
         }
         std::fs::create_dir_all(dir)?;

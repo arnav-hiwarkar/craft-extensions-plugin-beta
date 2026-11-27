@@ -11,6 +11,7 @@ default = ["native"]
 native = ["dep:libloading", "dep:landlock", "dep:libc", "dep:seccompiler"]
 wasm-cache = ["dep:wasmtime", "dep:sha2", "dep:getrandom", "dep:rustix", "dep:rayon"]
 testing = []
+launch = ["dep:libc"]
 
 [dependencies]
 craft-plugin = { workspace = true }

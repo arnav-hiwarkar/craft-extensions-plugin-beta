@@ -33,7 +33,7 @@ tempfile = { version = "3.27", optional = true }
 testing = ["dep:image", "dep:tempfile", "craft-plugin-helper/testing"]
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-craft-plugin-helper = { path = "../plugin-helper", default-features = false, features = ["wasm-cache"] }
+craft-plugin-helper = { path = "../plugin-helper", default-features = false, features = ["wasm-cache", "launch"] }
 scoped-tls-hkt = "0.1.5"
 wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation"] }
 same-file = "1.0"

@@ -20,3 +20,4 @@
 - EC: a revocation change still restarts every plugin; each store change re-hashes every installed bundle (fine for a few plugins).
 - EC: CLI test runs leave one temp folder behind; no test for applying the language before plugin start.
 - EC: plugin names saved as an optional `name` on project `plugins` entries (not in `plugin_refs`).
+- Helper (macOS): no OS-enforced parent death. If the app is killed (SIGKILL, crash) the host's exit reaper does not run, so a native helper lives on until its getppid watch notices, up to 250 ms, and a helper whose watch thread is starved or stopped by the plugin lives on. Linux uses PR_SET_PDEATHSIG tied to the host's spawner thread. A fix needs a kqueue NOTE_EXIT watch or a launchd-style supervisor.

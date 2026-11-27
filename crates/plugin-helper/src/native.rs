@@ -87,6 +87,22 @@ fn parent_alive(parent: i32) -> bool {
     unsafe { libc::getppid() == parent }
 }
 
+/// Has the kernel kill the helper when the thread that started it ends. The host starts every helper from one
+/// spawner thread that lives as long as the app, so this is the app's death, enforced by the OS.
+#[cfg(target_os = "linux")]
+fn die_with_parent() -> Result<(), String> {
+    // SAFETY: PR_SET_PDEATHSIG takes a signal number by value and no pointers.
+    match unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } {
+        0 => Ok(()),
+        _ => Err(format!("asking to die with the app: {}", io::Error::last_os_error())),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn die_with_parent() -> Result<(), String> {
+    Ok(())
+}
+
 /// Exits the helper as soon as the app process that launched it is gone, even while plugin code is running.
 /// It watches the parent process, not the launching thread, so a helper outlives the task thread that started it.
 /// The watcher starts after the sandbox, so it runs under the same restrictions.
@@ -120,7 +136,8 @@ pub(crate) fn run() -> io::Result<()> {
     let mut socket = unsafe { UnixStream::from_raw_fd(0) };
     let bundle = PathBuf::from(bundle);
     let data = PathBuf::from(data);
-    let loaded = crate::sandbox::apply(&bundle, &data)
+    let loaded = die_with_parent()
+        .and_then(|()| crate::sandbox::apply(&bundle, &data))
         .and_then(|warning| exit_with_parent(parent).map(|()| warning))
         .and_then(|warning| Guest::load(Path::new(entry)).map(|guest| (guest, warning)));
     match loaded {

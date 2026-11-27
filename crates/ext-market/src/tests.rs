@@ -180,6 +180,9 @@ fn download_checks_size_and_archive_sha256() {
     w.serve_payload(b"short");
     assert!(matches!(c.download(asset, &row.repo, dl_dir.path()), Err(MarketError::WrongSize { .. })));
     assert_eq!(std::fs::read_dir(dl_dir.path()).unwrap().count(), 0, "failed downloads leave nothing behind");
+    let https = Catalogue::new(Offline, "https://catalogue.test/dist/index.json", vec![w.key.public()], w.cache.path());
+    let refused = https.download(asset, &row.repo, dl_dir.path()).unwrap_err();
+    assert_eq!(refused.to_string(), "a relative asset URL needs a file catalogue");
 }
 
 #[test]

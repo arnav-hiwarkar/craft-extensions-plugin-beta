@@ -166,9 +166,12 @@ pub fn lower(plan: &Plan, frame: [u32; 2]) -> (Vec<Lowered<'_>>, Vec<[u32; 2]>) 
             }
         }
     }
-    let host: Vec<&GpuStep> = lowered.iter().filter_map(|step| if let Lowered::Host(step) = step { Some(step) } else { None }).collect();
-    crate::measure::add(|live| &live.gpu_steps, host.len() as u64);
-    crate::measure::add(|live| &live.wgsl_builds, host.iter().filter(|step| !step.wgsl.is_empty()).count() as u64);
+    let (steps, builds) = lowered.iter().fold((0u64, 0u64), |(steps, builds), step| match step {
+        Lowered::Host(step) => (steps + 1, builds + u64::from(!step.wgsl.is_empty())),
+        _ => (steps, builds),
+    });
+    crate::measure::add(|live| &live.gpu_steps, steps);
+    crate::measure::add(|live| &live.wgsl_builds, builds);
     (lowered, temps)
 }
 

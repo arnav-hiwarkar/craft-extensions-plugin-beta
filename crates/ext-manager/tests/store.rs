@@ -164,6 +164,8 @@ fn enabling_files_that_changed_after_the_sheet_was_shown_is_refused() {
     std::fs::write(world.suite.path().join("plugins").join(ID).join("p.wasm"), b"swapped").unwrap();
     let grants = ["document.read".to_string()];
     assert!(store.enable_seen(ID, "effectcraft", &grants, false, Some(&shown)).is_err());
+    let unbound = store.enable_seen(ID, "effectcraft", &grants, false, None).unwrap_err();
+    assert_eq!(unbound, "the plugin's files could not be read, so it cannot be turned on; reinstall it");
     assert_eq!(enabled_apps(&mut store), Vec::<String>::new());
     let current = store.installed()[0].digest.clone().unwrap();
     assert_ne!(current, shown);
@@ -187,4 +189,24 @@ fn an_expired_cached_catalogue_does_not_authorise_an_install() {
     let refused = store.install(Source::Catalogue(ID.to_string())).unwrap_err();
     assert!(refused.contains("out of date"), "{refused}");
     assert!(store.installed().is_empty());
+}
+
+#[test]
+fn every_change_rereads_the_cached_revocations_and_a_damaged_cache_refuses_it() {
+    let world = World::new();
+    world.publish(1, &["1.0.0"], "");
+    let mut store = world.open();
+    store.install(Source::Catalogue(ID.to_string())).unwrap();
+    world.publish(2, &["1.0.0"], &format!(r#"{{"id":"{ID}","severity":"block-new","reason":"withdrawn","date":"2026-11-27"}}"#));
+    world.open().catalogue().unwrap();
+    let grants = ["document.read".to_string()];
+    assert!(store.enable(ID, "effectcraft", &grants, false).is_err(), "a withdrawal another app cached applies at once");
+    let cache = world.suite.path().join("catalogue").join(craft_ext_market::SNAPSHOT);
+    std::fs::write(&cache, b"damaged").unwrap();
+    let damaged = "the plugin catalogue cache is damaged; refresh it";
+    assert_eq!(store.enable(ID, "effectcraft", &grants, false).unwrap_err(), damaged);
+    assert_eq!(store.install(Source::File(world.dist.path().join("assets/glow-1.0.0.craftplugin"))).unwrap_err(), damaged);
+    std::fs::remove_file(&cache).unwrap();
+    store.enable(ID, "effectcraft", &grants, false).unwrap();
+    assert_eq!(enabled_apps(&mut store), vec!["effectcraft"]);
 }

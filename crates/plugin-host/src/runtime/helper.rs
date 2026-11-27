@@ -2,12 +2,14 @@ use std::io::{self, Read, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::{Condvar, Mutex, OnceLock};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use craft_plugin::Pixel;
+use craft_plugin_helper::launch::{self, Launched};
 use craft_plugin_helper::wire::{self, Kind};
 use serde::de::DeserializeOwned;
 
@@ -15,7 +17,7 @@ use super::pixels::Pixels;
 use super::serve::{self, HostCx};
 use crate::cache::BUDGET;
 use crate::plugin::{Io, PluginError};
-use crate::registry::{Bundle, Refusal};
+use crate::registry::{Bundle, Refusal, Roots};
 
 const CRASH_LIMIT: u8 = 4;
 const QUARANTINED: &str = "its native helper stopped four times";
@@ -23,8 +25,7 @@ const CANCELLATION_POLL: Duration = Duration::from_millis(50);
 
 pub(super) struct Helper {
     bundle: Bundle,
-    digest: String,
-    verified: OnceLock<()>,
+    snapshot: Bundle,
     data: PathBuf,
     protected: Vec<PathBuf>,
     state: Mutex<State>,
@@ -40,16 +41,33 @@ struct State {
 }
 
 impl Helper {
-    pub fn new(bundle: &Bundle, digest: &str, data: &Path, protected: &[PathBuf]) -> Self {
-        Self {
+    /// A helper that runs from a private copy of `bundle` checked once against `digest`, so every start,
+    /// including a restart after the installed bundle was replaced, runs the approved files.
+    pub fn new(bundle: &Bundle, digest: &str, data: &Path, protected: &[PathBuf]) -> Result<Self, PluginError> {
+        static SNAPSHOTS: AtomicU64 = AtomicU64::new(0);
+        let (id, pid) = (&bundle.manifest.id, std::process::id());
+        let unique = format!("{id}-{digest}-{pid}-{}", SNAPSHOTS.fetch_add(1, Ordering::Relaxed));
+        let into = match bundle.roots() {
+            Some(roots) => {
+                sweep(&roots.snapshots, id);
+                roots.snapshots.join(unique)
+            }
+            None => std::env::temp_dir().join(format!("craft-plugin-{unique}")),
+        };
+        let snapshot = bundle.snapshot(&into, digest).map_err(|error| PluginError::Load(error.to_string()))?;
+        Ok(Self {
             bundle: bundle.clone(),
-            digest: digest.to_string(),
-            verified: OnceLock::new(),
+            snapshot,
             data: data.to_path_buf(),
             protected: protected.to_vec(),
             state: Mutex::default(),
             available: Condvar::new(),
-        }
+        })
+    }
+
+    /// The private copy the helper runs from.
+    pub fn dir(&self) -> &Path {
+        &self.snapshot.dir
     }
 
     pub fn failure(&self) -> Option<String> {
@@ -102,15 +120,13 @@ impl Helper {
                 }
                 Some(active) if active == owner => return Err(PluginError::Failed("the native plugin is already serving this thread".into())),
                 Some(_) if state.task_waiting => return Err(PluginError::Failed("the native plugin's task is waiting for the app".into())),
-                Some(_) if cancelled.is_some() => {
-                    state = self.available.wait_timeout(state, CANCELLATION_POLL).map_err(|_| stopped())?.0;
-                }
                 Some(_) => {
                     let left = budget.saturating_sub(started.elapsed());
                     if left.is_zero() {
                         return Err(PluginError::Failed("the native plugin is busy".into()));
                     }
-                    state = self.available.wait_timeout(state, left).map_err(|_| stopped())?.0;
+                    let wait = if cancelled.is_some() { left.min(CANCELLATION_POLL) } else { left };
+                    state = self.available.wait_timeout(state, wait).map_err(|_| stopped())?.0;
                 }
             }
         }
@@ -118,16 +134,12 @@ impl Helper {
 
     fn spawn(&self) -> Result<Process, PluginError> {
         crate::measure::add(|live| &live.helper_spawns, 1);
-        if self.verified.get().is_none() {
-            self.bundle.entry_if_unchanged(&self.digest).map_err(PluginError::Load)?;
-            let _ = self.verified.set(());
-        }
-        let entry = self.bundle.entry_path().map_err(|error| PluginError::Load(error.to_string()))?;
-        let (entry, bundle, data) = paths(&entry, &self.bundle.dir, &self.data, &self.protected).map_err(load_error)?;
+        let entry = self.snapshot.entry_path().map_err(|error| PluginError::Load(error.to_string()))?;
+        let (entry, bundle, data) = paths(&entry, &self.snapshot.dir, &self.data, &self.protected, self.bundle.roots()).map_err(load_error)?;
         let helper = executable()?;
         let (socket, child_socket) = UnixStream::pair().map_err(load_error)?;
         let mut command = sandboxed_command(&helper, &bundle, &data);
-        let child = command
+        command
             .arg("--craft-plugin-helper")
             .args([&entry, &bundle, &data])
             .arg(std::process::id().to_string())
@@ -135,9 +147,8 @@ impl Helper {
             .current_dir(&data)
             .stdin(Stdio::from(OwnedFd::from(child_socket)))
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|error| PluginError::Load(format!("{}: {error}", helper.display())))?;
+            .stderr(Stdio::null());
+        let child = launch::spawn(command).map_err(|error| PluginError::Load(format!("{}: {error}", helper.display())))?;
         Ok(Process { socket, child })
     }
 
@@ -149,23 +160,38 @@ impl Helper {
     }
 }
 
-fn paths(entry: &Path, bundle: &Path, data: &Path, protected: &[PathBuf]) -> io::Result<(PathBuf, PathBuf, PathBuf)> {
+fn paths(entry: &Path, bundle: &Path, data: &Path, protected: &[PathBuf], roots: Option<&Roots>) -> io::Result<(PathBuf, PathBuf, PathBuf)> {
     std::fs::create_dir_all(data)?;
     let (entry, bundle, data) = (entry.canonicalize()?, bundle.canonicalize()?, data.canonicalize()?);
     if !entry.starts_with(&bundle) || bundle.starts_with(&data) || data.starts_with(&bundle) {
         return Err(wire::invalid("the helper needs a library inside its bundle and a separate data folder"));
     }
+    let plugins = roots.map(|roots| serve::canonical_target(&roots.plugins)).transpose()?;
+    let snapshots = roots.map(|roots| serve::canonical_target(&roots.snapshots)).transpose()?;
     for protected in protected {
         let protected = serve::canonical_target(protected)?;
-        if data != protected && data.starts_with(&protected) {
-            continue;
-        }
+        let below = |path: &Path, root: &Path| path != root && path.starts_with(root);
+        let data_kept = plugins.as_ref().is_some_and(|plugins| *plugins == protected && below(&data, plugins));
+        let bundle_kept = snapshots.as_ref().is_some_and(|snapshots| snapshots.starts_with(&protected) && below(&bundle, snapshots));
         let overlaps = |path: &Path| path.starts_with(&protected) || protected.starts_with(path);
-        if overlaps(&data) || (protected != bundle && overlaps(&bundle)) {
+        if (!data_kept && overlaps(&data)) || (protected != bundle && !bundle_kept && overlaps(&bundle)) {
             return Err(wire::invalid("the native helper's folders overlap a protected app path"));
         }
     }
     Ok((entry, bundle, data))
+}
+
+/// Removes the snapshots of plugin `id` left by app processes that are gone.
+fn sweep(snapshots: &Path, id: &str) {
+    let Ok(entries) = std::fs::read_dir(snapshots) else { return };
+    for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
+        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let Some(rest) = name.strip_prefix(id).and_then(|rest| rest.strip_prefix('-')) else { continue };
+        let pid = rest.rsplit('-').nth(1).and_then(|pid| pid.parse().ok()).and_then(rustix::process::Pid::from_raw);
+        if pid.is_some_and(|pid| rustix::process::test_kill_process(pid) == Err(rustix::io::Errno::SRCH)) {
+            let _ = std::fs::remove_dir_all(&path);
+        }
+    }
 }
 
 fn executable() -> Result<PathBuf, PluginError> {
@@ -207,6 +233,13 @@ fn sandboxed_command(helper: &Path, bundle: &Path, data: &Path) -> Command {
     command
 }
 
+impl Drop for Helper {
+    fn drop(&mut self) {
+        self.state.get_mut().unwrap_or_else(PoisonError::into_inner).process.take();
+        let _ = std::fs::remove_dir_all(&self.snapshot.dir);
+    }
+}
+
 struct Lease<'a> {
     helper: &'a Helper,
     process: Option<Process>,
@@ -235,7 +268,7 @@ impl Drop for Lease<'_> {
 
 struct Process {
     socket: UnixStream,
-    child: Child,
+    child: Launched,
 }
 
 impl Process {
@@ -303,8 +336,7 @@ impl Process {
     }
 
     fn kill(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.child.kill();
     }
 }
 
@@ -404,4 +436,34 @@ fn stopped() -> PluginError {
 
 fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, PluginError> {
     serde_json::from_slice(bytes).map_err(|_| call_error(wire::invalid("malformed helper startup reply")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_designated_roots_may_hold_the_helper_folders() {
+        let suite = tempfile::tempdir().unwrap();
+        let (plugins, apps) = (suite.path().join("plugins"), suite.path().join("apps"));
+        let roots = Roots { plugins: plugins.clone(), snapshots: apps.join("effectcraft/.snapshots") };
+        let bundle = roots.snapshots.join("glow-1");
+        std::fs::create_dir_all(&bundle).unwrap();
+        std::fs::write(bundle.join("glow.so"), b"").unwrap();
+        let entry = bundle.join("glow.so");
+        let data = plugins.join(".data/glow");
+        let protected = [plugins.clone(), apps.clone()];
+        assert!(paths(&entry, &bundle, &data, &protected, Some(&roots)).is_ok());
+        let refused = "the native helper's folders overlap a protected app path";
+        assert_eq!(paths(&entry, &bundle, &data, &protected, None).unwrap_err().to_string(), refused);
+        let ancestor = paths(&entry, &bundle, &data, &[suite.path().to_path_buf()], Some(&roots)).unwrap_err();
+        assert_eq!(ancestor.to_string(), refused);
+        let in_apps = paths(&entry, &bundle, &apps.join("effectcraft/data"), &protected, Some(&roots)).unwrap_err();
+        assert_eq!(in_apps.to_string(), refused);
+        let installed = plugins.join("glow");
+        std::fs::create_dir_all(&installed).unwrap();
+        std::fs::write(installed.join("glow.so"), b"").unwrap();
+        let unsnapshotted = paths(&installed.join("glow.so"), &installed, &data, &protected, Some(&roots)).unwrap_err();
+        assert_eq!(unsnapshotted.to_string(), refused);
+    }
 }
