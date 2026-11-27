@@ -124,7 +124,7 @@ fn open_protecting(dir: tempfile::TempDir, bundle: Bundle, protected: Vec<PathBu
 }
 
 /// Tells the probe's `read-user` and `write-user` commands which user file to try, through its data folder,
-/// because a native plugin's bundle is a snapshot taken at load.
+/// because a plugin's bundle folder is read-only.
 fn aim(loaded: &Loaded, target: &Path) {
     aim_at(&loaded.data.path().join("data"), target);
 }
@@ -1940,12 +1940,17 @@ fn an_approved_start_reads_its_manifest_from_the_bytes_it_hashed_not_from_an_old
     let root = tempfile::tempdir().unwrap();
     let mut registry = Registry::open(root.path());
     let older = registry.install(dir.path()).unwrap();
+    registry.approve(&older).unwrap();
+    let approved = registry.approved(&older).unwrap();
+    assert_eq!(approved.digest, older.digest().unwrap());
     let manifest = older.dir.join("plugin.json");
     std::fs::write(&manifest, std::fs::read_to_string(&manifest).unwrap().replace("\"Probe\"", "\"Renamed\"")).unwrap();
-    registry.approve(&Bundle::open(&older.dir).unwrap()).unwrap();
-    let approved = registry.approved(&older).unwrap();
-    assert_eq!(approved.bundle.manifest.name, "Renamed");
-    assert_eq!(approved.digest, older.digest().unwrap());
+    let refused = registry.approve(&Bundle::open(&older.dir).unwrap());
+    assert!(
+        matches!(refused, Err(craft_plugin_host::BundleError::Refused(_, Refusal::Changed(_)))),
+        "a folder that no longer matches its digest is never approved"
+    );
+    assert!(matches!(registry.approved(&older), Err(Refusal::Changed(_))));
 }
 
 #[derive(Clone)]

@@ -59,7 +59,7 @@ fn a_packed_plugin_installs_loads_and_renders_a_frame() {
     let root = tempfile::tempdir().unwrap();
     let mut registry = Registry::open(root.path());
     let installed = registry.install(&file).unwrap();
-    assert_eq!(installed.dir, root.path().join("test.probe"));
+    assert_eq!(installed.dir, root.path().join("test.probe").join(installed.digest().unwrap()));
     registry.approve(&installed).unwrap();
     let grants = registry.grants(&installed).unwrap();
 
@@ -277,9 +277,10 @@ fn a_check_that_rejects_a_bundle_leaves_the_installed_version_alone() {
     let dir = data_only(source.path(), &["warm.cube"], &["warm.cube"]);
     let root = tempfile::tempdir().unwrap();
     let mut registry = Registry::open(root.path());
-    registry.install(&dir).unwrap();
+    let installed = registry.install(&dir).unwrap();
     std::fs::write(dir.join("warm.cube"), "changed\n").unwrap();
     let refused = registry.install_checked(&dir, |_| Err("warm.cube is not a .cube file".into()));
     assert_eq!(refused.unwrap_err().to_string(), "warm.cube is not a .cube file");
-    assert_eq!(std::fs::read_to_string(root.path().join("test.looks/warm.cube")).unwrap(), "LUT_3D_SIZE 2\n");
+    assert_eq!(std::fs::read_to_string(installed.dir.join("warm.cube")).unwrap(), "LUT_3D_SIZE 2\n");
+    assert_eq!(registry.current("test.looks").map(|b| b.dir), Some(installed.dir));
 }
