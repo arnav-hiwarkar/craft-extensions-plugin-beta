@@ -1,0 +1,23 @@
+[package]
+name = "craft-ext-manager"
+description = "Toolkit-free plugin manager model shared by the apps and the launcher, plus an egui view behind the ui feature."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+ui = ["dep:egui"]
+testing = []
+
+[dependencies]
+egui = { workspace = true, optional = true }
+
+[dev-dependencies]
+egui_kittest = "0.37"
+craft-ext-manager = { path = ".", features = ["ui", "testing"] }

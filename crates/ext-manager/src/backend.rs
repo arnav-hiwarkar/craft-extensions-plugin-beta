@@ -1,0 +1,128 @@
+use std::path::PathBuf;
+
+/// Who vouches for a plugin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Tier {
+    Official,
+    Verified,
+    Community,
+    Local,
+}
+
+/// One permission a plugin asks for, with the reason the author gave.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Permission {
+    pub id: String,
+    pub reason: String,
+}
+
+/// How far a revocation reaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RevocationKind {
+    Warn,
+    Block,
+    Disable,
+}
+
+/// A signed-catalogue revocation for a plugin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Revocation {
+    pub kind: RevocationKind,
+    pub reason: String,
+}
+
+/// What both a catalogue listing and an installed plugin say about themselves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Card {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    pub tier: Tier,
+    pub summary: String,
+    pub permissions: Vec<Permission>,
+    pub full_access: bool,
+    pub apps: Vec<String>,
+    pub revocation: Option<Revocation>,
+}
+
+/// The consent an app has given an installed plugin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppEnable {
+    pub app: String,
+    pub version: String,
+    pub granted: Vec<String>,
+    pub full_access: bool,
+}
+
+/// What a fix button does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fix {
+    Update,
+    Reinstall,
+    Review,
+    Disable,
+    Uninstall,
+    Restart,
+}
+
+/// A problem the store or runtime reported for an installed plugin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginProblem {
+    pub app: Option<String>,
+    pub message: String,
+    pub fix: Fix,
+}
+
+/// An installed plugin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plugin {
+    pub card: Card,
+    pub previous_version: Option<String>,
+    pub update: Option<String>,
+    pub settings_panel: Option<String>,
+    pub enabled: Vec<AppEnable>,
+    pub problems: Vec<PluginProblem>,
+}
+
+/// Why the catalogue is not available.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CatalogueError {
+    Offline,
+    Failed(String),
+}
+
+/// Where an install comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    Catalogue(String),
+    File(PathBuf),
+}
+
+/// Which bundled text to read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TextKind {
+    Help,
+    Changes,
+}
+
+/// The store, as the manager needs it. Calls are synchronous and may block, so a host runs them off the UI thread
+/// or accepts the pause; the model only ever reaches a backend through `Job::execute`.
+pub trait Backend {
+    /// Every installed plugin, with revocations already applied to `card.revocation`.
+    fn installed(&mut self) -> Vec<Plugin>;
+    /// The catalogue, or why it could not be read.
+    fn catalogue(&mut self) -> Result<Vec<Card>, CatalogueError>;
+    /// Installs without enabling anything; returns the plugin id.
+    fn install(&mut self, source: Source) -> Result<String, String>;
+    fn uninstall(&mut self, id: &str) -> Result<(), String>;
+    /// Enables for one app with the granted permission ids; the plugin's newest version becomes that app's version.
+    fn enable(&mut self, id: &str, app: &str, grants: &[String], full_access: bool) -> Result<(), String>;
+    fn disable(&mut self, id: &str, app: &str) -> Result<(), String>;
+    /// Installs the newest release. Apps whose consent covers it move along; wider ones stay on their old version.
+    fn update(&mut self, id: &str) -> Result<(), String>;
+    /// Makes the previous version the current one.
+    fn rollback(&mut self, id: &str) -> Result<(), String>;
+    /// Reads the plugin's bundled help or changes text.
+    fn text(&mut self, id: &str, kind: TextKind) -> Option<String>;
+}
