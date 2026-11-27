@@ -67,7 +67,8 @@ fn read_manifest(directory: &Path) -> Result<(craft_plugin::Manifest, String)> {
 fn file_in(directory: &Path, name: &str) -> Result<PathBuf> {
     let path = directory.join(name);
     let resolved = path.canonicalize().map_err(|error| format!("{}: {error}", path.display()))?;
-    if !resolved.starts_with(directory) || !resolved.is_file() {
+    let root = directory.canonicalize().map_err(|error| format!("{}: {error}", directory.display()))?;
+    if !resolved.starts_with(&root) || !resolved.is_file() {
         return Err(format!("{} must refer to a file inside the plugin directory", path.display()).into());
     }
     Ok(resolved)
