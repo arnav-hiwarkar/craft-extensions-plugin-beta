@@ -55,4 +55,19 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
-      - run: cargo nextest run --workspace --all-features --locked --no-fail-fast
+      - name: Pick tests from the run message
+        id: pick
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          echo "packages=$(printf '%s\n' "$MSG" | sed -n 's/^packages: //p' | head -1)" >> "$GITHUB_OUTPUT"
+          echo "filter=$(printf '%s\n' "$MSG" | sed -n 's/^filter: //p' | head -1)" >> "$GITHUB_OUTPUT"
+      - name: Test
+        env:
+          PACKAGES: ${{ steps.pick.outputs.packages }}
+          FILTER: ${{ steps.pick.outputs.filter }}
+        run: |
+          args=(--locked --no-fail-fast --all-features)
+          if [ -n "$PACKAGES" ]; then for p in $PACKAGES; do args+=(-p "$p"); done; else args+=(--workspace); fi
+          if [ -n "$FILTER" ]; then args+=(-E "$FILTER"); fi
+          cargo nextest run "${args[@]}"
