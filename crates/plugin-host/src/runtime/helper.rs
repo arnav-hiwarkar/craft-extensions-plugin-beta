@@ -2,13 +2,14 @@ use std::io::{self, Read, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use craft_plugin::Pixel;
+use craft_plugin_helper::launch::{self, Launched};
 use craft_plugin_helper::wire::{self, Kind};
 use serde::de::DeserializeOwned;
 
@@ -138,7 +139,7 @@ impl Helper {
         let helper = executable()?;
         let (socket, child_socket) = UnixStream::pair().map_err(load_error)?;
         let mut command = sandboxed_command(&helper, &bundle, &data);
-        let child = command
+        command
             .arg("--craft-plugin-helper")
             .args([&entry, &bundle, &data])
             .arg(std::process::id().to_string())
@@ -146,9 +147,8 @@ impl Helper {
             .current_dir(&data)
             .stdin(Stdio::from(OwnedFd::from(child_socket)))
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|error| PluginError::Load(format!("{}: {error}", helper.display())))?;
+            .stderr(Stdio::null());
+        let child = launch::spawn(command).map_err(|error| PluginError::Load(format!("{}: {error}", helper.display())))?;
         Ok(Process { socket, child })
     }
 
@@ -268,7 +268,7 @@ impl Drop for Lease<'_> {
 
 struct Process {
     socket: UnixStream,
-    child: Child,
+    child: Launched,
 }
 
 impl Process {
@@ -336,8 +336,7 @@ impl Process {
     }
 
     fn kill(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.child.kill();
     }
 }
 

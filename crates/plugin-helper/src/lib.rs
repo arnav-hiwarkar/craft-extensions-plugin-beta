@@ -3,6 +3,8 @@
 #[cfg(any(feature = "testing", all(feature = "native", any(target_os = "linux", target_os = "macos"))))]
 mod abi;
 
+#[cfg(all(feature = "launch", unix))]
+pub mod launch;
 #[cfg(all(feature = "native", any(target_os = "linux", target_os = "macos")))]
 mod native;
 #[cfg(all(feature = "native", any(target_os = "linux", target_os = "macos")))]
