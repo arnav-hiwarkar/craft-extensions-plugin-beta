@@ -1,0 +1,22 @@
+# Follow-ups (collected while building, 2026-11-27)
+
+- EC: "Save preset…" name prompt in Effect Controls (EC has no text prompt yet); saving works via `effect.savePreset` only.
+- EC: export hooks not called for timeline pre-render and frame export.
+- EC: missing-plugin placeholder shows the id, not the name (projects don't save names).
+- Kit: `Presets::list` user-only variant.
+- Launcher: manager words not routed through launcher i18n; 14 machine-written translations need native review.
+- Manager: Discover cards lack permissions until installed (needs package-file fetch per row).
+- Manager/store: `Manifest::supports(app, version)` not checked in the backend (no app versions there).
+- Store: bundle digest still named `Bundle::digest()`, not `bundle_digest`.
+- Helper: shared memory, multi-lane, wasm-in-helper, Windows sandbox: later.
+- Later per plan: TUF 2-of-3 roots, build attestations, two-maintainer native review, core Host split into profiles, web runtime, other apps, importers/exporters, AI models, audio.
+- Catalogue: craft-plugins index needs re-signing with the owner's key before 2026-12-13; Film looks listing ignored for now.
+- Tests: everything written since dev mode is compile-only; full run at the end (kit 365+ tests, EC adapter 175, EC UI 75 incl. 7 rejoin fixes).
+- EC: Plugins menu labels untranslated (English shows); "Install Folder…" and run-unsandboxed toggle removed from UI (dev folders via EFFECTCRAFT_PLUGIN_PATH / plugin.load).
+- EC packaging/CI must build `effectcraft-plugin-helper` and ship `craft-plugin-helper` beside the app executable.
+- Kit: expose catalogue dir + cached-revocations reader; manager action to search Discover by exact id.
+- Build infra: worktrees sharing one target dir can pick up stale artifacts; final runs use one checkout per repo.
+- Store: an update asking for more permissions replaces the bundle in place, so the plugin is off in apps until they consent again (fails safe; design wanted the old version kept). Needs side-by-side versions or a staged update.
+- EC: a revocation change still restarts every plugin; each store change re-hashes every installed bundle (fine for a few plugins).
+- EC: CLI test runs leave one temp folder behind; no test for applying the language before plugin start.
+- EC: plugin names saved as an optional `name` on project `plugins` entries (not in `plugin_refs`).
