@@ -9,7 +9,9 @@
 
 use craft_ext_core::catalogue::{Asset, CatalogueError, Index, MAX_INDEX_BYTES, MAX_PACKAGE_FILE_BYTES, PackageFile, PackageSummary, Severity};
 use craft_ext_core::id::{AppId, ExtensionId};
-use craft_ext_core::signature::{PublicKey, SignedIndexError, open_index, verify};
+use craft_ext_core::catalogue::Revocation;
+use craft_ext_core::signature::{PublicKey, SignedIndexError, open_index, trusted_keys, verify};
+use craft_ext_store::CATALOGUE_DIR;
 use craft_ext_core::version::Version;
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -19,6 +21,38 @@ use std::process::Command;
 use tempfile::NamedTempFile;
 
 pub const DEFAULT_INDEX: &str = "https://raw.githubusercontent.com/arnav-hiwarkar/craft-plugins/main/dist/index.json";
+/// The catalogue address apps use. In debug builds `CRAFT_PLUGIN_INDEX` replaces [`DEFAULT_INDEX`]; release builds ignore it.
+pub fn index_url() -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(url) = std::env::var("CRAFT_PLUGIN_INDEX")
+        && !url.is_empty()
+    {
+        return url;
+    }
+    DEFAULT_INDEX.to_string()
+}
+
+/// The catalogue keys apps use. In debug builds `CRAFT_PLUGIN_KEYS` (comma-separated hex public keys) replaces the pinned keys; release builds ignore it.
+pub fn keys() -> Vec<PublicKey> {
+    #[cfg(debug_assertions)]
+    if let Ok(list) = std::env::var("CRAFT_PLUGIN_KEYS")
+        && !list.trim().is_empty()
+    {
+        return list.split(',').filter_map(|k| PublicKey::from_hex(k.trim()).ok()).collect();
+    }
+    trusted_keys()
+}
+
+/// The catalogue apps use for the suite at `suite_root`: [`index_url`], [`keys`] and the cache under `<suite>/catalogue/`.
+pub fn suite_catalogue(suite_root: &Path) -> Catalogue<Curl> {
+    Catalogue::new(Curl::default(), index_url(), keys(), suite_root.join(CATALOGUE_DIR))
+}
+
+/// The revocations of the cached signed index of the suite at `suite_root`, verified again with the clock ignored; empty when there is no cache.
+pub fn cached_revocations(suite_root: &Path) -> Vec<Revocation> {
+    suite_catalogue(suite_root).cached().map(|index| index.revocations).unwrap_or_default()
+}
+
 /// The cached catalogue: the signature line, a newline, then the exact signed index bytes, in one file
 /// replaced atomically, so a reader never pairs one index with another's signature.
 pub const SNAPSHOT: &str = "index.signed";

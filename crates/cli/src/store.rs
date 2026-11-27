@@ -1,7 +1,7 @@
 use craft_ext_core::catalogue::{Index, PackageFile, Severity};
 use craft_ext_core::id::{AppId, ExtensionId};
-use craft_ext_core::signature::{PublicKey, SecretKey, trusted_keys, verify};
-use craft_ext_market::{Catalogue, Curl, DEFAULT_INDEX};
+use craft_ext_core::signature::{PublicKey, SecretKey, verify};
+use craft_ext_market::{Catalogue, Curl, index_url, keys};
 use craft_ext_store::location::{Os, root_for};
 use craft_ext_store::{Origin, Registry, Source};
 use std::ffi::OsString;
@@ -152,9 +152,9 @@ fn verify_dist(dist: &Path, public: &str) -> Outcome {
 fn catalogue(a: &Args<'_>, suite: &Path) -> Catalogue<Curl> {
     let keys = match a.opt("pub").map(PublicKey::from_hex) {
         Some(Ok(key)) => vec![key],
-        _ => trusted_keys(),
+        _ => keys(),
     };
-    Catalogue::new(Curl::default(), a.opt("index").unwrap_or(DEFAULT_INDEX), keys, suite.join("catalogue"))
+    Catalogue::new(Curl::default(), a.opt("index").map_or_else(index_url, str::to_string), keys, suite.join(craft_ext_store::CATALOGUE_DIR))
 }
 
 fn install(a: &Args<'_>, what: &str) -> Outcome {

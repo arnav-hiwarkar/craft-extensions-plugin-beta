@@ -3,10 +3,10 @@
 use crate::backend::*;
 use craft_ext_core::catalogue::{Asset, CatalogueError as IndexError, Index, PackageFile, PackageSummary, Release, Severity};
 use craft_ext_core::id::ExtensionId;
-use craft_ext_core::signature::{PublicKey, trusted_keys};
+use craft_ext_core::signature::PublicKey;
 use craft_ext_core::tier::Tier as CoreTier;
 use craft_ext_core::version::Version;
-use craft_ext_market::{Catalogue, Curl, DEFAULT_INDEX, MarketError, sha256_reader};
+use craft_ext_market::{Catalogue, Curl, MarketError, index_url, keys, sha256_reader};
 use craft_ext_store::{Bundle, CATALOGUE_DIR, DOWNLOADS_DIR, Origin, Refusal, Registry, Source as OriginSource, location, package};
 use craft_plugin::{Manifest, native_target};
 use std::collections::BTreeMap;
@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const DOWNLOADS: &str = DOWNLOADS_DIR;
-const CATALOGUE: &str = CATALOGUE_DIR;
 const ARCHIVE: &str = "craftplugin";
 const REFRESH_EVERY: Duration = Duration::from_secs(30);
 const MAX_TEXT_BYTES: u64 = 256 * 1024;
@@ -80,7 +79,7 @@ fn catalogue_error(e: MarketError) -> CatalogueError {
 impl StoreBackend {
     /// The store under `suite_root` for these apps, with the published catalogue and the pinned keys.
     pub fn open(suite_root: PathBuf, apps: Vec<String>) -> Result<Self, String> {
-        Self::open_with(suite_root, apps, DEFAULT_INDEX, trusted_keys())
+        Self::open_with(suite_root, apps, &index_url(), keys())
     }
 
     /// The store in this machine's default suite folder.
@@ -95,7 +94,7 @@ impl StoreBackend {
             return Err("the store needs at least one app".to_string());
         }
         std::fs::create_dir_all(&suite_root).map_err(|e| format!("could not open the plugin store: {e}"))?;
-        let catalogue = Catalogue::new(Curl::default(), index_url, keys, suite_root.join(CATALOGUE));
+        let catalogue = Catalogue::new(Curl::default(), index_url, keys, suite_root.join(CATALOGUE_DIR));
         let revocations = catalogue.cached().map(|index| index.revocations).unwrap_or_default();
         let mut backend = Self { suite: suite_root, apps, registries: Vec::new(), catalogue, revocations, index: None, packages: BTreeMap::new() };
         backend.reload();
