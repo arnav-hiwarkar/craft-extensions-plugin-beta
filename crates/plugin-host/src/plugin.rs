@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -26,40 +27,98 @@ const SEPARATE_INSTANCES_LEVEL: u32 = 2;
 
 mod frames {
     use super::Pixel;
+    use std::ops::Range;
     use std::sync::Mutex;
 
     const KEPT: usize = 2;
     const KEPT_BYTES: usize = 128 << 20;
 
-    static POOL: Mutex<Vec<Vec<Pixel>>> = Mutex::new(Vec::new());
+    type Entry = (Vec<Pixel>, Range<usize>);
 
-    fn bytes(buffer: &Vec<Pixel>) -> usize {
+    pub(super) struct Pool {
+        kept: Vec<Entry>,
+        count: usize,
+        bytes: usize,
+    }
+
+    static POOL: Mutex<Pool> = Mutex::new(Pool::new(KEPT, KEPT_BYTES));
+
+    fn size(buffer: &Vec<Pixel>) -> usize {
         buffer.capacity() * size_of::<Pixel>()
     }
 
-    pub(super) fn take(len: usize) -> Vec<Pixel> {
-        let Ok(mut kept) = POOL.lock() else { return vec![[0.0; 4]; len] };
-        match kept.iter().position(|buffer| buffer.len() == len) {
-            Some(at) => kept.swap_remove(at),
-            None => {
-                kept.clear();
-                vec![[0.0; 4]; len]
+    impl Pool {
+        pub(super) const fn new(count: usize, bytes: usize) -> Self {
+            Self { kept: Vec::new(), count, bytes }
+        }
+
+        /// Takes a buffer of `len` pixels and the pixel range that may be non-zero; everything outside that range is zero.
+        pub(super) fn take(&mut self, len: usize) -> Entry {
+            let best =
+                self.kept.iter().enumerate().filter(|(_, entry)| entry.0.len() == len).min_by_key(|(_, entry)| entry.1.len()).map(|(at, _)| at);
+            match best {
+                Some(at) => self.kept.swap_remove(at),
+                None => {
+                    self.kept.clear();
+                    (vec![[0.0; 4]; len], 0..0)
+                }
             }
+        }
+
+        /// Keeps a buffer whose pixels outside `dirty` are zero. It evicts dirtier entries only when it will then be admitted.
+        pub(super) fn give(&mut self, buffer: Vec<Pixel>, dirty: Range<usize>) {
+            if buffer.is_empty() || buffer.capacity() > 2 * buffer.len() {
+                return;
+            }
+            let mut order: Vec<usize> = (0..self.kept.len()).collect();
+            order.sort_by_key(|&at| std::cmp::Reverse(self.kept[at].1.len()));
+            let mut evicted = Vec::new();
+            let mut held = self.kept.len();
+            let mut used: usize = self.kept.iter().map(|entry| size(&entry.0)).sum();
+            for at in order {
+                if held < self.count && used + size(&buffer) <= self.bytes {
+                    break;
+                }
+                if self.kept[at].1.len() <= dirty.len() {
+                    return;
+                }
+                held -= 1;
+                used -= size(&self.kept[at].0);
+                evicted.push(at);
+            }
+            if held >= self.count || used + size(&buffer) > self.bytes {
+                return;
+            }
+            evicted.sort_unstable_by(|a, b| b.cmp(a));
+            for at in evicted {
+                self.kept.swap_remove(at);
+            }
+            self.kept.push((buffer, dirty));
+        }
+
+        pub(super) fn held(&self) -> usize {
+            self.kept.len()
         }
     }
 
-    pub(super) fn give(buffer: Vec<Pixel>) {
-        if let Ok(mut kept) = POOL.lock()
-            && kept.len() < KEPT
-            && !buffer.is_empty()
-            && kept.iter().map(bytes).sum::<usize>() + bytes(&buffer) <= KEPT_BYTES
-        {
-            kept.push(buffer);
+    pub(super) fn take(len: usize) -> (Vec<Pixel>, Range<usize>) {
+        POOL.lock().map_or_else(|_| (vec![[0.0; 4]; len], 0..0), |mut pool| pool.take(len))
+    }
+
+    pub(super) fn give(buffer: Vec<Pixel>, dirty: Range<usize>) {
+        if let Ok(mut pool) = POOL.lock() {
+            pool.give(buffer, dirty);
         }
+    }
+
+    /// Returns a buffer whose content is unknown.
+    pub(super) fn give_used(buffer: Vec<Pixel>) {
+        let len = buffer.len();
+        give(buffer, 0..len);
     }
 
     pub(super) fn held() -> usize {
-        POOL.lock().map_or(0, |kept| kept.len())
+        POOL.lock().map_or(0, |pool| pool.held())
     }
 }
 
@@ -385,7 +444,8 @@ impl Plugin {
             self.commit(memo, &make_host())?;
             pixels.truncate(bottom * width);
             pixels.drain(..top * width);
-            return Ok(cropped(pixels, area, &drawn));
+            let unknown = 0..pixels.len();
+            return Ok(cropped(pixels, area, &drawn, unknown));
         }
         let reach = layout.reach.map(|reach| reach as usize);
         let band_rows = match reach {
@@ -397,15 +457,21 @@ impl Plugin {
         };
         let input: &[Pixel] = pixels;
         let starts_blank = separate && (ignores || !pointwise);
-        let mut output = frames::take(out_width * rows);
+        let (mut output, dirty) = frames::take(out_width * rows);
         if pointwise && !ignores {
             for (shown, row) in output.chunks_exact_mut(out_width).zip(input.chunks_exact(width).skip(area.top as usize)) {
                 shown.copy_from_slice(&row[area.left as usize..area.right as usize]);
             }
         }
+        let wide = AtomicBool::new(false);
         let drawn = output.par_chunks_mut(band_rows * out_width).enumerate().map(|(band, written)| {
             let top = area.top + (band * band_rows) as i32;
             let out = Rect { top, bottom: top + (written.len() / out_width) as i32, ..area };
+            if starts_blank {
+                let base = band * band_rows * out_width;
+                let (from, to) = (dirty.start.saturating_sub(base).min(written.len()), dirty.end.saturating_sub(base).min(written.len()));
+                written[from..to].fill([0.0; 4]);
+            }
             let (first, held): (usize, &[Pixel]) = if ignores {
                 (top as usize, &[])
             } else {
@@ -439,18 +505,24 @@ impl Plugin {
                 }
             };
             let drawn = drawn_in(reply, out);
-            if starts_blank {
-                let copied = if drawn.is_empty() { 0..0 } else { (drawn.top - top) as usize..(drawn.bottom - top) as usize };
-                written[..copied.start * out_width].fill([0.0; 4]);
-                written[copied.end * out_width..].fill([0.0; 4]);
+            if host.finish_writes() {
+                wide.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             host.finish(written);
             Ok(drawn)
         });
         let drawn = drawn.collect::<Result<Vec<Rect>, PluginError>>()?;
         self.commit(memo, &make_host())?;
-        frames::give(std::mem::replace(pixels, output));
-        Ok(cropped(pixels, area, &drawn))
+        let left_dirty = if !starts_blank || wide.load(std::sync::atomic::Ordering::Relaxed) {
+            0..output.len()
+        } else {
+            let rows = drawn.iter().filter(|band| !band.is_empty()).fold(None, |all: Option<Range<i32>>, band| {
+                Some(all.map_or(band.top..band.bottom, |all| all.start.min(band.top)..all.end.max(band.bottom)))
+            });
+            rows.map_or(0..0, |rows| (rows.start - area.top) as usize * out_width..(rows.end - area.top) as usize * out_width)
+        };
+        frames::give_used(std::mem::replace(pixels, output));
+        Ok(cropped(pixels, area, &drawn, left_dirty))
     }
 
     pub fn accept_drop(&self, path: &std::path::Path) -> Result<(), String> {
@@ -724,10 +796,10 @@ pub(crate) fn drawn_in(reply: Option<Rendered>, band: Rect) -> Rect {
     reply.and_then(|reply| reply.drawn).map_or(band, |drawn| drawn.intersection(band))
 }
 
-fn cropped(pixels: &mut Vec<Pixel>, area: Rect, bands: &[Rect]) -> Rect {
+fn cropped(pixels: &mut Vec<Pixel>, area: Rect, bands: &[Rect], dirty: Range<usize>) -> Rect {
     let (rect, kept) = cropped_from(pixels, area, bands);
     if let Some(kept) = kept {
-        frames::give(std::mem::replace(pixels, kept));
+        frames::give(std::mem::replace(pixels, kept), dirty);
     }
     rect
 }
@@ -808,39 +880,64 @@ fn origin(call: &Call, level: u32) -> (Origin, Instance) {
 mod tests {
     use super::*;
 
+    fn filled(len: usize, dirty: Range<usize>) -> Vec<Pixel> {
+        let mut buffer = vec![[0.0; 4]; len];
+        buffer[dirty].fill([1.0; 4]);
+        buffer
+    }
+
     #[test]
-    fn the_pool_hands_back_the_same_buffer_keeps_at_most_two_and_128_mib_and_drops_one_of_the_wrong_size() {
-        let first = frames::take(7);
-        let second = frames::take(7);
+    fn the_pool_hands_back_the_cleanest_buffer_keeps_at_most_two_and_its_byte_budget_and_drops_one_of_the_wrong_size() {
+        let mut pool = frames::Pool::new(2, 7 * 2 * size_of::<Pixel>());
+        let (first, second) = (filled(7, 0..7), filled(7, 0..2));
         let (first_at, second_at) = (first.as_ptr(), second.as_ptr());
-        frames::give(first);
-        frames::give(second);
-        frames::give(vec![[0.0; 4]; 7]);
-        assert_eq!(frames::held(), 2);
-        let again = frames::take(7);
-        assert!(again.as_ptr() == first_at || again.as_ptr() == second_at);
-        assert_eq!(frames::held(), 1);
-        frames::give(again);
-        assert_eq!(frames::take(9), vec![[0.0; 4]; 9]);
-        assert_eq!(frames::held(), 0);
-        let mut huge = Vec::with_capacity((128 << 20) / size_of::<Pixel>() + 1);
-        huge.push([0.0; 4]);
-        frames::give(huge);
-        assert_eq!(frames::held(), 0);
+        pool.give(first, 0..7);
+        pool.give(second, 0..2);
+        pool.give(filled(7, 0..7), 0..7);
+        assert_eq!(pool.held(), 2);
+        let (mut again, dirty) = pool.take(7);
+        assert_eq!((again.as_ptr(), dirty), (second_at, 0..2));
+        again[1] = [0.0; 4];
+        pool.give(again, 0..1);
+        pool.give(filled(7, 0..0), 0..0);
+        assert_eq!(pool.held(), 2);
+        let (cleanest, dirty) = pool.take(7);
+        assert_eq!(dirty, 0..0);
+        assert_ne!(cleanest.as_ptr(), first_at);
+        assert_eq!(pool.take(9), (vec![[0.0; 4]; 9], 0..0));
+        assert_eq!(pool.held(), 0);
+    }
+
+    #[test]
+    fn a_buffer_the_pool_cannot_admit_evicts_nothing() {
+        let mut pool = frames::Pool::new(2, 8 * size_of::<Pixel>());
+        pool.give(filled(4, 0..4), 0..4);
+        pool.give(filled(4, 0..4), 0..4);
+        pool.give(vec![[0.0; 4]; 9], 0..0);
+        assert_eq!(pool.held(), 2);
+        let mut roomy = Vec::with_capacity(64);
+        roomy.resize(4, [0.0; 4]);
+        pool.give(roomy, 0..0);
+        assert_eq!(pool.held(), 2);
+        let (_, dirty) = pool.take(4);
+        assert_eq!(dirty, 0..4);
+        pool.give(vec![[0.0; 4]; 5], 0..0);
+        assert_eq!(pool.held(), 1);
     }
 
     #[test]
     fn bands_that_drew_different_rectangles_are_cropped_to_their_union_and_transparent_where_none_drew() {
         let area = Rect { left: 10, top: 20, right: 14, bottom: 23 };
-        let mut pixels: Vec<Pixel> = (0..12).map(|i| [i as f32; 4]).collect();
+        let pixels: Vec<Pixel> = (0..12).map(|i| [i as f32; 4]).collect();
         let bands = [Rect { left: 11, top: 20, right: 12, bottom: 21 }, Rect { left: 12, top: 22, right: 14, bottom: 23 }];
-        assert_eq!(cropped(&mut pixels, area, &bands), Rect { left: 11, top: 20, right: 14, bottom: 23 });
-        assert_eq!(pixels.iter().map(|pixel| pixel[0]).collect::<Vec<_>>(), [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 10.0, 11.0]);
-        let mut whole: Vec<Pixel> = vec![[1.0; 4]; 12];
-        assert_eq!(cropped(&mut whole, area, &[Rect { bottom: 21, ..area }, Rect { top: 21, ..area }]), area);
-        assert_eq!(whole.len(), 12);
-        assert_eq!(cropped(&mut whole, area, &[Rect { right: 10, ..area }]), Rect { right: 10, bottom: 20, ..area });
-        assert!(whole.is_empty());
+        let (rect, kept) = cropped_from(&pixels, area, &bands);
+        assert_eq!(rect, Rect { left: 11, top: 20, right: 14, bottom: 23 });
+        assert_eq!(kept.unwrap().iter().map(|pixel| pixel[0]).collect::<Vec<_>>(), [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 10.0, 11.0]);
+        let whole: Vec<Pixel> = vec![[1.0; 4]; 12];
+        assert_eq!(cropped_from(&whole, area, &[Rect { bottom: 21, ..area }, Rect { top: 21, ..area }]), (area, None));
+        let (rect, kept) = cropped_from(&whole, area, &[Rect { right: 10, ..area }]);
+        assert_eq!(rect, Rect { right: 10, bottom: 20, ..area });
+        assert!(kept.unwrap().is_empty());
     }
 
     #[test]
