@@ -1,6 +1,6 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use craft_plugin::{
-    Call, Contributions, FrameDesc, Layout, LogLevel, Manifest, Outcome, Permission, Pixel, Plan, PlanImage, PlanPass, Rect, RenderCx, Rendered,
-    TaskState, Window,
+    Call, Contributions, FrameDesc, HookKind, HookReply, Layout, LogLevel, Manifest, Outcome, Permission, Pixel, Plan, PlanImage, PlanPass, Rect,
+    RenderCx, Rendered, TaskState, Value, Window,
 };
 use rayon::prelude::*;
 use serde::de::DeserializeOwned;
@@ -162,7 +162,7 @@ impl Plugin {
 
     pub fn open(bundle: &Bundle, digest: &str, grants: BTreeSet<Permission>, data_dir: PathBuf, limits: Limits) -> Result<Plugin, PluginError> {
         let engine = Engine::open(bundle, digest, grants, data_dir, None, limits)?;
-        Plugin::described(bundle.manifest.clone(), engine, limits)
+        Plugin::described(bundle.manifest.clone(), &bundle.dir, engine, limits)
     }
 
     pub fn open_with_protected_paths(
@@ -174,7 +174,7 @@ impl Plugin {
         protected_paths: Vec<PathBuf>,
     ) -> Result<Plugin, PluginError> {
         let engine = Engine::open(bundle, digest, grants, data_dir, Some(protected_paths), limits)?;
-        Plugin::described(bundle.manifest.clone(), engine, limits)
+        Plugin::described(bundle.manifest.clone(), &bundle.dir, engine, limits)
     }
 
     #[cfg(all(feature = "testing", not(target_family = "wasm")))]
@@ -185,11 +185,11 @@ impl Plugin {
         data_dir: PathBuf,
         limits: Limits,
     ) -> Result<Plugin, PluginError> {
-        let engine = Engine::in_process(plugin, &manifest.id, dir, manifest.permissions.clone(), data_dir, limits);
-        Plugin::described(manifest, engine, limits)
+        let engine = Engine::in_process(plugin, &manifest.id, dir.clone(), manifest.permissions.clone(), data_dir, limits);
+        Plugin::described(manifest, &dir, engine, limits)
     }
 
-    fn described(manifest: Manifest, engine: Arc<Engine>, limits: Limits) -> Result<Plugin, PluginError> {
+    fn described(manifest: Manifest, dir: &Path, engine: Arc<Engine>, limits: Limits) -> Result<Plugin, PluginError> {
         let mut plugin = Plugin { manifest, engine, limits, contributions: Contributions::default(), warned_gradients: Mutex::default() };
         let kept = plugin.engine.described().and_then(|reply| parse::<Contributions>(&reply).ok().filter(|found| found.check().is_ok()));
         plugin.contributions = match kept {
@@ -206,7 +206,8 @@ impl Plugin {
             }
         };
         plugin.engine.know_tasks(plugin.contributions.tasks.iter().map(|task| task.id.clone()).collect());
-        plugin.contributions.warnings().into_iter().for_each(|warning| plugin.warn(warning));
+        let unread = crate::locale::localise(&plugin.manifest, dir, &mut plugin.contributions);
+        plugin.contributions.warnings().into_iter().chain(unread).for_each(|warning| plugin.warn(warning));
         Ok(plugin)
     }
 
@@ -270,6 +271,19 @@ impl Plugin {
         &self.contributions
     }
 
+    /// Asks the plugin before a save or export to `path`. A plugin that did not declare `kind` is not called.
+    pub fn hook(&self, host: &mut dyn Host, kind: HookKind, path: &str) -> Result<HookReply, PluginError> {
+        if !self.contributions.hooks.contains(&kind) {
+            return Ok(HookReply::Continue);
+        }
+        self.call(&Call::Hook { kind, path: path.into() }, None, host)
+    }
+
+    /// Whether `effect` declares that it changes nothing at these param values, so its input can be used as is.
+    pub fn passes_through(&self, effect: &str, params: &BTreeMap<String, Value>) -> bool {
+        self.contributions.effects.iter().any(|spec| spec.id == effect && spec.is_identity(params))
+    }
+
     pub fn call<R: DeserializeOwned>(&self, call: &Call, pixels: Option<&mut [Pixel]>, host: &mut dyn Host) -> Result<R, PluginError> {
         if matches!(call, Call::Render { .. }) {
             return Err(PluginError::Failed("a render call stages its frame through Plugin::render; call render".into()));
@@ -319,6 +333,9 @@ impl Plugin {
             return Err(PluginError::Protocol(format!("{} pixels for a {width}x{height} frame", pixels.len())));
         }
         let full = Rect::of_size(cx.size);
+        if self.passes_through(effect, &cx.params) {
+            return Ok(full);
+        }
         let separate = self.contributions.separate_input;
         let mut area = area.map_or(full, |area| area.clipped(cx.size));
         let pointwise = layout.reach == Some(0) && !(separate && layout.maps_input);
@@ -621,7 +638,9 @@ impl Plugin {
             | Call::Drag { .. }
             | Call::Migrate { .. }
             | Call::Tool { .. } => self.limits.interactive,
-            Call::Render { .. } | Call::Pass { .. } | Call::Command { .. } | Call::Button { .. } | Call::Task { .. } => self.limits.work,
+            Call::Render { .. } | Call::Pass { .. } | Call::Command { .. } | Call::Button { .. } | Call::Task { .. } | Call::Hook { .. } => {
+                self.limits.work
+            }
         }
     }
 
@@ -761,15 +780,20 @@ fn what(call: &Call) -> String {
         Call::Tool { tool, .. } => format!("tool `{tool}`"),
         Call::Button { effect, param, .. } => format!("button `{param}` of effect `{effect}`"),
         Call::Migrate { effect, from, .. } => format!("migration of effect `{effect}` from state version {from}"),
+        Call::Hook { kind, path } => format!("{kind:?} hook for `{path}`"),
     }
 }
 
 fn origin(call: &Call, level: u32) -> (Origin, Instance) {
     match call {
         Call::Tool { .. } | Call::Overlay { .. } | Call::Drag { .. } if level < SEPARATE_INSTANCES_LEVEL => (Origin::Interactive, Instance::Main),
-        Call::Describe | Call::Panel { .. } | Call::Controls { .. } | Call::Command { .. } | Call::Button { .. } | Call::Migrate { .. } => {
-            (Origin::Interactive, Instance::Main)
-        }
+        Call::Describe
+        | Call::Panel { .. }
+        | Call::Controls { .. }
+        | Call::Command { .. }
+        | Call::Button { .. }
+        | Call::Migrate { .. }
+        | Call::Hook { .. } => (Origin::Interactive, Instance::Main),
         Call::Tool { .. } => (Origin::Interactive, Instance::Tool),
         Call::Overlay { .. } | Call::Drag { .. } => (Origin::Interactive, Instance::Pooled),
         Call::Layout { .. } | Call::Input { .. } | Call::Render { .. } | Call::Pass { .. } => (Origin::Render, Instance::Pooled),

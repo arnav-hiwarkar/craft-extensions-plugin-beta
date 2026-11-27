@@ -490,8 +490,8 @@ mod tests {
 
     #[test]
     fn supports_matches_the_app_and_its_version_range() {
-        let m = manifest(r#"{"id":"com.example.p","name":"P","version":"1.0.0","entry":{"wasm":"p.wasm"},"apps":{"effectcraft":">=0.9, <2"}}"#)
-            .unwrap();
+        let m =
+            manifest(r#"{"id":"com.example.p","name":"P","version":"1.0.0","entry":{"wasm":"p.wasm"},"apps":{"effectcraft":">=0.9, <2"}}"#).unwrap();
         assert!(m.supports("effectcraft", "0.9.0"));
         assert!(m.supports("effectcraft", "1.4.2"));
         assert!(!m.supports("effectcraft", "0.8.9"));
@@ -516,10 +516,7 @@ mod tests {
             manifest(r#"{"id":"com.example.p","name":"P","version":"1","api":2,"entry":{"wasm":"p.wasm"}}"#),
             Err(ManifestError::Version("1".into()))
         );
-        assert_eq!(
-            with(r#","apps":{"effectcraft":"newest"}"#),
-            Err(ManifestError::AppRange { app: "effectcraft".into(), range: "newest".into() })
-        );
+        assert_eq!(with(r#","apps":{"effectcraft":"newest"}"#), Err(ManifestError::AppRange { app: "effectcraft".into(), range: "newest".into() }));
         assert_eq!(with(r#","reasons":{"files.write":"Saves"}"#), Err(ManifestError::Reason(Permission::FilesWrite)));
         assert!(with(r#","reasons":{"clipboard":"Copies the colour"}"#).is_ok());
         for (field, value) in [("help", r#""../help.md""#), ("changes", r#""/etc/passwd""#), ("help", r#""docs//a.md""#)] {

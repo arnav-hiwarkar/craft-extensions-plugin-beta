@@ -6,6 +6,7 @@ mod host;
 mod images;
 mod journal;
 pub mod kernels;
+mod locale;
 mod panel;
 mod plugin;
 use craft_ext_store as registry;
@@ -25,13 +26,15 @@ pub use craft_ext_store::presets::{Preset, PresetError, Presets};
 pub use craft_ext_store::{Approved, ApprovedBundle, Bundle, BundleError, Consent, Refusal, Registry, install_root};
 pub use craft_plugin::{
     AudioRequest, Blend, Call, Camera, Channel, CommandSpec, ContributedPreset, Contributions, ControlsReply, Cull, Draw, EffectSpec, Entry, Focus,
-    Form, FrameDesc, FrameRequest, Gradient, LayerPlacement, Layout, Light, LightKind, Manifest, MaskPath, PanelReply, PanelSpec, Param, ParamKind,
-    ParamsAt, Permission, PickFile, Pixel, Place, Plan, PlanData, PlanImage, PlanPass, Rect, RenderCx, RunMode, Scene, TaskSpec, TaskState,
-    TaskStatus, UiEvent, UiEventKind, UiInput, Value, Widget, applied_padding, default_curves_text,
+    Form, FrameDesc, FrameRequest, Gradient, HookKind, HookReply, ItemKind, LayerPlacement, Layout, Light, LightKind, Manifest, MaskPath,
+    MissingPolicy, PanelReply, PanelSpec, Param, ParamKind, ParamsAt, Permission, PickFile, Pixel, Place, Plan, PlanData, PlanImage, PlanPass,
+    PluginRef, Rect, RenderCx, RunMode, Saved, Scene, TaskSpec, TaskState, TaskStatus, UiEvent, UiEventKind, UiInput, Value, Widget, applied_padding,
+    default_curves_text,
 };
 pub use host::{Access, AuxPlanes, Host, MAX_FRAME_SCALE, Origin, Pixels, Samples, check_frame};
 pub use images::{MAX_IMAGE_SIDE, PluginImage};
 pub use journal::{LogLine, LogPage};
+pub use locale::set_locale;
 pub use panel::{MAX_BACKLOG, Retained};
 #[doc(hidden)]
 pub use plugin::pooled_generator_buffers;

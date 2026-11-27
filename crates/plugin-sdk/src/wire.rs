@@ -29,6 +29,23 @@ pub enum Call {
     Tool { tool: String, event: ToolEvent },
     Button { effect: String, param: String, instance: u64, layer: u64 },
     Migrate { effect: String, from: u32, values: BTreeMap<String, Value> },
+    Hook { kind: HookKind, path: String },
+}
+
+/// A moment in the app a plugin can be asked about first. Declared in [`Contributions::hooks`].
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum HookKind {
+    BeforeSave,
+    BeforeExport,
+}
+
+/// A plugin's answer to [`Call::Hook`]. A veto stops an export; a save always goes ahead and shows the reason.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "reply", rename_all = "snake_case")]
+pub enum HookReply {
+    Continue,
+    Veto { reason: String },
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -85,6 +102,8 @@ pub struct Contributions {
     pub bounded: bool,
     #[serde(default)]
     pub ui_level: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hooks: Vec<HookKind>,
 }
 
 pub const UI_LEVEL: u32 = 2;
@@ -97,6 +116,7 @@ impl Contributions {
 
     pub fn check(&self) -> Result<(), String> {
         self.effects.iter().try_for_each(|effect| effect.check_bounded(self.bounded))?;
+        self.effects.iter().try_for_each(EffectSpec::check_identity)?;
         self.tools.iter().try_for_each(|tool| self.check_options(&tool.id, tool.options.as_deref()))?;
         self.panels.iter().try_for_each(PanelSpec::check)
     }
@@ -112,6 +132,33 @@ impl Contributions {
             )),
             Some(_) => Ok(()),
         }
+    }
+
+    /// Replaces each label written as `"@key"` with `words(key)`, or with `key` when `words` has no text for it.
+    pub fn localise<'a>(&mut self, words: impl Fn(&str) -> Option<&'a str>) {
+        let swap = |label: &mut String| {
+            if let Some(key) = label.strip_prefix('@') {
+                *label = words(key).unwrap_or(key).to_string();
+            }
+        };
+        for effect in &mut self.effects {
+            swap(&mut effect.name);
+            swap(&mut effect.category);
+            effect.presets.iter_mut().for_each(|preset| swap(&mut preset.name));
+            for param in &mut effect.params {
+                swap(&mut param.name);
+                if let ParamKind::Popup { options, .. } = &mut param.kind {
+                    options.iter_mut().for_each(swap);
+                }
+            }
+        }
+        self.panels.iter_mut().for_each(|panel| swap(&mut panel.title));
+        for command in &mut self.commands {
+            swap(&mut command.title);
+            command.menu.iter_mut().for_each(swap);
+        }
+        self.tasks.iter_mut().for_each(|task| swap(&mut task.title));
+        self.tools.iter_mut().for_each(|tool| swap(&mut tool.name));
     }
 
     pub fn warnings(&self) -> Vec<String> {
@@ -217,6 +264,14 @@ pub struct EffectSpec {
     pub version: u32,
     #[serde(default)]
     pub reads_aux: Vec<Channel>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub identity: Vec<IdentityRule>,
+}
+
+/// Values at which an effect leaves its input unchanged. The host then skips the plugin and passes the input through.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct IdentityRule {
+    pub when: BTreeMap<String, Value>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
@@ -344,6 +399,38 @@ impl EffectSpec {
     pub fn reads_param_history(mut self) -> Self {
         self.reads_param_history = true;
         self
+    }
+
+    /// Declares that the effect changes nothing when every named param has its value, such as `[("amount", Value::Number(0.0))]`.
+    pub fn identity_when<'a>(mut self, values: impl IntoIterator<Item = (&'a str, Value)>) -> Self {
+        let when = values.into_iter().map(|(id, value)| (id.to_string(), value)).collect();
+        self.identity.push(IdentityRule { when });
+        self
+    }
+
+    /// Whether `values` meet one identity rule. A param missing from `values` counts as its default.
+    pub fn is_identity(&self, values: &BTreeMap<String, Value>) -> bool {
+        self.identity.iter().any(|rule| {
+            rule.when.iter().all(|(id, wanted)| match values.get(id) {
+                Some(value) => value == wanted,
+                None => self.params.iter().find(|param| &param.id == id).is_some_and(|param| &param.default_value([1.0, 1.0]) == wanted),
+            })
+        })
+    }
+
+    fn check_identity(&self) -> Result<(), String> {
+        for rule in &self.identity {
+            if rule.when.is_empty() {
+                return Err(format!(
+                    "effect `{}` has an identity rule with no params; name the params and the values at which it changes nothing",
+                    self.id
+                ));
+            }
+            if let Some(id) = rule.when.keys().find(|id| !self.params.iter().any(|param| &param.id == *id)) {
+                return Err(format!("effect `{}` has an identity rule on `{id}`, which is not one of its params", self.id));
+            }
+        }
+        Ok(())
     }
 
     pub fn preset<'a>(mut self, name: &str, values: impl IntoIterator<Item = (&'a str, Value)>) -> Self {
@@ -2644,5 +2731,78 @@ mod tests {
         assert_eq!(Param::percent("m", "Mix", 50.0).soft(1.0..=200.0).log().range(-100.0..=300.0).kind, expected);
         assert_eq!(Param::percent("m", "Mix", 50.0).range(-100.0..=300.0).log().soft(1.0..=200.0).kind, expected);
         assert_eq!(serde_json::to_string(&Param::percent("b", "B", 50.0)).unwrap(), r#"{"id":"b","name":"B","kind":"percent","default":50.0}"#);
+    }
+
+    #[test]
+    fn an_identity_rule_matches_only_when_every_named_param_has_its_value() {
+        let spec = EffectSpec::new("glow", "Glow", "Light")
+            .param(Param::slider("amount", "Amount", 1.0, 0.0..=1.0))
+            .param(Param::checkbox("on", "On", true))
+            .identity_when([("amount", Value::Number(0.0))])
+            .identity_when([("on", Value::Bool(false))]);
+        let values = |amount: f64| BTreeMap::from([("amount".to_string(), Value::Number(amount))]);
+        assert!(spec.is_identity(&values(0.0)));
+        assert!(!spec.is_identity(&values(0.5)));
+        let mut off = values(0.5);
+        off.insert("on".into(), Value::Bool(false));
+        assert!(spec.is_identity(&off));
+        assert!(!spec.is_identity(&BTreeMap::new()));
+        let at_default = EffectSpec::new("tint", "Tint", "Color")
+            .param(Param::slider("amount", "Amount", 0.0, 0.0..=1.0))
+            .identity_when([("amount", Value::Number(0.0))]);
+        assert!(at_default.is_identity(&BTreeMap::new()));
+        assert!(!EffectSpec::new("plain", "Plain", "Color").is_identity(&values(0.0)));
+    }
+
+    #[test]
+    fn identity_rules_travel_in_the_spec_and_a_rule_on_an_unknown_param_is_refused() {
+        let spec = EffectSpec::new("glow", "Glow", "Light")
+            .param(Param::slider("amount", "Amount", 1.0, 0.0..=1.0))
+            .identity_when([("amount", Value::Number(0.0))]);
+        let text = serde_json::to_string(&spec).unwrap_or_default();
+        assert!(text.contains(r#""identity":[{"when":{"amount":0.0}}]"#), "{text}");
+        let back: EffectSpec = serde_json::from_str(&text).unwrap_or_default();
+        assert_eq!(back, spec);
+        let ghost = Contributions { effects: vec![spec.clone().identity_when([("radius", Value::Number(0.0))])], ..Default::default() };
+        assert_eq!(ghost.check(), Err("effect `glow` has an identity rule on `radius`, which is not one of its params".to_string()));
+        let empty = Contributions { effects: vec![spec.identity_when([])], ..Default::default() };
+        assert!(empty.check().is_err());
+    }
+
+    #[test]
+    fn localise_replaces_every_at_label_and_falls_back_to_the_key() {
+        let mut contributions = Contributions {
+            effects: vec![
+                EffectSpec::new("glow", "@glow.name", "@category.light")
+                    .param(Param::slider("amount", "@glow.amount", 1.0, 0.0..=1.0))
+                    .param(Param::popup("look", "Look", &["@look.soft", "Hard"], 0))
+                    .preset("@preset.warm", []),
+            ],
+            panels: vec![PanelSpec { id: "p".into(), title: "@panel.title".into(), ..Default::default() }],
+            commands: vec![CommandSpec { id: "c".into(), title: "@cmd".into(), menu: Some("@menu".into()), ..Default::default() }],
+            tasks: vec![TaskSpec { id: "t".into(), title: "@task".into() }],
+            ..Default::default()
+        };
+        let table = BTreeMap::from([
+            ("glow.name", "Leuchten"),
+            ("glow.amount", "Stärke"),
+            ("look.soft", "Weich"),
+            ("panel.title", "Bedienfeld"),
+            ("cmd", "Befehl"),
+            ("menu", "Effekt"),
+            ("task", "Aufgabe"),
+            ("preset.warm", "Warm"),
+        ]);
+        contributions.localise(|key| table.get(key).copied());
+        let effect = &contributions.effects[0];
+        assert_eq!(effect.name, "Leuchten");
+        assert_eq!(effect.category, "category.light");
+        assert_eq!(effect.params[0].name, "Stärke");
+        assert_eq!(effect.params[1].name, "Look");
+        assert!(matches!(&effect.params[1].kind, ParamKind::Popup { options, .. } if options == &["Weich", "Hard"]));
+        assert_eq!(effect.presets[0].name, "Warm");
+        assert_eq!(contributions.panels[0].title, "Bedienfeld");
+        assert_eq!((contributions.commands[0].title.as_str(), contributions.commands[0].menu.as_deref()), ("Befehl", Some("Effekt")));
+        assert_eq!(contributions.tasks[0].title, "Aufgabe");
     }
 }
