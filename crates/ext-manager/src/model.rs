@@ -338,13 +338,10 @@ impl Model {
         Effect::Work(job)
     }
 
-    fn sheet_needed(&self, plugin: &Plugin, app: &str, update: bool) -> bool {
+    fn sheet_needed(&self, plugin: &Plugin) -> bool {
         match &self.scope {
             Scope::App { .. } => true,
-            Scope::Suite { .. } => {
-                plugin.card.full_access
-                    && !plugin.enabled.iter().any(|e| e.app == app && e.full_access && (update || e.version == plugin.card.version))
-            }
+            Scope::Suite { .. } => !plugin.card.permissions.is_empty() || plugin.card.full_access,
         }
     }
 
@@ -368,7 +365,7 @@ impl Model {
             self.notice = Some(r.reason.clone());
             return vec![Effect::Notice(r.reason.clone())];
         }
-        if self.sheet_needed(&plugin, &app, update) {
+        if self.sheet_needed(&plugin) {
             self.consent = Some(Consent {
                 plugin: plugin.card.id.clone(),
                 name: plugin.card.name.clone(),

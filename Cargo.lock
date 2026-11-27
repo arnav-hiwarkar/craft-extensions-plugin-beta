@@ -270,9 +270,15 @@ dependencies = [
 name = "craft-ext-manager"
 version = "0.1.0"
 dependencies = [
+ "craft-ext-core",
  "craft-ext-manager",
+ "craft-ext-market",
+ "craft-ext-store",
+ "craft-plugin",
  "egui",
  "egui_kittest",
+ "tempfile",
+ "zip",
 ]
 
 [[package]]
@@ -314,7 +320,6 @@ name = "craft-plugin-helper"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "craft-ext-store",
  "craft-plugin",
  "craft-plugin-host",
  "getrandom 0.3.4",
@@ -336,6 +341,7 @@ name = "craft-plugin-host"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "craft-ext-store",
  "craft-plugin",
  "craft-plugin-helper",
  "craft-plugin-host",

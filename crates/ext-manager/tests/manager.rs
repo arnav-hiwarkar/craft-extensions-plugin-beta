@@ -83,9 +83,24 @@ fn suite_scope_enables_for_the_chosen_app() {
     model.apply_sync(&mut store, Action::Refresh);
     model.apply_sync(&mut store, Action::Install("acme.grain".to_string()));
     model.apply_sync(&mut store, Action::Enable { plugin: "acme.grain".to_string(), app: Some("photocraft".to_string()) });
+    assert_eq!(model.consent().unwrap().app, "photocraft");
+    assert_eq!(enabled_apps(&store, "acme.grain"), Vec::<String>::new());
+    model.apply_sync(&mut store, Action::Allow);
     assert_eq!(model.consent(), None);
     assert_eq!(enabled_apps(&store, "acme.grain"), vec!["photocraft"]);
     assert_eq!(model.rows(Tab::Installed)[0].enabled_in, vec!["photocraft"]);
+}
+
+#[test]
+fn suite_scope_enables_without_a_sheet_when_nothing_is_asked() {
+    let card = FakeBackend::card("acme.plain", "Plain", "1.0.0");
+    let mut store = FakeBackend { catalogue: Some(vec![card]), ..FakeBackend::default() };
+    let mut model = suite_model();
+    model.apply_sync(&mut store, Action::Refresh);
+    model.apply_sync(&mut store, Action::Install("acme.plain".to_string()));
+    model.apply_sync(&mut store, Action::Enable { plugin: "acme.plain".to_string(), app: Some("photocraft".to_string()) });
+    assert_eq!(model.consent(), None);
+    assert_eq!(enabled_apps(&store, "acme.plain"), vec!["photocraft"]);
 }
 
 #[test]

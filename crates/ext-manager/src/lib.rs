@@ -10,9 +10,13 @@ mod words;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod fake;
+#[cfg(feature = "store")]
+mod store;
 #[cfg(feature = "ui")]
 pub mod ui;
 
 pub use backend::*;
 pub use model::*;
+#[cfg(feature = "store")]
+pub use store::StoreBackend;
 pub use words::Word;

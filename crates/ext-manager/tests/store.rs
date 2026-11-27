@@ -1,0 +1,133 @@
+use craft_ext_core::signature::SecretKey;
+use craft_ext_manager::{Backend, RevocationKind, Source, StoreBackend};
+use craft_ext_market::sha256_hex;
+use std::io::Write;
+use std::path::Path;
+use tempfile::TempDir;
+use zip::write::SimpleFileOptions;
+
+const ID: &str = "io.github.alice.glow";
+const FAR: u64 = 4_000_000_000;
+
+struct World {
+    dist: TempDir,
+    suite: TempDir,
+    key: SecretKey,
+}
+
+fn archive(version: &str) -> Vec<u8> {
+    let manifest = format!(
+        r#"{{"id":"{ID}","name":"Glow","version":"{version}","entry":{{"wasm":"p.wasm"}},"permissions":["document.read"],"reasons":{{"document.read":"Reads the layer"}}}}"#
+    );
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default();
+    writer.start_file("plugin.json", options).unwrap();
+    writer.write_all(manifest.as_bytes()).unwrap();
+    writer.start_file("p.wasm", options).unwrap();
+    writer.write_all(version.as_bytes()).unwrap();
+    writer.finish().unwrap().into_inner()
+}
+
+impl World {
+    fn new() -> Self {
+        Self { dist: TempDir::new().unwrap(), suite: TempDir::new().unwrap(), key: SecretKey::from_seed([7; 32]) }
+    }
+
+    fn publish(&self, serial: u64, versions: &[&str], revocations: &str) {
+        let dist = self.dist.path();
+        std::fs::create_dir_all(dist.join("packages")).unwrap();
+        std::fs::create_dir_all(dist.join("assets")).unwrap();
+        let releases: Vec<String> = versions
+            .iter()
+            .map(|v| {
+                let bytes = archive(v);
+                std::fs::write(dist.join(format!("assets/glow-{v}.craftplugin")), &bytes).unwrap();
+                format!(
+                    r#"{{"version":"{v}","tag":"v{v}","commit":"0","published":"2026-11-20","assets":[{{"platform":null,"url":"assets/glow-{v}.craftplugin","sha256":"{}","size":{}}}]}}"#,
+                    sha256_hex(&bytes),
+                    bytes.len()
+                )
+            })
+            .collect();
+        let package = format!(r#"{{"schema":1,"id":"{ID}","vendor":"alice","releases":[{}]}}"#, releases.join(",")).into_bytes();
+        std::fs::write(dist.join(format!("packages/{ID}.json")), &package).unwrap();
+        let latest = versions.last().unwrap();
+        let index = format!(
+            r#"{{"schema":1,"serial":{serial},"issued":1,"expires":{FAR},
+"vendors":[{{"login":"alice","github_id":42,"name":"Alice","tier":"community"}}],
+"packages":[{{"id":"{ID}","name":"Glow","summary":"Soft glow","vendor":"alice","repo":"https://github.com/alice/glow",
+ "kinds":["effect"],"apps":["effectcraft","photocraft"],"native":false,"license":"MIT","latest":"{latest}","updated":"2026-11-20",
+ "file_sha256":"{}","file_size":{}}}],
+"revocations":[{revocations}]}}"#,
+            sha256_hex(&package),
+            package.len()
+        )
+        .into_bytes();
+        std::fs::write(dist.join("index.json"), &index).unwrap();
+        std::fs::write(dist.join("index.json.sig"), self.key.sign(&index)).unwrap();
+    }
+
+    fn open(&self) -> StoreBackend {
+        let url = format!("file://{}/index.json", self.dist.path().display());
+        let apps = vec!["effectcraft".to_string(), "photocraft".to_string()];
+        StoreBackend::open_with(self.suite.path().to_path_buf(), apps, &url, vec![self.key.public()]).unwrap()
+    }
+}
+
+fn enabled_apps(store: &mut StoreBackend) -> Vec<String> {
+    store.installed()[0].enabled.iter().map(|e| e.app.clone()).collect()
+}
+
+fn assert_send<T: Send>() {}
+
+#[test]
+fn install_from_the_catalogue_then_enable_for_one_app_only() {
+    assert_send::<StoreBackend>();
+    let world = World::new();
+    world.publish(1, &["1.0.0"], "");
+    let mut store = world.open();
+    assert_eq!(store.catalogue().unwrap()[0].id, ID);
+    let before = store.generation();
+    assert_eq!(store.install(Source::Catalogue(ID.to_string())).unwrap(), ID);
+    assert!(store.generation() > before);
+    assert_eq!(enabled_apps(&mut store), Vec::<String>::new());
+    store.enable(ID, "photocraft", &["document.read".to_string()], false).unwrap();
+    assert_eq!(enabled_apps(&mut store), vec!["photocraft"]);
+    assert!(store.enable(ID, "effectcraft", &[], false).is_err());
+    assert_eq!(store.installed()[0].card.permissions[0].reason, "Reads the layer");
+}
+
+#[test]
+fn a_revoked_plugin_cannot_be_enabled() {
+    let world = World::new();
+    world.publish(1, &["1.0.0"], "");
+    let mut store = world.open();
+    store.install(Source::Catalogue(ID.to_string())).unwrap();
+    world.publish(2, &["1.0.0"], &format!(r#"{{"id":"{ID}","severity":"block-new","reason":"withdrawn","date":"2026-11-27"}}"#));
+    let mut later = world.open();
+    let plugin = later.installed().remove(0);
+    assert_eq!(plugin.card.revocation.unwrap().kind, RevocationKind::Block);
+    assert!(later.enable(ID, "effectcraft", &["document.read".to_string()], false).is_err());
+    assert_eq!(enabled_apps(&mut later), Vec::<String>::new());
+}
+
+#[test]
+fn update_then_rollback_returns_to_the_cached_version() {
+    let world = World::new();
+    world.publish(1, &["1.0.0"], "");
+    let mut store = world.open();
+    store.install(Source::Catalogue(ID.to_string())).unwrap();
+    assert_eq!(store.rollback(ID).unwrap_err(), "No earlier version downloaded");
+    store.enable(ID, "effectcraft", &["document.read".to_string()], false).unwrap();
+    world.publish(2, &["1.0.0", "2.0.0"], "");
+    let mut later = world.open();
+    assert_eq!(later.installed()[0].update.as_deref(), Some("2.0.0"));
+    later.update(ID).unwrap();
+    let updated = later.installed().remove(0);
+    assert_eq!(updated.card.version, "2.0.0");
+    assert_eq!(updated.previous_version.as_deref(), Some("1.0.0"));
+    assert_eq!(updated.enabled[0].version, "2.0.0");
+    assert!(Path::new(world.suite.path()).join("downloads").join(ID).join("1.0.0.craftplugin").is_file());
+    later.rollback(ID).unwrap();
+    assert_eq!(later.installed()[0].card.version, "1.0.0");
+}
