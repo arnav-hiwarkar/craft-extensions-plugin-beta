@@ -1102,18 +1102,15 @@ fn a_plugin_with_file_access_cannot_touch_the_apps_plugin_folders() {
     each_kind(|kind| {
         let (source, _) = bundle(kind, &["files.read", "files.write"]);
         let root = tempfile::tempdir().unwrap();
-        let mut registry = Registry::open(root.path());
+        let mut registry = Registry::for_app(root.path(), "effectcraft");
         let installed = registry.install(source.path()).unwrap();
         registry.approve(&installed).unwrap();
-        let running = registry.running(&installed);
-        let grants = registry.grants(&running).unwrap();
+        let craft_plugin_host::ApprovedBundle { bundle: running, digest, grants } = registry.approved(&installed).unwrap();
         let limits = Limits { interactive: Duration::from_millis(400), work: Duration::from_millis(400) };
-        let compiled = root.path().join(".data/.compiled");
+        let compiled = registry.root().join(".data/.compiled");
         std::fs::create_dir_all(&compiled).unwrap();
-        let consent = root.path().join("state.json");
-        let digest = running.digest().unwrap();
-        let plugin =
-            Plugin::open_with_protected_paths(&running, &digest, grants, registry.data_dir("test.probe"), limits, vec![consent.clone()]).unwrap();
+        let consent = root.path().join("apps/effectcraft/state.json");
+        let plugin = Plugin::open(&running, &digest, grants, registry.data_dir("test.probe"), limits).unwrap();
         let before = std::fs::read_to_string(&consent).unwrap();
         let entry = running.entry_path().unwrap();
         let attempt = |command: &str, target: &Path| {

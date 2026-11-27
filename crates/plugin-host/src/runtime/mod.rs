@@ -101,6 +101,10 @@ impl Engine {
         protected_paths: Option<Vec<PathBuf>>,
         limits: Limits,
     ) -> Result<Arc<Engine>, PluginError> {
+        let protected_paths = match (bundle.protected_paths(), protected_paths) {
+            (Some(registry_paths), extra) => Some(registry_paths.iter().cloned().chain(extra.into_iter().flatten()).collect()),
+            (None, extra) => extra,
+        };
         let kind = if bundle.mode == RunMode::Sandboxed {
             let (record, cache) = (wasm::name_of(digest.as_bytes())?, compile_cache(&data_dir));
             let kept = wasm::described(&cache, &record);

@@ -6,7 +6,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use craft_plugin::{Call, Layout, RenderCx, native_target};
-use craft_plugin_host::{Bundle, Host, Limits, Plugin, PluginError, Rect, Refusal};
+use craft_plugin_host::{ApprovedBundle, Host, Limits, Plugin, PluginError, Rect, Refusal, Registry};
 use serde_json::json;
 
 const FIXTURE: &str = "CRAFT_NATIVE_PROBE_CASE";
@@ -65,15 +65,14 @@ impl Probe {
         });
         std::fs::write(bundle.join("plugin.json"), manifest.to_string()).unwrap();
         std::fs::write(bundle.join("amount"), [3]).unwrap();
-        let bundle = Bundle::open(&bundle).unwrap();
-        let data = root.path().join("data");
+        let mut registry = Registry::for_app(&root.path().join("suite"), "effectcraft");
+        let installed = registry.install(&bundle).unwrap();
+        registry.approve(&installed).unwrap();
+        let data = registry.data_dir(&installed.manifest.id);
+        let ApprovedBundle { bundle, digest, grants } = registry.approved(&installed).unwrap();
         let limits = Limits { interactive: Duration::from_secs(2), work };
-        let protected = root.path().join("state.json");
-        std::fs::write(&protected, b"private").unwrap();
-        let digest = bundle.digest().unwrap();
         let started = Instant::now();
-        let plugin =
-            Plugin::open_with_protected_paths(&bundle, &digest, bundle.manifest.permissions.clone(), data.clone(), limits, vec![protected]).unwrap();
+        let plugin = Plugin::open(&bundle, &digest, grants, data.clone(), limits).unwrap();
         eprintln!("native helper spawn plus describe: {:?}", started.elapsed());
         Self { plugin, root, data }
     }
@@ -88,14 +87,15 @@ impl Probe {
     }
 
     fn check_sandbox(&self) {
-        let protected = self.root.path().join("state.json");
+        let protected = self.root.path().join("suite/apps/effectcraft/state.json");
+        let before = std::fs::read(&protected).unwrap();
         std::fs::write(self.data.join("target"), protected.to_str().unwrap()).unwrap();
         let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
         std::fs::write(self.data.join("port"), listener.local_addr().unwrap().port().to_string()).unwrap();
         self.command("sandbox").unwrap();
         assert_eq!(std::fs::read(self.data.join("access")).unwrap(), [0, 0, 0, 0, 1]);
         assert_eq!(std::fs::read(self.data.join("inside")).unwrap(), b"inside");
-        assert_eq!(std::fs::read(&protected).unwrap(), b"private");
+        assert_eq!(std::fs::read(&protected).unwrap(), before);
         assert!(self.command("proxy").unwrap_err().to_string().contains("that folder belongs to the app"));
     }
 }
@@ -140,6 +140,14 @@ fn native_helper_quarantines_after_four_crashes() {
         }
         assert!(matches!(probe.command("pid"), Err(PluginError::Refused(Refusal::Quarantined(_)))));
         assert_eq!(probe.plugin.failure().as_deref(), Some("it was turned off because its native helper stopped four times"));
+        let suite = probe.root.path().join("suite");
+        drop(probe.plugin);
+        let restarted = Registry::for_app(&suite, "effectcraft");
+        let bundle = restarted.bundles().pop().unwrap().unwrap();
+        assert!(matches!(
+            restarted.approved(&bundle),
+            Err(Refusal::Quarantined(reason)) if reason == "its native helper stopped four times"
+        ));
     });
 }
 
