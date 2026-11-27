@@ -14,7 +14,7 @@ workspace = true
 default = []
 ui = ["dep:egui"]
 testing = []
-store = ["dep:craft-ext-store", "dep:craft-ext-market", "dep:craft-ext-core", "dep:craft-plugin"]
+store = ["dep:craft-ext-store", "dep:craft-ext-market", "dep:craft-ext-core", "dep:craft-plugin", "dep:tempfile"]
 
 [dependencies]
 egui = { workspace = true, optional = true }
@@ -22,6 +22,7 @@ craft-ext-core = { workspace = true, optional = true }
 craft-ext-store = { workspace = true, optional = true }
 craft-ext-market = { path = "../ext-market", optional = true }
 craft-plugin = { workspace = true, optional = true }
+tempfile = { version = "3.27", optional = true }
 
 [dev-dependencies]
 egui = { workspace = true, features = ["default_fonts"] }

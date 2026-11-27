@@ -234,6 +234,16 @@ impl StoreBackend {
         Ok(kept)
     }
 
+    /// A copy of a kept download in a file only this process opens, so what is checked is what is unpacked.
+    fn private_copy(&self, archive: &Path) -> Result<tempfile::NamedTempFile, String> {
+        let mut copy = tempfile::NamedTempFile::new_in(self.suite.join(DOWNLOADS)).map_err(|e| format!("could not read the kept download: {e}"))?;
+        std::fs::File::open(archive)
+            .and_then(|mut from| std::io::copy(&mut from, copy.as_file_mut()))
+            .and_then(|_| copy.as_file().sync_all())
+            .map_err(|e| format!("could not read the kept download: {e}"))?;
+        Ok(copy)
+    }
+
     /// The archive sha256 of a kept download, after checking its size and sha256 against `asset` and its
     /// manifest against `id` and `version`.
     fn check_kept(archive: &Path, asset: &Asset, id: &str, version: &str) -> Result<String, String> {
@@ -437,10 +447,11 @@ impl Backend for StoreBackend {
         let file = self.package_file(&row).ok_or_else(|| format!("could not read the catalogue entry for {id}"))?;
         let release = file.releases.iter().find(|r| r.version == version).ok_or_else(|| format!("{id} {version} is no longer in the catalogue"))?;
         let asset = release.asset_for(&native_target()).ok_or_else(|| format!("{id} {version} has no file for this computer"))?;
-        let sha = Self::check_kept(&archive, asset, id, &version.to_string()).inspect_err(|_| {
+        let private = self.private_copy(&archive)?;
+        let sha = Self::check_kept(private.path(), asset, id, &version.to_string()).inspect_err(|_| {
             let _ = std::fs::remove_file(&archive);
         })?;
-        self.shared().install_from_store(&archive, Origin::store(&sha, &row.vendor)).map_err(|e| e.to_string())?;
+        self.shared().install_from_store(private.path(), Origin::store(&sha, &row.vendor)).map_err(|e| e.to_string())?;
         self.rebind(id);
         Ok(())
     }
