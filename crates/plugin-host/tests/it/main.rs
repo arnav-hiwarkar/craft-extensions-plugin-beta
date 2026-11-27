@@ -1418,7 +1418,8 @@ fn ramp() -> Vec<Pixel> {
 fn run_plan(kind: Kind, plan: &Plan) -> Result<Vec<Pixel>, PluginError> {
     let loaded = load(kind, &[]);
     let mut pixels = ramp();
-    loaded.plugin.run_passes("passes", &cx(PASS_FRAME[0], PASS_FRAME[1]), plan, &mut pixels, Recorder::default)?;
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+    pool.install(|| loaded.plugin.run_passes("passes", &cx(PASS_FRAME[0], PASS_FRAME[1]), plan, &mut pixels, Recorder::default))?;
     Ok(pixels)
 }
 
