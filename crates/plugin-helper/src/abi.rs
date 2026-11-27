@@ -4,7 +4,6 @@ use craft_plugin::Pixel;
 
 pub(crate) type Alloc = unsafe extern "C" fn(usize) -> *mut u8;
 pub(crate) type Free = unsafe extern "C" fn(*mut u8, usize);
-pub(crate) type Host = unsafe extern "C" fn(usize, *const u8, usize, *const u8, usize, *mut [usize; 4]);
 pub(crate) type Respond<'a> = dyn FnMut(&[u8], &[u8]) -> (Vec<u8>, Vec<u8>) + 'a;
 
 struct CallFrame<'a> {

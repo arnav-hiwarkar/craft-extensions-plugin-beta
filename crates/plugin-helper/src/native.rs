@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 use craft_plugin::{ABI, Pixel};
 use libloading::Library;
 
-use crate::abi::{self, Alloc, Free, Host};
+use crate::abi::{self, Alloc, Free};
 use crate::wire::{self, Kind};
 
+type Host = unsafe extern "C" fn(usize, *const u8, usize, *const u8, usize, *mut [usize; 4]);
 type Call = unsafe extern "C" fn(usize, *const u8, usize, *mut u8, usize, *mut [usize; 2]);
 
 struct Guest {
