@@ -1,7 +1,7 @@
 //! A `Backend` over the real suite store and the signed catalogue.
 
 use crate::backend::*;
-use craft_ext_core::catalogue::{Asset, Index, PackageFile, PackageSummary, Release, Severity};
+use craft_ext_core::catalogue::{Asset, CatalogueError as IndexError, Index, PackageFile, PackageSummary, Release, Severity};
 use craft_ext_core::id::ExtensionId;
 use craft_ext_core::signature::{PublicKey, trusted_keys};
 use craft_ext_core::tier::Tier as CoreTier;
@@ -136,6 +136,15 @@ impl StoreBackend {
         Ok(snapshot.index)
     }
 
+    /// The index an install relies on: fetched just now, or a cached copy that has not expired.
+    fn install_index(&mut self) -> Result<Index, String> {
+        let index = self.index().map_err(|e| e.to_string())?;
+        if index.is_expired(now()) {
+            return Err(IndexError::Expired.to_string());
+        }
+        Ok(index)
+    }
+
     fn registry(&mut self, app: &str) -> Result<&mut Registry, String> {
         self.registries.iter_mut().find(|(id, _)| id == app).map(|(_, r)| r).ok_or_else(|| format!("{app} does not use this plugin store"))
     }
@@ -199,7 +208,7 @@ impl StoreBackend {
 
     fn fetch_release(&mut self, id: &str) -> Result<PathBuf, String> {
         let eid = eid(id)?;
-        let index = self.index().map_err(|e| e.to_string())?;
+        let index = self.install_index()?;
         let row = index.package(&eid).cloned().ok_or_else(|| format!("{id} is not in the catalogue"))?;
         let file = self.package_file(&row).ok_or_else(|| format!("could not read the catalogue entry for {id}"))?;
         let release = self.newest(&file, &index).cloned().ok_or_else(|| format!("{id} has no release for these apps on this computer"))?;
@@ -409,7 +418,7 @@ impl Backend for StoreBackend {
         let have = Version::parse(&bundle.manifest.version).map_err(|e| e.to_string())?;
         let (version, archive) =
             self.cached_versions(id).into_iter().rfind(|(v, _)| *v < have).ok_or_else(|| "No earlier version downloaded".to_string())?;
-        let index = self.index().map_err(|e| e.to_string())?;
+        let index = self.install_index()?;
         let row = index.package(&eid).cloned().ok_or_else(|| format!("{id} is not in the catalogue"))?;
         let file = self.package_file(&row).ok_or_else(|| format!("could not read the catalogue entry for {id}"))?;
         let release = file.releases.iter().find(|r| r.version == version).ok_or_else(|| format!("{id} {version} is no longer in the catalogue"))?;
