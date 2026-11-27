@@ -623,9 +623,10 @@ impl Registry {
         if replaces {
             std::fs::remove_dir_all(&retired).map_err(io(&retired))?;
         }
+        let installed = Bundle::open(&target);
         drop(held);
         self.bump_generation()?;
-        Bundle::open(&target)
+        installed
     }
 
     /// The app ids that keep consents in this suite store, sorted. Empty for a single-app folder.
