@@ -7,7 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [lints.rust]
-unsafe_code = "deny"
+unsafe_code = "forbid"
 
 [lints.clippy]
 cognitive_complexity = "deny"

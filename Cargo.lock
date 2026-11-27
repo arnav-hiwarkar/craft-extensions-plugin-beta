@@ -296,6 +296,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "craft-plugin",
+ "craft-plugin-host",
  "getrandom 0.3.4",
  "landlock",
  "libc",
@@ -303,10 +304,10 @@ dependencies = [
  "log",
  "rayon",
  "rustix",
- "scoped-tls-hkt",
  "seccompiler",
  "serde_json",
  "sha2 0.11.1",
+ "tempfile",
  "wasmtime",
 ]
 
@@ -316,14 +317,14 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "craft-plugin",
+ "craft-plugin-helper",
  "craft-plugin-host",
- "getrandom 0.3.4",
  "image",
- "libloading",
  "log",
  "rayon",
  "rustix",
  "same-file",
+ "scoped-tls-hkt",
  "serde",
  "serde_json",
  "sha2 0.11.1",
