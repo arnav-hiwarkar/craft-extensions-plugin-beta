@@ -23,6 +23,10 @@ use crate::package::{self, PackageError};
 pub const PLUGINS_DIR: &str = "plugins";
 pub const APPS_DIR: &str = "apps";
 pub const GENERATION_FILE: &str = "generation";
+/// `<suite>/downloads/`: every release archive the manager downloaded, kept for rollback.
+pub const DOWNLOADS_DIR: &str = "downloads";
+/// `<suite>/catalogue/`: the verified catalogue cache.
+pub const CATALOGUE_DIR: &str = "catalogue";
 const ORIGINS_DIR: &str = ".origins";
 const STATE_FILE: &str = "state.json";
 const STATE_LOCK: &str = "state.lock";
@@ -292,13 +296,16 @@ impl Registry {
     }
 
     /// Files and folders a plugin must never reach as user files: the consents of every app, the
-    /// generation counter and the whole plugins folder, which holds every bundle, origin record,
+    /// suite's downloads and catalogue cache, the generation counter and the whole plugins folder, which holds every bundle, origin record,
     /// staging folder and data folder, including ones created later. A plugin reaches its own data
     /// folder only through its data root, and a sandbox lets it through by skipping the protected
     /// folders that contain that data folder.
     pub fn protected_paths(&self, _id: &str) -> Vec<PathBuf> {
         let mut paths = match &self.apps {
-            Some(apps) => vec![apps.clone()],
+            Some(apps) => {
+                let suite = apps.parent().unwrap_or(apps);
+                vec![apps.clone(), suite.join(DOWNLOADS_DIR), suite.join(CATALOGUE_DIR)]
+            }
             None => [STATE_FILE, STATE_LOCK, RUNS_DIR].iter().map(|name| self.state.join(name)).collect(),
         };
         paths.push(self.generation.clone());

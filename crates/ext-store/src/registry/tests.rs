@@ -147,7 +147,11 @@ fn protected_paths_cover_consents_generation_and_every_bundle_including_later_on
     ec.approve(&installed).unwrap();
     let protected = ec.protected_paths(GLOW);
     let later = ec.root().join(".installing-io.github.bob.other");
-    for must in [suite.path().join("apps"), suite.path().join("generation"), installed.dir.clone(), ec.data_dir("io.github.bob.other"), later] {
+    let kept = suite.path().join("downloads").join(GLOW).join("0.9.0.craftplugin");
+    let cache = suite.path().join("catalogue").join("index.signed");
+    for must in
+        [suite.path().join("apps"), suite.path().join("generation"), installed.dir.clone(), ec.data_dir("io.github.bob.other"), later, kept, cache]
+    {
         assert!(protected.iter().any(|p| must.starts_with(p)), "{must:?} under {protected:?}");
     }
 

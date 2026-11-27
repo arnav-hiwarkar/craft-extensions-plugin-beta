@@ -131,3 +131,21 @@ fn update_then_rollback_returns_to_the_cached_version() {
     later.rollback(ID).unwrap();
     assert_eq!(later.installed()[0].card.version, "1.0.0");
 }
+
+#[test]
+fn a_kept_download_that_no_longer_matches_the_catalogue_is_deleted_not_rolled_back_to() {
+    let world = World::new();
+    world.publish(1, &["1.0.0"], "");
+    let mut store = world.open();
+    store.install(Source::Catalogue(ID.to_string())).unwrap();
+    world.publish(2, &["1.0.0", "2.0.0"], "");
+    let mut later = world.open();
+    later.update(ID).unwrap();
+    let kept = world.suite.path().join("downloads").join(ID).join("1.0.0.craftplugin");
+    let mut swapped = archive("1.0.0");
+    swapped.extend_from_slice(b"tampered");
+    std::fs::write(&kept, swapped).unwrap();
+    assert!(later.rollback(ID).is_err());
+    assert!(!kept.exists());
+    assert_eq!(later.installed()[0].card.version, "2.0.0");
+}

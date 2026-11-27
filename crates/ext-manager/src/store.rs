@@ -1,20 +1,20 @@
 //! A `Backend` over the real suite store and the signed catalogue.
 
 use crate::backend::*;
-use craft_ext_core::catalogue::{Index, PackageFile, PackageSummary, Release, Severity};
+use craft_ext_core::catalogue::{Asset, Index, PackageFile, PackageSummary, Release, Severity};
 use craft_ext_core::id::ExtensionId;
 use craft_ext_core::signature::{PublicKey, trusted_keys};
 use craft_ext_core::tier::Tier as CoreTier;
 use craft_ext_core::version::Version;
 use craft_ext_market::{Catalogue, Curl, DEFAULT_INDEX, MarketError, sha256_reader};
-use craft_ext_store::{Bundle, Origin, Refusal, Registry, Source as OriginSource, location, package};
+use craft_ext_store::{Bundle, CATALOGUE_DIR, DOWNLOADS_DIR, Origin, Refusal, Registry, Source as OriginSource, location, package};
 use craft_plugin::{Manifest, native_target};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const DOWNLOADS: &str = "downloads";
-const CATALOGUE: &str = "catalogue";
+const DOWNLOADS: &str = DOWNLOADS_DIR;
+const CATALOGUE: &str = CATALOGUE_DIR;
 const ARCHIVE: &str = "craftplugin";
 const REFRESH_EVERY: Duration = Duration::from_secs(30);
 const MAX_TEXT_BYTES: u64 = 256 * 1024;
@@ -216,6 +216,24 @@ impl StoreBackend {
         Ok(kept)
     }
 
+    /// The archive sha256 of a kept download, after checking its size and sha256 against `asset` and its
+    /// manifest against `id` and `version`.
+    fn check_kept(archive: &Path, asset: &Asset, id: &str, version: &str) -> Result<String, String> {
+        let size = std::fs::metadata(archive).map_err(|e| e.to_string())?.len();
+        if size != asset.size {
+            return Err(format!("the kept download is {size} bytes but the catalogue says {}", asset.size));
+        }
+        let sha = std::fs::File::open(archive).and_then(|mut f| sha256_reader(&mut f)).map_err(|e| e.to_string())?;
+        if !sha.eq_ignore_ascii_case(&asset.sha256) {
+            return Err("the kept download does not match the catalogue".to_string());
+        }
+        let manifest = package::manifest_text(archive).map_err(|e| e.to_string()).and_then(|t| Manifest::parse(&t).map_err(|e| e.to_string()))?;
+        if manifest.id != id || manifest.version != version {
+            return Err(format!("the kept download is {} {}, not {id} {version}", manifest.id, manifest.version));
+        }
+        Ok(sha)
+    }
+
     fn rebind(&mut self, id: &str) {
         let Ok(bundle) = self.bundle(id) else { return };
         for (_, registry) in &mut self.registries {
@@ -377,14 +395,20 @@ impl Backend for StoreBackend {
 
     fn rollback(&mut self, id: &str) -> Result<(), String> {
         self.reload();
-        eid(id)?;
+        let eid = eid(id)?;
         let bundle = self.bundle(id)?;
         let have = Version::parse(&bundle.manifest.version).map_err(|e| e.to_string())?;
-        let (_, archive) =
+        let (version, archive) =
             self.cached_versions(id).into_iter().rfind(|(v, _)| *v < have).ok_or_else(|| "No earlier version downloaded".to_string())?;
-        let sha = std::fs::File::open(&archive).and_then(|mut f| sha256_reader(&mut f)).map_err(|e| e.to_string())?;
-        let vendor = self.shared().origin(id).and_then(|o| o.vendor).unwrap_or_default();
-        self.shared().install_from_store(&archive, Origin::store(&sha, &vendor)).map_err(|e| e.to_string())?;
+        let index = self.index().map_err(|e| e.to_string())?;
+        let row = index.package(&eid).cloned().ok_or_else(|| format!("{id} is not in the catalogue"))?;
+        let file = self.package_file(&row).ok_or_else(|| format!("could not read the catalogue entry for {id}"))?;
+        let release = file.releases.iter().find(|r| r.version == version).ok_or_else(|| format!("{id} {version} is no longer in the catalogue"))?;
+        let asset = release.asset_for(&native_target()).ok_or_else(|| format!("{id} {version} has no file for this computer"))?;
+        let sha = Self::check_kept(&archive, asset, id, &version.to_string()).inspect_err(|_| {
+            let _ = std::fs::remove_file(&archive);
+        })?;
+        self.shared().install_from_store(&archive, Origin::store(&sha, &row.vendor)).map_err(|e| e.to_string())?;
         self.rebind(id);
         Ok(())
     }
