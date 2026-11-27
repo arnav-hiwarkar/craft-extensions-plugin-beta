@@ -1,5 +1,5 @@
 use craft_ext_core::signature::SecretKey;
-use craft_ext_manager::{Backend, RevocationKind, Source, StoreBackend};
+use craft_ext_manager::{Action, AppInfo, Backend, Fix, Model, RevocationKind, Scope, Source, StoreBackend};
 use craft_ext_market::sha256_hex;
 use std::io::Write;
 use std::path::Path;
@@ -16,8 +16,9 @@ struct World {
 }
 
 fn archive(version: &str) -> Vec<u8> {
+    let permissions = if version.starts_with("3.") { r#""document.read","clipboard""# } else { r#""document.read""# };
     let manifest = format!(
-        r#"{{"id":"{ID}","name":"Glow","version":"{version}","entry":{{"wasm":"p.wasm"}},"permissions":["document.read"],"reasons":{{"document.read":"Reads the layer"}}}}"#
+        r#"{{"id":"{ID}","name":"Glow","version":"{version}","entry":{{"wasm":"p.wasm"}},"permissions":[{permissions}],"reasons":{{"document.read":"Reads the layer"}}}}"#
     );
     let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default();
@@ -161,15 +162,16 @@ fn enabling_files_that_changed_after_the_sheet_was_shown_is_refused() {
     let mut store = world.open();
     store.install(Source::Catalogue(ID.to_string())).unwrap();
     let shown = store.installed()[0].digest.clone().unwrap();
-    std::fs::write(world.suite.path().join("plugins").join(ID).join("p.wasm"), b"swapped").unwrap();
+    std::fs::write(world.suite.path().join("plugins").join(ID).join(&shown).join("p.wasm"), b"swapped").unwrap();
     let grants = ["document.read".to_string()];
     assert!(store.enable_seen(ID, "effectcraft", &grants, false, Some(&shown)).is_err());
     let unbound = store.enable_seen(ID, "effectcraft", &grants, false, None).unwrap_err();
     assert_eq!(unbound, "the plugin's files could not be read, so it cannot be turned on; reinstall it");
     assert_eq!(enabled_apps(&mut store), Vec::<String>::new());
-    let current = store.installed()[0].digest.clone().unwrap();
-    assert_ne!(current, shown);
-    store.enable_seen(ID, "effectcraft", &grants, false, Some(&current)).unwrap();
+    assert_eq!(store.installed()[0].digest, None, "a damaged folder offers no digest to approve");
+    store.install(Source::Catalogue(ID.to_string())).unwrap();
+    assert_eq!(store.installed()[0].digest.as_deref(), Some(shown.as_str()), "reinstalling replaces the damaged copy");
+    store.enable_seen(ID, "effectcraft", &grants, false, Some(&shown)).unwrap();
     assert_eq!(enabled_apps(&mut store), vec!["effectcraft"]);
 }
 
@@ -209,4 +211,54 @@ fn every_change_rereads_the_cached_revocations_and_a_damaged_cache_refuses_it() 
     std::fs::remove_file(&cache).unwrap();
     store.enable(ID, "effectcraft", &grants, false).unwrap();
     assert_eq!(enabled_apps(&mut store), vec!["effectcraft"]);
+}
+
+fn running_version(world: &World, app: &str) -> Option<String> {
+    let registry = craft_ext_store::Registry::for_app(world.suite.path(), app);
+    let bundle = registry.bundle(ID)?;
+    registry.approved(&bundle).ok().map(|approved| approved.bundle.manifest.version)
+}
+
+#[test]
+fn a_wider_update_waits_for_each_apps_approval_and_only_the_app_that_consents_moves() {
+    let world = World::new();
+    world.publish(1, &["1.0.0"], "");
+    let mut store = world.open();
+    store.install(Source::Catalogue(ID.to_string())).unwrap();
+    let read = ["document.read".to_string()];
+    store.enable(ID, "effectcraft", &read, false).unwrap();
+    store.enable(ID, "photocraft", &read, false).unwrap();
+    world.publish(2, &["1.0.0", "3.0.0"], "");
+    let mut later = world.open();
+    later.update(ID).unwrap();
+    let waiting = later.installed().remove(0);
+    assert_eq!(waiting.card.version, "3.0.0", "the manager shows the update waiting for approval");
+    assert_eq!(waiting.enabled.iter().map(|e| e.version.as_str()).collect::<Vec<_>>(), ["1.0.0", "1.0.0"]);
+    assert_eq!(running_version(&world, "effectcraft").as_deref(), Some("1.0.0"));
+    assert_eq!(running_version(&world, "photocraft").as_deref(), Some("1.0.0"));
+
+    let app = |id: &str| AppInfo { id: id.to_string(), name: id.to_string(), version: "1.0.0".to_string() };
+    let mut model = Model::new(Scope::Suite { apps: vec![app("effectcraft"), app("photocraft")] });
+    model.apply_sync(&mut later, Action::Refresh);
+    let waiting_in: Vec<_> = model.problems().into_iter().filter(|p| p.message == "Update waiting for your approval").filter_map(|p| p.app).collect();
+    assert_eq!(waiting_in, ["effectcraft", "photocraft"]);
+    model.apply_sync(&mut later, Action::Fix { plugin: ID.to_string(), app: Some("effectcraft".to_string()), fix: Fix::Review });
+    assert_eq!(model.consent().and_then(|c| c.digest.clone()), waiting.digest, "the sheet is bound to the waiting version");
+    model.apply_sync(&mut later, Action::Allow);
+    assert_eq!(running_version(&world, "effectcraft").as_deref(), Some("3.0.0"));
+    assert_eq!(running_version(&world, "photocraft").as_deref(), Some("1.0.0"), "an app without consent stays on its version");
+    let photocraft = craft_ext_store::Registry::for_app(world.suite.path(), "photocraft");
+    assert_eq!(photocraft.pending(ID).and_then(|b| b.folder_digest()), waiting.digest);
+    assert_eq!(photocraft.versions(ID).iter().map(|b| b.manifest.version.as_str()).collect::<Vec<_>>(), ["1.0.0", "3.0.0"]);
+
+    later.rollback(ID).unwrap();
+    assert_eq!(later.installed()[0].card.version, "1.0.0", "the version an app still runs is the rollback target");
+    assert_eq!(running_version(&world, "effectcraft").as_deref(), Some("1.0.0"));
+    assert_eq!(photocraft.versions(ID).len(), 1, "the newer version nobody uses is collected");
+
+    later.uninstall(ID).unwrap();
+    assert!(later.installed().is_empty());
+    for app in ["effectcraft", "photocraft"] {
+        assert_eq!(craft_ext_store::Registry::for_app(world.suite.path(), app).consent(ID), None, "{app}");
+    }
 }

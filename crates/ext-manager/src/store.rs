@@ -168,8 +168,15 @@ impl StoreBackend {
         &mut self.registries[0].1
     }
 
+    /// The version the store offers: the one installed last, or the one a rollback chose.
     fn bundle(&self, id: &str) -> Result<Bundle, String> {
-        self.registries[0].1.bundles().into_iter().flatten().find(|b| b.manifest.id == id).ok_or_else(|| format!("{id} is not installed"))
+        self.registries[0].1.current(id).ok_or_else(|| format!("{id} is not installed"))
+    }
+
+    /// The bundle digest of `bundle`'s folder, only when its files still hash to it.
+    fn digest_of(bundle: &Bundle) -> Option<String> {
+        let named = bundle.folder_digest()?;
+        (bundle.digest().ok()? == named).then_some(named)
     }
 
     fn package_file(&mut self, row: &PackageSummary) -> Option<PackageFile> {
@@ -279,16 +286,12 @@ impl StoreBackend {
         Ok(sha)
     }
 
-    fn rebind(&mut self, id: &str) {
-        let Ok((bundle, digest)) = self.bundle(id).and_then(|b| Bundle::read(&b.dir).map_err(|e| e.to_string())) else { return };
-        for (_, registry) in &mut self.registries {
-            let covered =
-                registry.consent(id).is_some_and(|c| c.enabled && c.quarantined.is_none() && bundle.manifest.permissions.is_subset(&c.granted))
-                    && !(needs_full_access(&bundle.manifest) && registry.consent(id).is_some_and(|c| c.unsandboxed.is_none()));
-            if covered {
-                let _ = registry.approve_digest(&bundle, &digest);
-            }
-        }
+    /// Moves every app whose consent covers the current version onto it; the store checks that version's own
+    /// files under its locks. The others keep the version they approved and show the update as waiting.
+    fn rebind(&mut self, id: &str) -> Result<(), String> {
+        self.shared().rebind(id).map(|_| ()).map_err(|e| e.to_string())?;
+        self.reload();
+        Ok(())
     }
 
     fn card(&self, bundle: &Bundle, index: Option<&Index>, origin: &Origin) -> Card {
@@ -310,7 +313,7 @@ impl StoreBackend {
             permissions_known: true,
             full_access: needs_full_access(manifest),
             apps: manifest.apps.keys().cloned().collect(),
-            revocation: self.registries[0].1.revocation(manifest).map(revocation),
+            revocation: self.registries[0].1.revocation_of(bundle).map(revocation),
         }
     }
 
@@ -319,8 +322,9 @@ impl StoreBackend {
         let origin = self.registries[0].1.origin(&manifest.id).unwrap_or_else(Origin::file);
         let card = self.card(bundle, index, &origin);
         let installed = Version::parse(&manifest.version).ok();
+        let present = self.registries[0].1.versions(&manifest.id).into_iter().filter_map(|b| Version::parse(&b.manifest.version).ok());
         let previous_version = installed
-            .and_then(|have| self.cached_versions(&manifest.id).into_iter().map(|(v, _)| v).filter(|v| *v < have).max())
+            .and_then(|have| self.cached_versions(&manifest.id).into_iter().map(|(v, _)| v).chain(present).filter(|v| *v < have).max())
             .map(|v| v.to_string());
         let update = match (index, installed, ExtensionId::new(&manifest.id)) {
             (Some(index), Some(have), Ok(id)) if origin.source == OriginSource::Store => {
@@ -344,7 +348,8 @@ impl StoreBackend {
                 granted: consent.granted.iter().map(|p| p.name().to_string()).collect(),
                 full_access: consent.unsandboxed.is_some(),
             });
-            let message = match registry.approved(bundle) {
+            let Some(loaded) = registry.bundle(&manifest.id) else { continue };
+            let message = match registry.approved(&loaded) {
                 Err(Refusal::Changed(why)) => Some((format!("Its files changed since you approved them ({why})"), Fix::Reinstall)),
                 Err(Refusal::Quarantined(why)) => Some((format!("Turned off because {why}"), Fix::Disable)),
                 _ => None,
@@ -361,14 +366,15 @@ impl Backend for StoreBackend {
     fn installed(&mut self) -> Vec<Plugin> {
         self.reload();
         let index = self.index().ok();
-        let bundles: Vec<(Bundle, Option<String>)> = self.registries[0]
-            .1
+        let shared = &self.registries[0].1;
+        let bundles: Vec<(Bundle, Option<String>)> = shared
             .bundles()
             .into_iter()
             .flatten()
-            .map(|opened| match Bundle::read(&opened.dir) {
-                Ok((bundle, digest)) => (bundle, Some(digest)),
-                Err(_) => (opened, None),
+            .filter_map(|loaded| shared.current(&loaded.manifest.id))
+            .map(|current| {
+                let digest = Self::digest_of(&current);
+                (current, digest)
             })
             .collect();
         bundles.into_iter().map(|(bundle, digest)| self.plugin(&bundle, digest, index.as_ref())).collect()
@@ -416,27 +422,24 @@ impl Backend for StoreBackend {
         self.reload();
         eid(id)?;
         self.bundle(id)?;
-        for (_, registry) in &mut self.registries {
-            let _ = registry.disable(id);
-        }
         self.shared().uninstall(id).map_err(|e| e.to_string())?;
+        self.reload();
         let _ = std::fs::remove_dir_all(self.suite.join(DOWNLOADS).join(id));
         Ok(())
     }
 
     fn enable(&mut self, id: &str, app: &str, grants: &[String], full_access: bool) -> Result<(), String> {
-        let (_, digest) = Bundle::read(&self.bundle(id)?.dir).map_err(|e| e.to_string())?;
-        self.enable_seen(id, app, grants, full_access, Some(&digest))
+        let digest = self.bundle(id)?.folder_digest();
+        self.enable_seen(id, app, grants, full_access, digest.as_deref())
     }
 
+    /// Approves exactly the version with `digest` for `app`, the one the consent sheet showed; the store refuses
+    /// it unless that folder's files still hash to it.
     fn enable_seen(&mut self, id: &str, app: &str, grants: &[String], full_access: bool, digest: Option<&str>) -> Result<(), String> {
         let digest = digest.ok_or(UNREADABLE)?;
         self.reload();
         self.load_revocations()?;
-        let (bundle, found) = Bundle::read(&self.bundle(id)?.dir).map_err(|_| UNREADABLE)?;
-        if found != digest {
-            return Err(format!("{id}: {}", Refusal::Changed(format!("shown {digest:.12}, found {found:.12}"))));
-        }
+        let bundle = self.shared().version(id, digest).map_err(|e| e.to_string())?;
         let manifest = &bundle.manifest;
         if !manifest.permissions.iter().all(|p| grants.iter().any(|g| g == p.name())) {
             return Err("A plugin is turned on with every permission it asks for, or not at all".to_string());
@@ -461,15 +464,27 @@ impl Backend for StoreBackend {
     fn update(&mut self, id: &str) -> Result<(), String> {
         self.reload();
         self.fetch_release(id)?;
-        self.rebind(id);
-        Ok(())
+        self.rebind(id)
     }
 
+    /// Points the store back at the newest version older than the current one: a version still installed (an app
+    /// may still run it), otherwise the verified kept download. Apps whose consent covers it move back to it.
     fn rollback(&mut self, id: &str) -> Result<(), String> {
         self.reload();
         let eid = eid(id)?;
         let bundle = self.bundle(id)?;
         let have = Version::parse(&bundle.manifest.version).map_err(|e| e.to_string())?;
+        self.load_revocations()?;
+        let present = self.shared().versions(id).into_iter().rfind(|b| Version::parse(&b.manifest.version).is_ok_and(|v| v < have));
+        if let Some(older) = present
+            && let Some(digest) = Self::digest_of(&older)
+        {
+            if let Some(r) = self.registries[0].1.revocation_of(&older).filter(|r| r.severity >= Severity::BlockNew) {
+                return Err(format!("{id} {}: {}", older.manifest.version, r.reason));
+            }
+            self.shared().make_current(id, &digest).map_err(|e| e.to_string())?;
+            return self.rebind(id);
+        }
         let (version, archive) =
             self.cached_versions(id).into_iter().rfind(|(v, _)| *v < have).ok_or_else(|| "No earlier version downloaded".to_string())?;
         let index = self.install_index()?;
@@ -483,8 +498,7 @@ impl Backend for StoreBackend {
             let _ = std::fs::remove_file(&archive);
         })?;
         self.shared().install_from_store(private.path(), Origin::store(&sha, &row.vendor)).map_err(|e| e.to_string())?;
-        self.rebind(id);
-        Ok(())
+        self.rebind(id)
     }
 
     fn text(&mut self, id: &str, kind: TextKind) -> Option<String> {

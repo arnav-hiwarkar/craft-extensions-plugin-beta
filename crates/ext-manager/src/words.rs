@@ -70,6 +70,6 @@ words! {
     FixDisable "Turn off",
     FixUninstall "Uninstall",
     FixRestart "Restart plugin",
-    NeedsConsent "Needs your permission again",
+    NeedsConsent "Update waiting for your approval",
     UpdateAvailable "Update available",
 }
