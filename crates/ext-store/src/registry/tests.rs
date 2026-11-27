@@ -1,0 +1,159 @@
+use super::*;
+use craft_ext_core::version::VersionReq;
+use std::path::Path;
+use tempfile::TempDir;
+
+const GLOW: &str = "io.github.alice.glow";
+
+fn bundle(version: &str, permissions: &[&str]) -> TempDir {
+    let dir = TempDir::new().unwrap();
+    let manifest = serde_json::json!({
+        "id": GLOW, "name": "Glow", "version": version, "entry": {"wasm": "glow.wasm"}, "permissions": permissions
+    });
+    std::fs::write(dir.path().join(MANIFEST_FILE), manifest.to_string()).unwrap();
+    std::fs::write(dir.path().join("glow.wasm"), b"\0asm\x01\0\0\0").unwrap();
+    dir
+}
+
+fn revocation(severity: Severity) -> Revocation {
+    Revocation {
+        id: Some(ExtensionId::new(GLOW).unwrap()),
+        versions: Some(VersionReq::parse("^1").unwrap()),
+        sha256: None,
+        vendor: None,
+        severity,
+        reason: "Uploads documents".into(),
+        date: "2026-11-27".into(),
+    }
+}
+
+fn apps(suite: &Path) -> (Registry, Registry) {
+    (Registry::for_app(suite, "effectcraft"), Registry::for_app(suite, "photocraft"))
+}
+
+#[test]
+fn a_plugin_installs_once_and_each_app_enables_it_on_its_own() {
+    let suite = TempDir::new().unwrap();
+    let source = bundle("1.0.0", &["clipboard"]);
+    let (mut ec, mut pc) = apps(suite.path());
+    let before = ec.generation();
+    let installed = ec.install(source.path()).unwrap();
+    assert_eq!(installed.dir, suite.path().join("plugins").join(GLOW));
+    assert!(ec.generation() > before);
+
+    let seen: Vec<_> = pc.bundles().into_iter().flatten().map(|b| b.dir).collect();
+    assert_eq!(seen, [installed.dir.clone()], "the other app sees the same install");
+    assert_eq!(ec.grants(&installed), Err(Refusal::NotApproved), "an install enables nothing");
+    assert_eq!(pc.grants(&installed), Err(Refusal::NotApproved));
+
+    ec.approve(&installed).unwrap();
+    assert_eq!(Registry::for_app(suite.path(), "effectcraft").grants(&installed), Ok(BTreeSet::from([Permission::Clipboard])));
+    assert_eq!(Registry::for_app(suite.path(), "photocraft").grants(&installed), Err(Refusal::NotApproved));
+    assert!(suite.path().join("apps/effectcraft/state.json").is_file());
+    assert!(!suite.path().join("apps/photocraft/state.json").exists());
+
+    pc.approve(&installed).unwrap();
+    ec.disable(GLOW).unwrap();
+    assert_eq!(Registry::for_app(suite.path(), "effectcraft").grants(&installed), Err(Refusal::Disabled));
+    assert_eq!(Registry::for_app(suite.path(), "photocraft").grants(&installed), Ok(BTreeSet::from([Permission::Clipboard])));
+}
+
+#[test]
+fn an_update_asking_for_more_waits_for_consent_in_every_app() {
+    let suite = TempDir::new().unwrap();
+    let (mut ec, mut pc) = apps(suite.path());
+    let installed = ec.install(bundle("1.0.0", &[]).path()).unwrap();
+    ec.approve(&installed).unwrap();
+    pc.approve(&installed).unwrap();
+    let wider = ec.install(bundle("1.1.0", &["files.read"]).path()).unwrap();
+    assert!(matches!(ec.grants(&wider), Err(Refusal::Wider)));
+    assert!(matches!(pc.grants(&wider), Err(Refusal::Wider)));
+    ec.approve(&wider).unwrap();
+    assert_eq!(ec.grants(&wider), Ok(BTreeSet::from([Permission::FilesRead])));
+    assert!(matches!(pc.grants(&wider), Err(Refusal::Wider)));
+}
+
+#[test]
+fn a_version_approved_in_another_app_cannot_be_reused_with_other_files() {
+    let suite = TempDir::new().unwrap();
+    let (mut ec, mut pc) = apps(suite.path());
+    let installed = ec.install(bundle("1.0.0", &[]).path()).unwrap();
+    ec.approve(&installed).unwrap();
+    let other = bundle("1.0.0", &[]);
+    std::fs::write(other.path().join("extra.txt"), b"more").unwrap();
+    assert!(matches!(pc.install(other.path()), Err(BundleError::VersionReused(..))));
+}
+
+#[test]
+fn revocations_refuse_install_enable_and_load_by_severity() {
+    let suite = TempDir::new().unwrap();
+    let (mut ec, _) = apps(suite.path());
+    let source = bundle("1.0.0", &[]);
+
+    ec.set_revocations(vec![revocation(Severity::BlockNew)]);
+    assert!(matches!(ec.install(source.path()), Err(BundleError::Refused(_, Refusal::Revoked(Severity::BlockNew)))));
+
+    ec.set_revocations(vec![revocation(Severity::Advisory)]);
+    let installed = ec.install(source.path()).unwrap();
+    assert_eq!(ec.revocation(&installed.manifest).unwrap().severity, Severity::Advisory);
+
+    ec.set_revocations(vec![revocation(Severity::BlockNew)]);
+    assert!(matches!(ec.approve(&installed), Err(BundleError::Refused(_, Refusal::Revoked(Severity::BlockNew)))));
+    ec.set_revocations(Vec::new());
+    ec.approve(&installed).unwrap();
+    ec.set_revocations(vec![revocation(Severity::BlockNew)]);
+    assert_eq!(ec.grants(&installed), Ok(BTreeSet::new()), "a blocked plugin already enabled keeps running");
+
+    ec.set_revocations(vec![revocation(Severity::Disable)]);
+    assert_eq!(ec.grants(&installed), Err(Refusal::Revoked(Severity::Disable)));
+    assert!(matches!(ec.approve(&installed), Err(BundleError::Refused(_, Refusal::Revoked(Severity::Disable)))));
+    assert_eq!(Refusal::Revoked(Severity::Disable).to_string(), "the store withdrew it and turned it off everywhere");
+
+    let mut later = revocation(Severity::Disable);
+    later.versions = Some(VersionReq::parse("^2").unwrap());
+    ec.set_revocations(vec![later]);
+    assert_eq!(ec.grants(&installed), Ok(BTreeSet::new()), "other versions are not affected");
+}
+
+#[test]
+fn a_store_install_records_its_archive_digest_and_cannot_be_replaced_by_a_file() {
+    let suite = TempDir::new().unwrap();
+    let (mut ec, _) = apps(suite.path());
+    let sha = "ab".repeat(32);
+    let installed = ec.install_from_store(bundle("1.0.0", &[]).path(), Origin::store(&sha, "alice")).unwrap();
+    ec.approve(&installed).unwrap();
+    assert_eq!(ec.origin(GLOW), Some(Origin::store(&sha, "alice")));
+    assert!(matches!(ec.install(bundle("1.1.0", &[]).path()), Err(BundleError::WouldReplaceStorePackage(_))));
+    assert!(ec.install_from_store(bundle("1.1.0", &[]).path(), Origin::store(&"cd".repeat(32), "alice")).is_ok());
+
+    let by_digest = Revocation { id: None, versions: None, sha256: Some("cd".repeat(32)), ..revocation(Severity::Disable) };
+    ec.set_revocations(vec![by_digest]);
+    assert_eq!(ec.grants(&Bundle::open(&installed.dir).unwrap()), Err(Refusal::Revoked(Severity::Disable)));
+    let by_vendor = Revocation { id: None, versions: None, vendor: Some("alice".into()), ..revocation(Severity::Disable) };
+    ec.set_revocations(vec![by_vendor]);
+    assert_eq!(ec.revocation(&installed.manifest).map(|r| r.severity), Some(Severity::Disable));
+
+    ec.uninstall(GLOW).unwrap();
+    assert_eq!(ec.origin(GLOW), None);
+    assert!(ec.install(bundle("1.0.0", &[]).path()).is_ok(), "after removal a file may use the id");
+}
+
+#[test]
+fn protected_paths_cover_consents_generation_and_every_bundle_but_not_the_plugins_own_data() {
+    let suite = TempDir::new().unwrap();
+    let (mut ec, _) = apps(suite.path());
+    let installed = ec.install(bundle("1.0.0", &[]).path()).unwrap();
+    ec.approve(&installed).unwrap();
+    std::fs::create_dir_all(ec.data_dir(GLOW)).unwrap();
+    std::fs::create_dir_all(ec.data_dir("io.github.bob.other")).unwrap();
+    let protected = ec.protected_paths(GLOW);
+    for must in [suite.path().join("apps"), suite.path().join("generation"), installed.dir.clone(), ec.data_dir("io.github.bob.other")] {
+        assert!(protected.contains(&must), "{must:?} in {protected:?}");
+    }
+    assert!(!protected.iter().any(|p| ec.data_dir(GLOW).starts_with(p)), "{protected:?}");
+
+    let legacy = TempDir::new().unwrap();
+    let single = Registry::open(legacy.path());
+    let protected = single.protected_paths(GLOW);
+    assert!(protected.contains(&legacy.path().join("state.json")));
+}

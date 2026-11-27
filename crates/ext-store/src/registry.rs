@@ -1,3 +1,9 @@
+//! The installed plugins and per-app consents.
+//!
+//! Invariants: an install enables nothing; approval is bound to the bundle digest; a version asking for
+//! more permissions waits for consent again; a file never replaces a store install; a revoked plugin is
+//! refused at install, enable and load.
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{Seek, Write};
@@ -6,10 +12,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use craft_plugin::{MANIFEST_FILE, Manifest, ManifestError, Permission, RunMode, native_target};
 
-use crate::package::{self, PackageError};
+use craft_ext_core::catalogue::{Revocation, Severity, strongest};
+use craft_ext_core::id::ExtensionId;
+use craft_ext_core::version::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::package::{self, PackageError};
+
+pub const PLUGINS_DIR: &str = "plugins";
+pub const APPS_DIR: &str = "apps";
+pub const GENERATION_FILE: &str = "generation";
+const ORIGINS_DIR: &str = ".origins";
 const STATE_FILE: &str = "state.json";
 const STATE_LOCK: &str = "state.lock";
 const RUNS_DIR: &str = ".runs";
@@ -17,7 +31,8 @@ const UNCLEAN_EXIT: &str = "the app closed unexpectedly while it ran unsandboxed
 const DATA_DIR: &str = ".data";
 const UNPACKING_DIR: &str = ".unpacking";
 
-pub(crate) fn install_root(data_folder: &Path) -> Option<&Path> {
+/// The plugins folder that owns `data_folder` (the parent of `.data`).
+pub fn install_root(data_folder: &Path) -> Option<&Path> {
     data_folder.file_name().is_some_and(|name| name == DATA_DIR).then(|| data_folder.parent()).flatten()
 }
 
@@ -45,6 +60,10 @@ pub enum BundleError {
         "plugin `{0}` version {1} is already approved with different files; give this build a new version number or remove the installed one first"
     )]
     VersionReused(String, String),
+    #[error("plugin `{0}` was installed from the store; remove it before installing it from a file")]
+    WouldReplaceStorePackage(String),
+    #[error("plugin `{0}` cannot be used: {1}")]
+    Refused(String, Refusal),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -59,6 +78,46 @@ pub enum Refusal {
     Wider,
     #[error("its files changed since you approved them ({0})")]
     Changed(String),
+    #[error("{}", revoked_text(*.0))]
+    Revoked(Severity),
+}
+
+fn revoked_text(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Advisory => "the store warns about it",
+        Severity::BlockNew => "the store withdrew it, so it cannot be installed or turned on",
+        Severity::Disable => "the store withdrew it and turned it off everywhere",
+    }
+}
+
+/// Where an installed plugin came from, kept beside the bundle (outside its digest).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Origin {
+    pub source: Source,
+    /// The sha256 of the downloaded `.craftplugin` file, for a store install.
+    #[serde(default)]
+    pub archive_sha256: Option<String>,
+    /// The catalogue vendor login, for a store install.
+    #[serde(default)]
+    pub vendor: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    File,
+    Store,
+}
+
+impl Origin {
+    pub fn file() -> Origin {
+        Origin { source: Source::File, archive_sha256: None, vendor: None }
+    }
+
+    /// A release downloaded from the catalogue with this archive sha256, from this vendor.
+    pub fn store(archive_sha256: &str, vendor: &str) -> Origin {
+        Origin { source: Source::Store, archive_sha256: Some(archive_sha256.to_ascii_lowercase()), vendor: Some(vendor.to_string()) }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -89,6 +148,8 @@ impl Bundle {
         self
     }
 
+    /// The bundle digest: sha256 of the sorted file table (path, size and bytes of every file).
+    /// Consent is bound to it. Not the archive sha256 the catalogue pins.
     pub fn digest(&self) -> Result<String, BundleError> {
         read_files(&self.dir, None).map(|(digest, _)| digest)
     }
@@ -103,7 +164,8 @@ impl Bundle {
         Ok((Bundle { dir: dir.to_path_buf(), manifest, mode }, digest))
     }
 
-    pub(crate) fn entry_if_unchanged(&self, digest: &str) -> Result<Vec<u8>, String> {
+    /// The entry file's bytes, only if the bundle still has the digest it was started with.
+    pub fn entry_if_unchanged(&self, digest: &str) -> Result<Vec<u8>, String> {
         let entry = self.manifest.entry_file(self.mode).ok_or_else(|| BundleError::NoBuildForThisMachine(native_target()).to_string())?;
         match read_files(&self.dir, Some(entry)).map_err(|e| e.to_string())? {
             (found, Some(bytes)) if found == digest => Ok(bytes),
@@ -145,19 +207,109 @@ pub struct ApprovedBundle {
     pub bundle: Bundle,
 }
 
+/// The installed plugins and one app's consents.
 pub struct Registry {
     root: PathBuf,
+    state: PathBuf,
+    generation: PathBuf,
+    apps: Option<PathBuf>,
     consents: BTreeMap<String, Consent>,
+    revocations: Vec<Revocation>,
     run: Option<(PathBuf, File)>,
 }
 
 impl Registry {
+    /// A single-app plugin folder: bundles and consents both in `root`.
     pub fn open(root: &Path) -> Registry {
-        Registry { root: root.to_path_buf(), consents: read_state(root), run: None }
+        Registry::with_dirs(root.to_path_buf(), root.to_path_buf(), root.join(GENERATION_FILE), None)
     }
 
+    /// The suite store as app `app_id`: bundles in `<suite>/plugins/<id>/`, this app's consents in
+    /// `<suite>/apps/<app_id>/state.json`, and `<suite>/generation` bumped on every change.
+    pub fn for_app(suite_root: &Path, app_id: &str) -> Registry {
+        let apps = suite_root.join(APPS_DIR);
+        Registry::with_dirs(suite_root.join(PLUGINS_DIR), apps.join(app_id), suite_root.join(GENERATION_FILE), Some(apps))
+    }
+
+    fn with_dirs(root: PathBuf, state: PathBuf, generation: PathBuf, apps: Option<PathBuf>) -> Registry {
+        let consents = read_state(&state);
+        Registry { root, state, generation, apps, consents, revocations: Vec::new(), run: None }
+    }
+
+    /// The folder that holds the plugin bundles.
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Grows on every install, uninstall and consent change by any app sharing the store.
+    pub fn generation(&self) -> u64 {
+        std::fs::read_to_string(&self.generation).ok().and_then(|text| text.trim().parse().ok()).unwrap_or(0)
+    }
+
+    fn bump_generation(&self) -> Result<(), BundleError> {
+        let lock = self.generation.with_extension("lock");
+        let io = |path: &Path| {
+            let path = path.to_path_buf();
+            move |e| BundleError::Io(path, e)
+        };
+        let parent = self.generation.parent().unwrap_or(Path::new("."));
+        let held =
+            std::fs::create_dir_all(parent).and_then(|()| File::create(&lock)).and_then(|held| held.lock().map(|()| held)).map_err(io(&lock))?;
+        let staging = self.generation.with_extension("new");
+        let next = self.generation().saturating_add(1).to_string();
+        std::fs::write(&staging, next).and_then(|()| std::fs::rename(&staging, &self.generation)).map_err(io(&self.generation))?;
+        drop(held);
+        Ok(())
+    }
+
+    /// Files and folders a plugin with this id must never read or write: the consents of every app,
+    /// the generation counter, origin records, staging folders, every bundle (its own included) and
+    /// every other plugin's data folder. Its own data folder is the only writable place in the store.
+    pub fn protected_paths(&self, id: &str) -> Vec<PathBuf> {
+        let mut paths = match &self.apps {
+            Some(apps) => vec![apps.clone()],
+            None => [STATE_FILE, STATE_LOCK, RUNS_DIR].iter().map(|name| self.state.join(name)).collect(),
+        };
+        paths.push(self.generation.clone());
+        paths.push(self.generation.with_extension("lock"));
+        let children = |dir: &Path| -> Vec<PathBuf> {
+            std::fs::read_dir(dir).map(|entries| entries.filter_map(|e| Some(e.ok()?.path())).collect()).unwrap_or_default()
+        };
+        let data = self.root.join(DATA_DIR);
+        paths.extend(children(&self.root).into_iter().filter(|path| path != &data));
+        paths.extend(children(&data).into_iter().filter(|path| path.file_name().is_none_or(|name| name != id)));
+        paths.push(data.join(".compiled"));
+        paths.sort();
+        paths.dedup();
+        paths
+    }
+
+    pub fn origin(&self, id: &str) -> Option<Origin> {
+        let text = std::fs::read_to_string(self.root.join(ORIGINS_DIR).join(format!("{id}.json"))).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    /// Uses these revocations (from the verified catalogue cache) at install, enable and load.
+    pub fn set_revocations(&mut self, revocations: Vec<Revocation>) {
+        self.revocations = revocations;
+    }
+
+    /// The strongest revocation for this installed or incoming manifest.
+    pub fn revocation(&self, manifest: &Manifest) -> Option<&Revocation> {
+        self.revocation_with(manifest, &self.origin(&manifest.id).unwrap_or_else(Origin::file))
+    }
+
+    fn revocation_with(&self, manifest: &Manifest, origin: &Origin) -> Option<&Revocation> {
+        let id = ExtensionId::new(&manifest.id).ok()?;
+        let version = Version::parse(&manifest.version).ok()?;
+        strongest(&self.revocations, &id, version, origin.archive_sha256.as_deref(), origin.vendor.as_deref())
+    }
+
+    fn refuse_revoked(&self, manifest: &Manifest, origin: &Origin, from: Severity) -> Result<(), Refusal> {
+        match self.revocation_with(manifest, origin) {
+            Some(r) if r.severity >= from => Err(Refusal::Revoked(r.severity)),
+            _ => Ok(()),
+        }
     }
 
     pub fn bundles(&self) -> Vec<Result<Bundle, BundleError>> {
@@ -184,7 +336,10 @@ impl Registry {
         self.approved(bundle).map(|approved| approved.grants)
     }
 
+    /// The load check: approved in this app, enabled, not quarantined or revoked, files unchanged.
     pub fn approved(&self, bundle: &Bundle) -> Result<ApprovedBundle, Refusal> {
+        let origin = self.origin(&bundle.manifest.id).unwrap_or_else(Origin::file);
+        self.refuse_revoked(&bundle.manifest, &origin, Severity::Disable)?;
         let consent = self.consents.get(&bundle.manifest.id).ok_or(Refusal::NotApproved)?;
         if let Some(reason) = &consent.quarantined {
             return Err(Refusal::Quarantined(reason.clone()));
@@ -194,6 +349,7 @@ impl Registry {
         }
         let (bundle, found) = Bundle::read(&bundle.dir).map_err(|e| Refusal::Changed(e.to_string()))?;
         let manifest = &bundle.manifest;
+        self.refuse_revoked(manifest, &origin, Severity::Disable)?;
         if !manifest.permissions.is_subset(&consent.granted) {
             return Err(Refusal::Wider);
         }
@@ -215,11 +371,22 @@ impl Registry {
         self.root.join(DATA_DIR).join(id)
     }
 
+    /// Installs a package file or bundle folder the person chose. Enables nothing.
     pub fn install(&mut self, source: &Path) -> Result<Bundle, BundleError> {
         self.install_checked(source, |_| Ok(()))
     }
 
     pub fn install_checked(&mut self, source: &Path, check: impl FnOnce(&Bundle) -> Result<(), String>) -> Result<Bundle, BundleError> {
+        self.install_from(source, Origin::file(), check)
+    }
+
+    /// Installs a release archive downloaded from the catalogue, recording its archive sha256 and
+    /// vendor so revocations by digest or vendor apply. Enables nothing.
+    pub fn install_from_store(&mut self, archive: &Path, origin: Origin) -> Result<Bundle, BundleError> {
+        self.install_from(archive, origin, |_| Ok(()))
+    }
+
+    fn install_from(&mut self, source: &Path, origin: Origin, check: impl FnOnce(&Bundle) -> Result<(), String>) -> Result<Bundle, BundleError> {
         let io = |path: &Path| {
             let path = path.to_path_buf();
             move |e| BundleError::Io(path, e)
@@ -246,14 +413,22 @@ impl Registry {
                     return Err(BundleError::MissingEntry(entry));
                 }
             }
-            check(&bundle).map_err(BundleError::Rejected)?;
-            let approved = self.consents.get(&bundle.manifest.id).and_then(|consent| consent.approved.as_ref());
-            match approved {
-                Some(approved) if approved.version == bundle.manifest.version && approved.digest != bundle.digest()? => {
-                    Err(BundleError::VersionReused(bundle.manifest.id.clone(), bundle.manifest.version.clone()))
-                }
-                _ => Ok(bundle),
+            self.refuse_revoked(&bundle.manifest, &origin, Severity::BlockNew).map_err(|r| BundleError::Refused(bundle.manifest.id.clone(), r))?;
+            if origin.source == Source::File && self.origin(&bundle.manifest.id).is_some_and(|o| o.source == Source::Store) {
+                return Err(BundleError::WouldReplaceStorePackage(bundle.manifest.id.clone()));
             }
+            check(&bundle).map_err(BundleError::Rejected)?;
+            let digest = bundle.digest()?;
+            let reused = self.all_consents().iter().any(|consents| {
+                consents
+                    .get(&bundle.manifest.id)
+                    .and_then(|consent| consent.approved.as_ref())
+                    .is_some_and(|approved| approved.version == bundle.manifest.version && approved.digest != digest)
+            });
+            if reused {
+                return Err(BundleError::VersionReused(bundle.manifest.id.clone(), bundle.manifest.version.clone()));
+            }
+            Ok(bundle)
         }) {
             Ok(bundle) => bundle,
             Err(error) => {
@@ -289,17 +464,34 @@ impl Registry {
         if replaces {
             std::fs::remove_dir_all(&retired).map_err(io(&retired))?;
         }
+        let origins = self.root.join(ORIGINS_DIR);
+        let record = origins.join(format!("{}.json", incoming.manifest.id));
+        std::fs::create_dir_all(&origins)
+            .and_then(|()| std::fs::write(&record, serde_json::to_vec(&origin).unwrap_or_default()))
+            .map_err(io(&record))?;
+        self.bump_generation()?;
         Bundle::open(&target)
+    }
+
+    fn all_consents(&self) -> Vec<BTreeMap<String, Consent>> {
+        let Some(apps) = &self.apps else { return vec![read_state(&self.state)] };
+        let Ok(entries) = std::fs::read_dir(apps) else { return Vec::new() };
+        entries.filter_map(|e| Some(read_state(&e.ok()?.path()))).collect()
     }
 
     pub fn uninstall(&mut self, id: &str) -> Result<(), BundleError> {
         let target = self.installed_dir(id)?;
         self.update(|consents| Ok(consents.remove(id)))?;
-        std::fs::remove_dir_all(&target).map_err(|e| BundleError::Io(target, e))
+        let _ = std::fs::remove_file(self.root.join(ORIGINS_DIR).join(format!("{id}.json")));
+        std::fs::remove_dir_all(&target).map_err(|e| BundleError::Io(target, e))?;
+        self.bump_generation()
     }
 
+    /// Enables `bundle` in this app with exactly the permissions it asks for, bound to its files.
     pub fn approve(&mut self, bundle: &Bundle) -> Result<(), BundleError> {
         let manifest = &bundle.manifest;
+        let origin = self.origin(&manifest.id).unwrap_or_else(Origin::file);
+        self.refuse_revoked(manifest, &origin, Severity::BlockNew).map_err(|r| BundleError::Refused(manifest.id.clone(), r))?;
         let approved = Some(Approved { version: manifest.version.clone(), digest: bundle.digest()? });
         self.update(|consents| {
             let chosen = consents.get(&manifest.id).and_then(|consent| consent.unsandboxed.clone()).filter(|version| version == &manifest.version);
@@ -332,7 +524,7 @@ impl Registry {
     }
 
     pub fn recover(&mut self) -> Result<Vec<String>, BundleError> {
-        let Ok(entries) = std::fs::read_dir(self.root.join(RUNS_DIR)) else { return Ok(Vec::new()) };
+        let Ok(entries) = std::fs::read_dir(self.state.join(RUNS_DIR)) else { return Ok(Vec::new()) };
         self.update(|consents| {
             let mut quarantined = Vec::new();
             for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
@@ -357,7 +549,7 @@ impl Registry {
     pub fn mark_running(&mut self, unsandboxed: &BTreeSet<String>) -> Result<(), BundleError> {
         static RUNS: AtomicU64 = AtomicU64::new(0);
         if self.run.is_none() {
-            let dir = self.root.join(RUNS_DIR);
+            let dir = self.state.join(RUNS_DIR);
             let path = dir.join(format!("{}-{}.json", std::process::id(), RUNS.fetch_add(1, Ordering::Relaxed)));
             let file = std::fs::create_dir_all(&dir).and_then(|()| File::create(&path)).map_err(|e| BundleError::Io(path.clone(), e))?;
             file.try_lock().map_err(|e| BundleError::Io(path.clone(), e.into()))?;
@@ -384,19 +576,20 @@ impl Registry {
     }
 
     fn update<T>(&mut self, change: impl FnOnce(&mut BTreeMap<String, Consent>) -> Result<T, BundleError>) -> Result<T, BundleError> {
-        let file = self.root.join(STATE_FILE);
-        let lock = self.root.join(STATE_LOCK);
-        let held = std::fs::create_dir_all(&self.root)
+        let file = self.state.join(STATE_FILE);
+        let lock = self.state.join(STATE_LOCK);
+        let held = std::fs::create_dir_all(&self.state)
             .and_then(|()| File::create(&lock))
             .and_then(|held| held.lock().map(|()| held))
             .map_err(|e| BundleError::Io(lock, e))?;
-        let mut consents = read_state(&self.root);
+        let mut consents = read_state(&self.state);
         let changed = change(&mut consents)?;
-        let staging = self.root.join(format!("{STATE_FILE}.new"));
+        let staging = self.state.join(format!("{STATE_FILE}.new"));
         let text = serde_json::to_string_pretty(&consents).unwrap_or_default();
         std::fs::write(&staging, text).and_then(|()| std::fs::rename(&staging, &file)).map_err(|e| BundleError::Io(file, e))?;
         drop(held);
         self.consents = consents;
+        self.bump_generation()?;
         Ok(changed)
     }
 }
@@ -452,3 +645,6 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;
