@@ -102,15 +102,13 @@ impl Helper {
                 }
                 Some(active) if active == owner => return Err(PluginError::Failed("the native plugin is already serving this thread".into())),
                 Some(_) if state.task_waiting => return Err(PluginError::Failed("the native plugin's task is waiting for the app".into())),
-                Some(_) if cancelled.is_some() => {
-                    state = self.available.wait_timeout(state, CANCELLATION_POLL).map_err(|_| stopped())?.0;
-                }
                 Some(_) => {
                     let left = budget.saturating_sub(started.elapsed());
                     if left.is_zero() {
                         return Err(PluginError::Failed("the native plugin is busy".into()));
                     }
-                    state = self.available.wait_timeout(state, left).map_err(|_| stopped())?.0;
+                    let wait = if cancelled.is_some() { left.min(CANCELLATION_POLL) } else { left };
+                    state = self.available.wait_timeout(state, wait).map_err(|_| stopped())?.0;
                 }
             }
         }
