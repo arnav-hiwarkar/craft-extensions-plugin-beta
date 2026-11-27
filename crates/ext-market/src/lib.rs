@@ -7,12 +7,12 @@
 //! on only when its size and archive sha256 match the signed record. `file://` catalogues are read
 //! from disk (tests, local catalogues), everything else goes through [`Fetch`].
 
+use craft_ext_core::catalogue::Revocation;
 use craft_ext_core::catalogue::{Asset, CatalogueError, Index, MAX_INDEX_BYTES, MAX_PACKAGE_FILE_BYTES, PackageFile, PackageSummary, Severity};
 use craft_ext_core::id::{AppId, ExtensionId};
-use craft_ext_core::catalogue::Revocation;
 use craft_ext_core::signature::{PublicKey, SignedIndexError, open_index, trusted_keys, verify};
-use craft_ext_store::CATALOGUE_DIR;
 use craft_ext_core::version::Version;
+use craft_ext_store::CATALOGUE_DIR;
 use sha2::{Digest, Sha256};
 use std::fmt;
 use std::io::{self, Read, Write};
