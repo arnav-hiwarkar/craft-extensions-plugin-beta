@@ -82,7 +82,7 @@ impl Helper {
         budget: Duration,
         cancelled: Option<&dyn Fn() -> bool>,
     ) -> Result<Vec<u8>, PluginError> {
-        let mut lease = self.acquire(cancelled, budget)?;
+        let mut lease = self.acquire(cancelled, budget, cx.on_task_thread)?;
         let deadline = || Instant::now().checked_add(budget).ok_or_else(|| PluginError::Protocol("invalid helper deadline".into()));
         let result = (|| {
             if lease.process.is_none() {
@@ -103,7 +103,7 @@ impl Helper {
         result
     }
 
-    fn acquire(&self, cancelled: Option<&dyn Fn() -> bool>, budget: Duration) -> Result<Lease<'_>, PluginError> {
+    fn acquire(&self, cancelled: Option<&dyn Fn() -> bool>, budget: Duration, on_task_thread: bool) -> Result<Lease<'_>, PluginError> {
         let (owner, started) = (thread::current().id(), Instant::now());
         let mut state = self.state.lock().map_err(|_| stopped())?;
         loop {
@@ -119,7 +119,9 @@ impl Helper {
                     return Ok(Lease { helper: self, process: state.process.take(), crashed: false });
                 }
                 Some(active) if active == owner => return Err(PluginError::Failed("the native plugin is already serving this thread".into())),
-                Some(_) if state.task_waiting => return Err(PluginError::Failed("the native plugin's task is waiting for the app".into())),
+                Some(_) if state.task_waiting && !on_task_thread => {
+                    return Err(PluginError::Failed("the native plugin's task is waiting for the app".into()));
+                }
                 Some(_) => {
                     let left = budget.saturating_sub(started.elapsed());
                     if left.is_zero() {
