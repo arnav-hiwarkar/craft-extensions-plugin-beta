@@ -78,8 +78,8 @@ landed kit changes. A kit change reaches EffectCraft only after it lands on cx `
 | `plugin-host` | `craft-plugin-host` | Wasmtime runtime, plans, kernels, panels, registry, helper client. |
 | `plugin-helper` | `craft-plugin-helper` | The helper binary. The only place native plugin code is loaded. |
 | `plugin-ui` | `craft-plugin-ui` | egui painter for plugin panels, forms and controls. |
-| `ext-core` | `craft-ext-core` | Ids, versions, tiers, the signed index types and checks. serde only. |
-| `ext-store` | `craft-ext-store` | The suite store on disk: installs, per-app enable and grants, revocations, user presets. |
+| `ext-core` | `craft-ext-core` | Ids, versions, tiers, the signed index types and signature check. No wasmtime. |
+| `ext-store` | `craft-ext-store` | The suite store on disk. The kit's `Registry`, `Bundle` and `package` move here from `craft-plugin-host`, keyed per app. Revocations, user presets. No wasmtime, so the launcher can use it. |
 | `ext-market` | `craft-ext-market` | Catalogue client: fetch with `curl`, verify signature, cache, download, update check. |
 | `ext-manager` | `craft-ext-manager` | Toolkit-free manager model, plus an egui view behind feature `ui`. Used by apps and the launcher. |
 | `cli` | `craft-ext-cli` (binary `craft-ext`) | Author commands (`new`, `build`, `pack`, `check`) and store commands (`index sign/verify`, `install`, `list`). |
@@ -160,11 +160,15 @@ Commands with arguments and app events already exist. Don't add them again.
 
 - **Package.** One `.craftplugin` zip per release: `plugin.json` at the root plus the files it names. `craft-ext pack`
   makes it deterministic (sorted entries, fixed times). The bundle digest is the sha256 of the sorted file table.
-- **Suite store.** One user-local folder for all apps (`craft_ext_store::location`). A release installs once into
-  `<suite>/store/<id>/<version>/`. State in `<suite>/state.json`: per app, which plugins are enabled at which
-  version, and the grants (permissions and "full access") bound to the bundle digest. Install enables nothing.
-  Enable asks for consent in each app. A new version that asks for more permissions waits for consent again.
-  The previous version stays until the new one is enabled, so rollback is one action.
+- **Suite store.** The kit's `Registry` (install, approve bound to bundle digest, disable, quarantine, recover, run
+  marker) and `Bundle` and `package::unpack` move from `craft-plugin-host` into `craft-ext-store`. `craft-plugin-host`
+  re-exports them, so app code keeps compiling. `Registry::open(suite_root, app_id)`: bundles install once into
+  `<suite>/store/<id>/<version>/`; consents (enabled version, grants, unsandboxed) are per app in
+  `<suite>/apps/<app_id>/state.json`. Install enables nothing. Enable asks for consent in each app. A new version that
+  asks for more permissions waits for consent again (the existing `Refusal::Wider`). The previous version stays until
+  the new one is enabled, so rollback is one action. Keep the good parts of upstream ext-store (`location.rs` for the
+  suite folder, defensive unpack limits, atomic install) and delete what duplicates the kit. Upstream ext-core's own
+  `manifest.rs` is replaced by `craft_plugin::Manifest`.
 - **Catalogue.** The `craft-plugins` repo builds `dist/index.json` and `dist/index.json.sig`, an ed25519 signature
   over the exact bytes. The client pins the public keys, refuses a lower `serial` than its cached one, refuses an
   expired index, and keeps the last good index for offline use. Each release pins url, sha256 and size. Downloads
@@ -209,3 +213,62 @@ enable per app.
 | 3 | `ec-store`: Plugins menu and manager window in EffectCraft | ec | rejoin, manager |
 | 3 | `launcher`: Plugins tab | launcher | manager |
 | 4 | reviews and fixes | all | all |
+
+## Decisions after the design review (these override anything above)
+
+1. **Ownership of shared files.** `caps` owns `plugin-sdk/src/{manifest.rs,wire.rs,effect.rs}` and `Permission`.
+   `helper` owns `plugin-host/src/runtime/*` and `plugin.rs`. `store` owns `registry.rs`, `package.rs` and their move.
+   `sdk` owns `crates/cli` and only touches `plugin-sdk/src/typed.rs`. Root `Cargo.toml`/`Cargo.lock` conflicts are
+   expected at land time: keep both sides' entries.
+2. **No proc-macro crate.** `params!` already exists (`plugin-sdk/src/typed.rs`). Extend it if a reference plugin
+   needs more; no `derive(Params)`, no `plugin-macros` crate. No typed-error change in `plugin-host`.
+3. **Registry.** Keep one directory per plugin id (no side-by-side versions; rollback = reinstall the previous
+   release from the download cache). Layout: bundles `<suite>/plugins/<id>/`, per-app consents
+   `<suite>/apps/<app_id>/state.json`, plus `<suite>/generation` (a counter bumped on every change, so a running app
+   reloads when the launcher changed something). New constructor `Registry::for_app(suite_root, app_id)`;
+   `Registry::open(root)` keeps working as today so EffectCraft compiles until `ec-store` switches it. Make
+   `install_root` and `Bundle::entry_if_unchanged` public. Data-only bundles may still auto-approve.
+4. **Sandbox paths are explicit.** The runtime must not guess the protected folders from path shape. The registry
+   gives `protected_paths()` (the suite `apps/` folder, `generation`, every other plugin's folder), and the runtime
+   denies plugin file access to them. A plugin can never write `state.json`.
+5. **Two digests.** `archive_sha256` is the sha256 of the downloaded `.craftplugin` file (catalogue pin, download
+   check). `bundle_digest` is the existing unpacked file-table digest (consent). Deterministic packing is nice, not
+   needed for trust.
+6. **Catalogue format is the real one.** Use the existing `craft-plugins` format (`dist/index.json` with serial,
+   expires, vendors, `packages[].file_sha256` -> `dist/packages/<id>.json` with releases) and port the earlier
+   working code from craft-extensions branch `plugin-beta`
+   (`/home/ash/projects/plugin-beta/study-1127/work/cx-plugin-beta`): `ext-core` catalogue types and
+   `TRUSTED_KEYS`, `ext-store` catalogue and fetch, `ext-cli` keygen and sign, `ext-manager`. Swap ureq for `curl`.
+   Add only `api` and `apps` to release entries. Delete upstream ext-core `index.rs` and `manifest.rs` and anything
+   that only they use.
+7. **Hooks and localisation keys live in the runtime `Contributions`** returned by describe (`wire.rs`), not in the
+   manifest `Contributes` (which has `deny_unknown_fields`). Manifest v2 fields stay on `Manifest` itself.
+8. **Helper, smaller.** One Unix socket per helper. One call at a time. Pixels sent inline on the socket (shared
+   memory later). Host calls from the plugin are proxied back during a call. Kill on deadline, restart up to 3
+   times, then quarantine. Sandbox: macOS spawns through `sandbox-exec -p <profile>`; Linux uses landlock plus
+   `unshare` of the network namespace when available. No unsafe outside the helper crate. `craft-plugin-helper`
+   is a library with `pub fn main()`; each app ships a two-line bin crate that calls it (Cargo won't build bins
+   from git deps). The old in-process run-marker quarantine for native plugins goes away.
+9. **Manager view is egui only.** No craft-ui dependency (EffectCraft and the launcher pin different craft-ui revs).
+   The view takes a small theme struct and a words function. Store crates compile for wasm32 or are target-gated,
+   because the launcher's `ui-egui` builds for the web too.
+10. **Consent.** The manager draws the consent sheet; `Effect::AskConsent` is not needed because the model owns the
+    sheet state. Enabling a plugin for an app from the launcher counts as that app's consent (the user picked that
+    app and saw the permissions).
+11. **Catalogue URL and keys.** `craft_ext_market::DEFAULT_INDEX` is
+    `https://raw.githubusercontent.com/arnav-hiwarkar/craft-plugins/main/dist/index.json`; pinned public keys in
+    `craft_ext_core::TRUSTED_KEYS`. Tests use a generated key and a `file://` catalogue. Offline with no cache:
+    Discover shows "Can't reach the plugin catalogue" and Installed still works.
+12. **Saved ids.** EffectCraft saves effects as `"{plugin}.{effect}"` strings, which can't be split. `PluginRef`
+    parsing matches the longest installed plugin id prefix; unknown strings stay as they are (kept, not lost).
+13. **Suite root migration.** On first run EffectCraft moves `config_dir/Plugins` into the suite root
+    (`craft_ext_store::location`), once.
+14. **Revocations at load** come from the catalogue cache file; `ec-store` reads it in EffectCraft's load path.
+15. **Upstream `crates/helper-host`** stays if its `video` module is still used by `crates/host`; only its plugin
+    parts go.
+16. **Test time.** The full `craft-plugin-host` suite takes about 18 minutes on archbox. Run it once at most, at the
+    end of your unit. While working, run filtered tests: `nextest run -p craft-plugin-host --features testing -E 'test(<name>)'`.
+17. **Development mode (owner, 21:15, overrides every VERIFY and rule 7).** Run only `$B/bin/cargo check -p <crate>
+    --all-targets` (and `fmt`). Do not run nextest, cargo test, builds, wasm builds or benches. Write the tests, don't
+    run them. Done means: it compiles, it is committed and landed, and you reported. Tests, builds and CI run once
+    at the end of the whole programme.

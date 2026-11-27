@@ -1,0 +1,21 @@
+unit	repo	model	state	note
+move	cx	sonnet-5.5 high	landed 9b7a5d0	365 tests pass
+rejoin	ec	sol-6.2 high	landed d24401af	22 conflicts; 175 adapter tests pass; 7 ui fixes untested
+store	cx	opus-5.5 medium	landed c7cda8b	63+229 tests before dev mode
+sdk	cx	sol-6.2 medium	landed 5e1fe25	craft-ext new/build/pack/check
+design-review	mac	opus local	running	read-only
+caps	cx	opus-5.5 medium	running	
+helper	cx	sol-6.2 high	landed 1cb9d69	10 linux tests pass; mac sandbox test pending; protected paths+persistent quarantine -> store/ec
+manager	cx(mac)	sonnet local	landed eb64d7a	Backend trait, fake backend; wire to store later
+launcher	launcher(mac)	sonnet+me	landed (StoreBackend, pick_file)	NoStore stub backend
+kit-fixes	cx	sol-6.2 medium	landed bf4ec35	protected paths, cli store, msrv, quarantine
+wire	cx(mac)	sonnet local	landed 7c0b4c6	StoreBackend
+ec-store	ec	sol->sonnet	landed 451528c95	menu, manager window, migration, reload, revocations, helper bin
+ec-caps	ec	opus-5.5 medium	landed 17159411	all 6 items
+review-sec	cx(mac)	opus local	done	4 high 5 med 3 low
+secfix	cx(mac)	opus local	landed 382d469	12 fixed; ec 5e8c3d078 + launcher fd1429b re-pinned, check ok
+review-ec	ec(mac)	opus local	done 8 findings	
+ec-fix	ec	opus-5.5 medium	running	review 1-4,6-8 + G1-G3
+kit-dev	cx(mac)	sonnet local	landed 6c0c024	
+test-cx	cx	sonnet-5.5 high	running	full test run
+mac-helper	cx(mac)	me	landed eef39fc	macOS sandbox profile fix; 11\/11 helper tests pass on macOS
