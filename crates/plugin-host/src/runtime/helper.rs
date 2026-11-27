@@ -185,6 +185,7 @@ const PROFILE: &str = r#"
 (version 1)
 (deny default)
 (allow sysctl-read)
+(allow file-read* (literal "/"))
 (allow process-exec (literal (param "HELPER")))
 (allow file-read* file-map-executable (literal (param "HELPER")))
 (allow file-read* file-map-executable (subpath "/usr/lib") (subpath "/System/Library") (subpath (param "BUNDLE")))
@@ -198,7 +199,7 @@ fn sandboxed_command(helper: &Path, bundle: &Path, data: &Path) -> Command {
     command.args(["-p", PROFILE]);
     for (key, path) in [("HELPER=", helper), ("BUNDLE=", bundle), ("DATA=", data)] {
         let mut param = OsString::from(key);
-        param.push(path);
+        param.push(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
         command.arg("-D").arg(param);
     }
     command.arg(helper);
