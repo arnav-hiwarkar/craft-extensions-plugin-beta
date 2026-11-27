@@ -1,38 +1,116 @@
+use std::collections::BTreeSet;
+use std::fmt::Display;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use craft_plugin::{MANIFEST_FILE, ParamKind, RunMode};
+use craft_plugin::{MANIFEST_FILE, Manifest, ParamKind, RunMode};
 use craft_plugin_host::Bundle;
-use craft_plugin_host::testing::TestPlugin;
+use craft_plugin_host::testing::{Picture, Render, TestPlugin};
 
-use crate::{Result, file_in, pack, read_manifest};
+use crate::{Result, file_in, fixture, pack};
 
-pub(crate) fn run(directory: &Path) -> Result<()> {
-    let dir = directory.canonicalize()?;
-    let (manifest, text) = read_manifest(&dir)?;
+pub(crate) fn run(directory: &Path, bless: bool) -> Result<()> {
+    let unknown = Context { plugin: &directory.display().to_string(), contribution: "bundle" };
+    let dir = directory.canonicalize().map_err(|error| unknown.error("manifest", error))?;
+    let path = dir.join(MANIFEST_FILE);
+    let text = fs::read_to_string(&path).map_err(|error| unknown.error("manifest", format_args!("{}: {error}", path.display())))?;
+    let raw: serde_json::Value =
+        serde_json::from_str(&text).map_err(|error| unknown.error("manifest", format_args!("{}: {error}", path.display())))?;
+    let context = Context { plugin: raw["id"].as_str().unwrap_or(unknown.plugin), contribution: "bundle" };
+    let manifest = Manifest::parse(&text).map_err(|error| context.error("manifest", format_args!("{}: {error}", path.display())))?;
     if !manifest.has_wasm() {
-        return Err("check needs a WASM entry in plugin.json".into());
+        return Err(context.error("manifest", "check needs a WASM entry in plugin.json"));
     }
-    let staged = tempfile::tempdir()?;
-    fs::write(staged.path().join(MANIFEST_FILE), text)?;
-    for name in pack::referenced_files(&manifest).into_iter().filter(|name| *name != MANIFEST_FILE) {
-        let source = file_in(&dir, name)?;
-        let destination = staged.path().join(name);
+    let staged = tempfile::tempdir().map_err(|error| context.error("load", error))?;
+    let bundle = stage(&dir, staged.path(), &manifest, &text).map_err(|error| context.error("load", error))?;
+    let plugin = TestPlugin::load(&bundle).map_err(|error| {
+        let phase = if error.starts_with("the plugin could not be loaded:") { "load" } else { "describe" };
+        context.error(phase, error)
+    })?;
+    let contributions = plugin.plugin().contributions();
+    craft_plugin_host::validate(&bundle.manifest, contributions).map_err(|error| context.error("describe", error))?;
+
+    let fixtures = fixture_dirs(&dir).map_err(|error| context.error("fixture compare", error))?;
+    let mut tested = BTreeSet::new();
+    for folder in &fixtures {
+        let name = folder.file_name().unwrap_or_default().to_string_lossy();
+        let contribution = format!("fixture `{name}`");
+        let fixture_context = Context { contribution: &contribution, ..context };
+        let config =
+            file_in(folder, "params.json").and_then(|path| Ok(fs::read(path)?)).map_err(|error| fixture_context.error("fixture compare", error))?;
+        let config: fixture::Fixture = serde_json::from_slice(&config).map_err(|error| fixture_context.error("fixture compare", error))?;
+        let contribution = format!("effect `{}` fixture `{name}`", config.effect);
+        let effect_context = Context { contribution: &contribution, ..context };
+        let effect = contributions
+            .effects
+            .iter()
+            .find(|effect| effect.id == config.effect)
+            .ok_or_else(|| effect_context.error("describe", "unknown effect"))?;
+        let source = config.source(folder).map_err(|error| effect_context.error("fixture compare", error))?;
+        let render = plugin.render(&effect.id).with(config.params).input(source.clone());
+        let actual = render_effect(effect_context, effect, render, source)?;
+        fixture::compare(folder, &actual, config.tolerance, bless).map_err(|error| effect_context.error("fixture compare", error))?;
+        tested.insert(&effect.id);
+    }
+    for effect in contributions.effects.iter().filter(|effect| !tested.contains(&effect.id)) {
+        let contribution = format!("effect `{}`", effect.id);
+        let render = plugin.render(&effect.id);
+        let source = render.source();
+        render_effect(Context { contribution: &contribution, ..context }, effect, render, source)?;
+    }
+    if !fixtures.is_empty() {
+        println!("{} {} fixture(s).", if bless { "Blessed" } else { "Compared" }, fixtures.len());
+    }
+    println!("Checked {} and rendered {} effect(s).", manifest.id, contributions.effects.len());
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct Context<'a> {
+    plugin: &'a str,
+    contribution: &'a str,
+}
+
+impl Context<'_> {
+    fn error(self, phase: &str, error: impl Display) -> Box<dyn std::error::Error> {
+        format!("plugin `{}`, {}, {phase}: {error}", self.plugin, self.contribution).lines().map(str::trim).collect::<Vec<_>>().join(" ").into()
+    }
+}
+
+fn render_effect(context: Context<'_>, effect: &craft_plugin::EffectSpec, render: Render<'_>, source: Picture) -> Result<Picture> {
+    let render =
+        effect.params.iter().filter(|param| param.kind == ParamKind::Layer).fold(render, |render, param| render.layer(&param.id, source.clone()));
+    render.layout().map_err(|error| context.error("layout", error))?;
+    Ok(render.run().map_err(|error| context.error("render", error))?)
+}
+
+fn fixture_dirs(dir: &Path) -> Result<Vec<PathBuf>> {
+    let root = dir.join("fixtures");
+    match root.symlink_metadata() {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => return Err(format!("{} must be a directory", root.display()).into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    }
+    let mut fixtures = Vec::new();
+    for entry in root.read_dir()? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            fixtures.push(entry.path());
+        }
+    }
+    fixtures.sort();
+    Ok(fixtures)
+}
+
+fn stage(dir: &Path, staged: &Path, manifest: &Manifest, text: &str) -> Result<Bundle> {
+    fs::write(staged.join(MANIFEST_FILE), text)?;
+    for name in pack::referenced_files(manifest).into_iter().filter(|name| *name != MANIFEST_FILE) {
+        let source = file_in(dir, name)?;
+        let destination = staged.join(name);
         let parent = destination.parent().ok_or("invalid bundle path")?;
         fs::create_dir_all(parent)?;
         fs::copy(source, destination)?;
     }
-    let bundle = Bundle::open(staged.path())?.with_mode(RunMode::Sandboxed);
-    let plugin = TestPlugin::load(&bundle)?;
-    let contributions = plugin.plugin().contributions();
-    craft_plugin_host::validate(&bundle.manifest, contributions)?;
-    for effect in &contributions.effects {
-        let render = plugin.render(&effect.id);
-        let source = render.source();
-        let render =
-            effect.params.iter().filter(|param| param.kind == ParamKind::Layer).fold(render, |render, param| render.layer(&param.id, source.clone()));
-        render.run().map_err(|error| format!("effect `{}` failed to render: {error}", effect.id))?;
-    }
-    println!("Checked {} and rendered {} effect(s).", bundle.manifest.id, contributions.effects.len());
-    Ok(())
+    Ok(Bundle::open(staged)?.with_mode(RunMode::Sandboxed))
 }

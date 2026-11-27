@@ -131,3 +131,37 @@ cat "$CRAFT_EXT_TEST_CARGO_REPORT"
     bundle.by_name("plugin.wasm").unwrap().read_to_end(&mut payload).unwrap();
     assert_eq!(payload, b"test artifact");
 }
+
+#[test]
+fn check_compares_named_fixtures_and_bless_replaces_the_expected_image() {
+    use craft_plugin_host::testing::Picture;
+
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path(), r#"{"id":"test.shared","name":"Shared","version":"1.0.0","entry":{"wasm":"shared.wasm"}}"#);
+    let folder = dir.path().join("fixtures/white");
+    let input = Picture { width: 1, height: 1, pixels: vec![[1.0; 4]] };
+    input.save(&folder.join("input.png")).unwrap();
+    let config = folder.join("params.json");
+    fs::write(&config, r#"{"effect":"peek","tolerance":1}"#).unwrap();
+    let expected = folder.join("expected.png");
+    let slightly_darker = Picture { pixels: vec![[254.0 / 255.0, 1.0, 1.0, 1.0]], ..input.clone() };
+    slightly_darker.save(&expected).unwrap();
+    succeeds(dir.path(), &["check"]);
+
+    fs::write(&config, r#"{"effect":"peek"}"#).unwrap();
+    let output = invoke(dir.path(), &["check"]);
+    assert!(!output.status.success());
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(error.lines().count(), 1, "{error}");
+    assert!(error.contains("plugin `test.shared`, effect `peek` fixture `white`, fixture compare: 1 pixels differ by more than 0/255"), "{error}");
+    let actual = folder.join("actual.png");
+    let diff = folder.join("diff.png");
+    assert_eq!(Picture::open(&actual).unwrap().rgba8(), [255, 255, 255, 255]);
+    assert_eq!(Picture::open(&diff).unwrap().rgba8(), [255, 0, 0, 255]);
+    assert_eq!(Picture::open(&expected).unwrap().rgba8(), [254, 255, 255, 255]);
+
+    succeeds(dir.path(), &["check", "--bless"]);
+    assert_eq!(Picture::open(&expected).unwrap().rgba8(), [255, 255, 255, 255]);
+    assert!(!actual.exists() && !diff.exists());
+    succeeds(dir.path(), &["check"]);
+}
