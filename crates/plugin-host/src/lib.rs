@@ -7,6 +7,7 @@ mod images;
 mod journal;
 pub mod kernels;
 mod locale;
+mod measure;
 mod panel;
 mod plugin;
 use craft_ext_store as registry;
@@ -35,6 +36,7 @@ pub use host::{Access, AuxPlanes, Host, MAX_FRAME_SCALE, Origin, Pixels, Samples
 pub use images::{MAX_IMAGE_SIDE, PluginImage};
 pub use journal::{LogLine, LogPage};
 pub use locale::set_locale;
+pub use measure::Counters;
 pub use panel::{MAX_BACKLOG, Retained};
 #[doc(hidden)]
 pub use plugin::pooled_generator_buffers;

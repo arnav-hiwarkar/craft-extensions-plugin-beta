@@ -558,6 +558,12 @@ impl Plugin {
                 (_, None) => Image { size: cx.size, pixels },
                 (_, Some(index)) => Image { size: sizes[index], pixels: &written[index] },
             };
+            crate::measure::add(|live| &live.plan_steps, 1);
+            match &step {
+                Step::Fused(fused) => crate::measure::add(|live| &live.fused_passes, fused.passes.len() as u64),
+                Step::Single(index) if plan.passes[*index].host.is_some() => crate::measure::add(|live| &live.host_kernel_passes, 1),
+                Step::Single(_) => crate::measure::add(|live| &live.plugin_passes, 1),
+            }
             let ran = match &step {
                 Step::Fused(fused) => {
                     let inputs: Vec<Image> = fused.inputs.iter().map(|image| read(*image)).collect();

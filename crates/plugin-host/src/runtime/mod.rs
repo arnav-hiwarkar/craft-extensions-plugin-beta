@@ -241,6 +241,23 @@ impl Engine {
         budget: Duration,
         Scope { cancel, memo }: Scope,
     ) -> Result<Vec<u8>, PluginError> {
+        crate::measure::plugin_call(request);
+        let reply = self.answer(request, io, host, (origin, instance), budget, Scope { cancel, memo });
+        if let Ok(reply) = &reply {
+            crate::measure::add(|live| &live.bytes_from_plugin, reply.len() as u64);
+        }
+        reply
+    }
+
+    fn answer(
+        self: &Arc<Self>,
+        request: &[u8],
+        io: Io,
+        host: &mut dyn Host,
+        (origin, instance): (Origin, Instance),
+        budget: Duration,
+        Scope { cancel, memo }: Scope,
+    ) -> Result<Vec<u8>, PluginError> {
         let mut cx = HostCx {
             host,
             plugin: &self.identity,

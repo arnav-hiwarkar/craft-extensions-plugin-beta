@@ -179,7 +179,10 @@ fn needs_the_app(call: &HostCall) -> bool {
 
 pub(crate) fn guarded(cx: &mut HostCx, request: &[u8], bulk: &[u8]) -> (Vec<u8>, Bulk) {
     use std::panic::{AssertUnwindSafe, catch_unwind};
-    catch_unwind(AssertUnwindSafe(|| serve(cx, request, bulk))).unwrap_or_else(|_| refusal("the app failed to answer"))
+    crate::measure::host_call(request, bulk.len());
+    let (reply, bulk) = catch_unwind(AssertUnwindSafe(|| serve(cx, request, bulk))).unwrap_or_else(|_| refusal("the app failed to answer"));
+    crate::measure::add(|live| &live.bytes_to_plugin, (reply.len() + bulk.bytes().len()) as u64);
+    (reply, bulk)
 }
 
 pub(crate) fn refusal(why: &str) -> (Vec<u8>, Bulk) {
