@@ -1,0 +1,228 @@
+use super::*;
+use craft_ext_core::signature::{SecretKey, SignatureError};
+use std::path::Path;
+use tempfile::TempDir;
+
+const NOW: u64 = 1_800_000_000;
+const PAYLOAD: &[u8] = b"a craftplugin zip";
+
+struct Offline;
+
+impl Fetch for Offline {
+    fn fetch(&self, _: &str, _: u64, _: &Path) -> Result<(), FetchError> {
+        Err(FetchError::Failed("no network in tests".into()))
+    }
+}
+
+struct World {
+    dist: TempDir,
+    cache: TempDir,
+    key: SecretKey,
+}
+
+impl World {
+    fn new() -> Self {
+        Self { dist: TempDir::new().unwrap(), cache: TempDir::new().unwrap(), key: SecretKey::from_seed([5; 32]) }
+    }
+
+    fn url(&self) -> String {
+        format!("file://{}/index.json", self.dist.path().display())
+    }
+
+    fn catalogue(&self) -> Catalogue<Offline> {
+        Catalogue::new(Offline, self.url(), vec![self.key.public()], self.cache.path())
+    }
+
+    fn publish(&self, serial: u64, expires: u64) {
+        let package = package_json();
+        std::fs::create_dir_all(self.dist.path().join("packages")).unwrap();
+        std::fs::write(self.dist.path().join("packages/io.github.alice.glow.json"), &package).unwrap();
+        let bytes = index_json(serial, expires, &package);
+        std::fs::write(self.dist.path().join("index.json"), &bytes).unwrap();
+        std::fs::write(self.dist.path().join("index.json.sig"), self.key.sign(&bytes)).unwrap();
+    }
+
+    fn serve_payload(&self, bytes: &[u8]) {
+        std::fs::create_dir_all(self.dist.path().join("assets")).unwrap();
+        std::fs::write(self.dist.path().join("assets/glow.craftplugin"), bytes).unwrap();
+    }
+}
+
+fn package_json() -> Vec<u8> {
+    format!(
+        r#"{{"schema":1,"id":"io.github.alice.glow","vendor":"alice","releases":[
+ {{"version":"1.2.0","tag":"v1.2.0","commit":"0","published":"2026-11-20","api":2,"apps":{{"effectcraft":">=0.9"}},
+   "assets":[{{"platform":null,"url":"assets/glow.craftplugin","sha256":"{sha}","size":{size}}}]}}]}}"#,
+        sha = sha256_hex(PAYLOAD),
+        size = PAYLOAD.len()
+    )
+    .into_bytes()
+}
+
+fn index_json(serial: u64, expires: u64, package: &[u8]) -> Vec<u8> {
+    format!(
+        r#"{{"schema":1,"serial":{serial},"issued":{issued},"expires":{expires},
+"vendors":[{{"login":"alice","github_id":42,"name":"Alice","tier":"community"}}],
+"packages":[{{"id":"io.github.alice.glow","name":"Glow","summary":"Soft glow","vendor":"alice","repo":"https://github.com/alice/glow",
+ "kinds":["effect"],"apps":["effectcraft"],"native":false,"license":"MIT","latest":"1.2.0","updated":"2026-11-20",
+ "file_sha256":"{sha}","file_size":{size}}}],
+"revocations":[]}}"#,
+        issued = NOW - 10,
+        sha = sha256_hex(package),
+        size = package.len(),
+    )
+    .into_bytes()
+}
+
+fn glow() -> ExtensionId {
+    ExtensionId::new("io.github.alice.glow").unwrap()
+}
+
+#[test]
+fn refresh_verifies_and_caches_the_index() {
+    let w = World::new();
+    w.publish(3, NOW + 100);
+    let c = w.catalogue();
+    assert!(matches!(c.cached(), Err(MarketError::NoCache)));
+    assert_eq!(c.refresh(NOW).unwrap().serial, 3);
+    assert_eq!(c.cached().unwrap().serial, 3);
+    assert_eq!(MarketError::NoCache.to_string(), "Can't reach the plugin catalogue");
+}
+
+#[test]
+fn a_tampered_index_is_refused_and_the_cache_kept() {
+    let w = World::new();
+    w.publish(3, NOW + 100);
+    let c = w.catalogue();
+    c.refresh(NOW).unwrap();
+    w.publish(4, NOW + 100);
+    let path = w.dist.path().join("index.json");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let at = bytes.iter().position(|&b| b == b'A').unwrap();
+    bytes[at] = b'B';
+    std::fs::write(&path, bytes).unwrap();
+    assert!(matches!(c.refresh(NOW), Err(MarketError::Index(SignedIndexError::Signature(SignatureError::Mismatch)))));
+    assert!(matches!(c.snapshot(NOW), Err(MarketError::Index(_))), "a forged index is not hidden by the cache");
+    assert_eq!(c.cached().unwrap().serial, 3);
+}
+
+#[test]
+fn a_lower_serial_than_the_cache_is_refused() {
+    let w = World::new();
+    w.publish(5, NOW + 100);
+    let c = w.catalogue();
+    c.refresh(NOW).unwrap();
+    w.publish(4, NOW + 100);
+    assert!(matches!(c.refresh(NOW), Err(MarketError::Index(SignedIndexError::Index(CatalogueError::Rollback { serial: 4, accepted: 5 })))));
+    assert_eq!(c.cached().unwrap().serial, 5);
+}
+
+#[test]
+fn an_expired_index_is_refused() {
+    let w = World::new();
+    w.publish(1, NOW);
+    assert!(matches!(w.catalogue().refresh(NOW), Err(MarketError::Index(SignedIndexError::Index(CatalogueError::Expired)))));
+    assert!(matches!(w.catalogue().cached(), Err(MarketError::NoCache)));
+}
+
+#[test]
+fn offline_uses_the_last_good_index_even_after_it_expires() {
+    let w = World::new();
+    w.publish(2, NOW + 100);
+    assert!(w.catalogue().snapshot(NOW).unwrap().fresh);
+    let https = Catalogue::new(Offline, "https://catalogue.test/dist/index.json", vec![w.key.public()], w.cache.path());
+    let offline = https.snapshot(NOW + 1000).unwrap();
+    assert!(!offline.fresh);
+    assert_eq!(offline.index.serial, 2);
+    let empty = TempDir::new().unwrap();
+    let nothing = Catalogue::new(Offline, "https://catalogue.test/dist/index.json", vec![w.key.public()], empty.path());
+    assert!(matches!(nothing.snapshot(NOW), Err(MarketError::NoCache)));
+}
+
+#[test]
+fn package_files_are_pinned_by_the_index() {
+    let w = World::new();
+    w.publish(1, NOW + 100);
+    let c = w.catalogue();
+    let index = c.refresh(NOW).unwrap();
+    let row = index.package(&glow()).unwrap();
+    let file = c.package_file(row).unwrap();
+    assert_eq!(file.releases[0].api, 2);
+    let mut changed = package_json();
+    changed.extend_from_slice(b" ");
+    std::fs::write(w.dist.path().join("packages/io.github.alice.glow.json"), changed).unwrap();
+    assert!(c.package_file(row).is_err());
+}
+
+#[test]
+fn download_checks_size_and_archive_sha256() {
+    let w = World::new();
+    w.publish(1, NOW + 100);
+    let c = w.catalogue();
+    let index = c.refresh(NOW).unwrap();
+    let row = index.package(&glow()).unwrap();
+    let file = c.package_file(row).unwrap();
+    let asset = file.releases[0].asset_for("linux-x86_64").unwrap();
+    let dl_dir = TempDir::new().unwrap();
+
+    w.serve_payload(PAYLOAD);
+    let ok = c.download(asset, &row.repo, dl_dir.path()).unwrap();
+    assert_eq!(std::fs::read(ok.path()).unwrap(), PAYLOAD);
+    assert_eq!(ok.archive_sha256, sha256_hex(PAYLOAD));
+    let kept = ok.path().to_path_buf();
+    drop(ok);
+    assert!(!kept.exists());
+
+    let mut wrong = PAYLOAD.to_vec();
+    wrong[0] ^= 1;
+    w.serve_payload(&wrong);
+    assert!(matches!(c.download(asset, &row.repo, dl_dir.path()), Err(MarketError::WrongDigest)));
+    w.serve_payload(b"short");
+    assert!(matches!(c.download(asset, &row.repo, dl_dir.path()), Err(MarketError::WrongSize { .. })));
+    assert_eq!(std::fs::read_dir(dl_dir.path()).unwrap().count(), 0, "failed downloads leave nothing behind");
+}
+
+#[test]
+fn updates_offer_newer_unblocked_versions_for_the_app() {
+    let w = World::new();
+    w.publish(1, NOW + 100);
+    let index = w.catalogue().refresh(NOW).unwrap();
+    let ec = AppId::new("effectcraft").unwrap();
+    let ups = updates(&index, &ec, &[(glow(), Version::new(1, 0, 0))]);
+    assert_eq!(ups.len(), 1);
+    assert_eq!(ups[0].row.latest, Version::new(1, 2, 0));
+    assert!(updates(&index, &AppId::new("photocraft").unwrap(), &[(glow(), Version::new(1, 0, 0))]).is_empty());
+    assert!(updates(&index, &ec, &[(glow(), Version::new(1, 2, 0))]).is_empty());
+}
+
+#[test]
+fn asset_urls_stay_in_the_package_repository_or_the_catalogue() {
+    let repo = "https://github.com/Alice/test";
+    for ok in ["https://github.com/alice/test/releases/download/v1.2.0/a-b_c.craftplugin", "assets/a.craftplugin", "file:///home/me/a.craftplugin"] {
+        assert!(check_asset_url(ok, repo).is_ok(), "{ok}");
+    }
+    for bad in [
+        "http://github.com/alice/test/releases/download/v1/a.zip",
+        "https://github.com/bob/test/releases/download/v1/a.zip",
+        "https://github.com/alice/test/archive/v1.zip",
+        "https://github.com/alice/test/releases/download/v1/../a.zip",
+        "https://github.com/alice/test/releases/download/v1/a.zip?x=1",
+        "https://github.com.evil.example/alice/test/releases/download/v1/a.zip",
+        "file:////server/share/a.craftplugin",
+        "../a.craftplugin",
+    ] {
+        assert!(check_asset_url(bad, repo).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn curl_is_asked_for_https_only_with_a_size_cap() {
+    let args: Vec<String> = Curl::args("https://x.test/a", 99, Path::new("/tmp/out")).iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    let joined = args.join(" ");
+    for needed in ["--fail", "--location", "--proto =https", "--proto-redir =https", "--max-filesize 99", "--output /tmp/out"] {
+        assert!(joined.contains(needed), "{needed} in {joined}");
+    }
+    assert_eq!(args.last().unwrap(), "https://x.test/a");
+    let refused = Curl::default().fetch("file:///etc/passwd", 10, Path::new("/tmp/x")).unwrap_err();
+    assert!(refused.to_string().contains("only https"));
+}
