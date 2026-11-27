@@ -10,7 +10,17 @@ use zip::write::SimpleFileOptions;
 use crate::{Result, file_in, read_manifest};
 
 pub(crate) fn referenced_files(manifest: &Manifest) -> BTreeSet<&str> {
-    manifest.entry.wasm.iter().chain(manifest.entry.native.values()).chain(&manifest.contributes.luts).map(String::as_str).collect()
+    manifest
+        .entry
+        .wasm
+        .iter()
+        .chain(manifest.entry.native.values())
+        .chain(&manifest.contributes.luts)
+        .chain(&manifest.help)
+        .chain(&manifest.changes)
+        .chain(manifest.strings.values())
+        .map(String::as_str)
+        .collect()
 }
 
 pub(crate) fn run(directory: &Path) -> Result<()> {

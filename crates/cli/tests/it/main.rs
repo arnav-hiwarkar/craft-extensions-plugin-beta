@@ -27,6 +27,17 @@ fn a_new_standalone_plugin_packs_only_manifest_files_in_sorted_order() {
     assert!(lib.contains("params! {") && lib.contains("Settings::read(cx)"));
     let wasm = project.join("plugin.wasm");
     fs::write(&wasm, WASM).unwrap();
+    fs::create_dir(project.join("docs")).unwrap();
+    fs::write(project.join("docs/help.md"), "# Help").unwrap();
+    fs::write(project.join("CHANGES.md"), "Initial release").unwrap();
+    fs::write(project.join("en.json"), "{}").unwrap();
+    let manifest_path = project.join("plugin.json");
+    let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["api"] = 2.into();
+    manifest["help"] = "docs/help.md".into();
+    manifest["changes"] = "CHANGES.md".into();
+    manifest["strings"] = serde_json::json!({"en": "en.json"});
+    fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
     succeeds(temp.path(), &["pack", "soft-glow"]);
     let file = project.join("com.example.soft-glow-0.1.0.craftplugin");
     let first = fs::read(&file).unwrap();
@@ -38,7 +49,10 @@ fn a_new_standalone_plugin_packs_only_manifest_files_in_sorted_order() {
     assert_eq!(fs::read(&file).unwrap(), first);
 
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(first)).unwrap();
-    assert_eq!(archive.file_names_raw().collect::<Vec<_>>(), [b"plugin.json".as_slice(), b"plugin.wasm".as_slice()]);
+    assert_eq!(
+        archive.file_names_raw().collect::<Vec<_>>(),
+        ["CHANGES.md", "docs/help.md", "en.json", "plugin.json", "plugin.wasm"].map(str::as_bytes)
+    );
     let mut entry = archive.by_name("plugin.wasm").unwrap();
     assert_eq!(entry.last_modified(), Some(zip::DateTime::default()));
     let mut packed = Vec::new();
