@@ -111,7 +111,7 @@ impl Helper {
         self.bundle.entry_if_unchanged(&self.digest).map_err(PluginError::Load)?;
         let entry = self.bundle.entry_path().map_err(|error| PluginError::Load(error.to_string()))?;
         let (entry, bundle, data) = paths(&entry, &self.bundle.dir, &self.data, &self.protected).map_err(load_error)?;
-        let helper = executable().map_err(load_error)?;
+        let helper = executable()?;
         let (socket, child_socket) = UnixStream::pair().map_err(load_error)?;
         let mut command = sandboxed_command(&helper, &bundle, &data);
         let child = command
@@ -151,11 +151,12 @@ fn paths(entry: &Path, bundle: &Path, data: &Path, protected: &[PathBuf]) -> io:
     Ok((entry, bundle, data))
 }
 
-fn executable() -> io::Result<PathBuf> {
-    if let Some(path) = std::env::var_os("CRAFT_PLUGIN_HELPER") {
-        return PathBuf::from(path).canonicalize();
-    }
-    std::env::current_exe()?.with_file_name("craft-plugin-helper").canonicalize()
+fn executable() -> Result<PathBuf, PluginError> {
+    let path = match std::env::var_os("CRAFT_PLUGIN_HELPER") {
+        Some(path) => PathBuf::from(path),
+        None => std::env::current_exe().map_err(load_error)?.with_file_name("craft-plugin-helper"),
+    };
+    path.canonicalize().map_err(|error| PluginError::Load(format!("{}: {error}", path.display())))
 }
 
 #[cfg(target_os = "linux")]

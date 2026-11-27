@@ -123,6 +123,8 @@ fn native_helper_kills_a_hung_call_and_restarts_for_the_next_call() {
         let probe = Probe::start(Duration::from_millis(250));
         let first = probe.pid();
         assert_eq!(probe.command("hang"), Err(PluginError::Trap("the native helper exceeded its time limit".into())));
+        #[cfg(target_os = "linux")]
+        assert!(!Path::new("/proc").join(first.to_string()).exists());
         assert_ne!(probe.pid(), first);
     });
 }
