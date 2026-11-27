@@ -17,6 +17,7 @@ const DOWNLOADS: &str = DOWNLOADS_DIR;
 const ARCHIVE: &str = "craftplugin";
 const REFRESH_EVERY: Duration = Duration::from_secs(30);
 const MAX_TEXT_BYTES: u64 = 256 * 1024;
+const DAMAGED_CACHE: &str = "the plugin catalogue cache is damaged; refresh it";
 
 /// The suite store as the manager sees it: one `Registry` per app over the shared plugin folder, and the signed
 /// catalogue cached under `<suite>/catalogue/`. Every release downloaded is kept at
@@ -144,6 +145,20 @@ impl StoreBackend {
         Ok(index)
     }
 
+    /// Reads the revocations of the verified catalogue cache again, so a mutation sees what any app last
+    /// cached. No cache means no revocations are known; a damaged cache refuses the mutation.
+    fn load_revocations(&mut self) -> Result<(), String> {
+        self.revocations = match self.catalogue.cached() {
+            Ok(index) => index.revocations,
+            Err(MarketError::NoCache) => Vec::new(),
+            Err(_) => return Err(DAMAGED_CACHE.to_string()),
+        };
+        for (_, registry) in &mut self.registries {
+            registry.set_revocations(self.revocations.clone());
+        }
+        Ok(())
+    }
+
     fn registry(&mut self, app: &str) -> Result<&mut Registry, String> {
         self.registries.iter_mut().find(|(id, _)| id == app).map(|(_, r)| r).ok_or_else(|| format!("{app} does not use this plugin store"))
     }
@@ -218,6 +233,7 @@ impl StoreBackend {
     fn fetch_release(&mut self, id: &str) -> Result<PathBuf, String> {
         let eid = eid(id)?;
         let index = self.install_index()?;
+        self.load_revocations()?;
         let row = index.package(&eid).cloned().ok_or_else(|| format!("{id} is not in the catalogue"))?;
         let file = self.package_file(&row).ok_or_else(|| format!("could not read the catalogue entry for {id}"))?;
         let release = self.newest(&file, &index).cloned().ok_or_else(|| format!("{id} has no release for these apps on this computer"))?;
@@ -380,7 +396,10 @@ impl Backend for StoreBackend {
                 self.fetch_release(&id)?;
                 Ok(id)
             }
-            Source::File(path) => self.shared().install(&path).map(|b| b.manifest.id).map_err(|e| e.to_string()),
+            Source::File(path) => {
+                self.load_revocations()?;
+                self.shared().install(&path).map(|b| b.manifest.id).map_err(|e| e.to_string())
+            }
         }
     }
 
@@ -402,6 +421,7 @@ impl Backend for StoreBackend {
 
     fn enable_seen(&mut self, id: &str, app: &str, grants: &[String], full_access: bool, digest: Option<&str>) -> Result<(), String> {
         self.reload();
+        self.load_revocations()?;
         let bundle = self.bundle(id)?;
         let manifest = &bundle.manifest;
         if !manifest.permissions.iter().all(|p| grants.iter().any(|g| g == p.name())) {
@@ -443,6 +463,7 @@ impl Backend for StoreBackend {
         let (version, archive) =
             self.cached_versions(id).into_iter().rfind(|(v, _)| *v < have).ok_or_else(|| "No earlier version downloaded".to_string())?;
         let index = self.install_index()?;
+        self.load_revocations()?;
         let row = index.package(&eid).cloned().ok_or_else(|| format!("{id} is not in the catalogue"))?;
         let file = self.package_file(&row).ok_or_else(|| format!("could not read the catalogue entry for {id}"))?;
         let release = file.releases.iter().find(|r| r.version == version).ok_or_else(|| format!("{id} {version} is no longer in the catalogue"))?;

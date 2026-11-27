@@ -254,9 +254,16 @@ impl<F: Fetch> Catalogue<F> {
     }
 
     /// The last good index, verified again, with the clock ignored: the offline view.
+    /// [`MarketError::NoCache`] only when nothing was ever cached; a damaged cache is another error.
     pub fn cached(&self) -> Result<Index, MarketError> {
-        let snapshot = read_capped(&self.cache_dir.join(SNAPSHOT), MAX_INDEX_BYTES as u64 + MAX_SIGNATURE_BYTES).map_err(|_| MarketError::NoCache)?;
-        let split = snapshot.iter().position(|&c| c == b'\n').ok_or(MarketError::NoCache)?;
+        let snapshot = read_capped(&self.cache_dir.join(SNAPSHOT), MAX_INDEX_BYTES as u64 + MAX_SIGNATURE_BYTES).map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => MarketError::NoCache,
+            _ => MarketError::Io(e),
+        })?;
+        let split = snapshot
+            .iter()
+            .position(|&c| c == b'\n')
+            .ok_or_else(|| MarketError::Io(io::Error::new(io::ErrorKind::InvalidData, "the cached index has no signature line")))?;
         let (sig, rest) = snapshot.split_at(split);
         let bytes = rest.get(1..).unwrap_or_default();
         verify(bytes, sig, &self.keys).map_err(|e| MarketError::Index(SignedIndexError::Signature(e)))?;
