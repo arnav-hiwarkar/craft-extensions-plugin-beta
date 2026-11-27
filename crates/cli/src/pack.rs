@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use craft_plugin::{MANIFEST_FILE, Manifest};
 use craft_plugin_host::{PACKAGE_EXTENSION, PACKAGE_MAX_BYTES, PACKAGE_MAX_ENTRIES};
@@ -26,9 +26,19 @@ pub(crate) fn referenced_files(manifest: &Manifest) -> BTreeSet<&str> {
 
 pub(crate) fn run(directory: &Path) -> Result<()> {
     let dir = directory.canonicalize()?;
-    let (manifest, text) = read_manifest(&dir)?;
+    let (path, _) = pack_to(&dir, |manifest| dir.join(archive_name(manifest)))?;
+    println!("Packed {}", path.display());
+    Ok(())
+}
+
+fn archive_name(manifest: &Manifest) -> String {
+    format!("{}-{}.{PACKAGE_EXTENSION}", manifest.id, manifest.version)
+}
+
+pub(crate) fn pack_to(dir: &Path, target: impl FnOnce(&Manifest) -> PathBuf) -> Result<(PathBuf, Manifest)> {
+    let (manifest, text) = read_manifest(dir)?;
     let mut files = referenced_files(&manifest);
-    let filename = format!("{}-{}.{PACKAGE_EXTENSION}", manifest.id, manifest.version);
+    let filename = archive_name(&manifest);
     if Path::new(&filename).file_name() != Some(OsStr::new(&filename)) || files.contains(filename.as_str()) {
         return Err("the manifest must give the package its own filename inside the plugin directory".into());
     }
@@ -37,8 +47,10 @@ pub(crate) fn run(directory: &Path) -> Result<()> {
         return Err("the package has too many files".into());
     }
 
-    let path = dir.join(filename);
-    let mut output = tempfile::NamedTempFile::new_in(&dir)?;
+    let path = target(&manifest);
+    let parent = path.parent().ok_or("the package needs a folder to be written into")?;
+    std::fs::create_dir_all(parent)?;
+    let mut output = tempfile::NamedTempFile::new_in(parent)?;
     let mut zip = zip::ZipWriter::new(output.as_file_mut());
     let options = SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Stored)
@@ -58,6 +70,5 @@ pub(crate) fn run(directory: &Path) -> Result<()> {
     }
     zip.finish()?;
     output.persist(&path)?;
-    println!("Packed {}", path.display());
-    Ok(())
+    Ok((path, manifest))
 }

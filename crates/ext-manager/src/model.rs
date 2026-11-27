@@ -112,21 +112,33 @@ impl Job {
 pub enum Action {
     SetTab(Tab),
     SetQuery(String),
+    /// Opens Discover showing only the plugin with exactly this id, or a not-in-the-catalogue state; typing a query ends it.
+    Find(String),
     Select(Option<String>),
     Refresh,
     Install(String),
     InstallFile(PathBuf),
     ChooseFile,
     Uninstall(String),
-    Enable { plugin: String, app: Option<String> },
-    Disable { plugin: String, app: Option<String> },
+    Enable {
+        plugin: String,
+        app: Option<String>,
+    },
+    Disable {
+        plugin: String,
+        app: Option<String>,
+    },
     Allow,
     Cancel,
     Update(String),
     UpdateAll,
     Rollback(String),
     OpenSettings(String),
-    Fix { plugin: String, app: Option<String>, fix: Fix },
+    Fix {
+        plugin: String,
+        app: Option<String>,
+        fix: Fix,
+    },
     Finished(Outcome),
 }
 
@@ -196,6 +208,7 @@ pub struct Model {
     scope: Scope,
     tab: Tab,
     query: String,
+    find: Option<String>,
     selected: Option<String>,
     installed: Vec<Plugin>,
     catalogue: CatalogueState,
@@ -221,6 +234,7 @@ impl Model {
             scope,
             tab: Tab::Installed,
             query: String::new(),
+            find: None,
             selected: None,
             installed: Vec::new(),
             catalogue: CatalogueState::Loading,
@@ -240,6 +254,14 @@ impl Model {
     }
     pub fn query(&self) -> &str {
         &self.query
+    }
+    /// The id Discover is narrowed to by [`Action::Find`].
+    pub fn find(&self) -> Option<&str> {
+        self.find.as_deref()
+    }
+    /// Whether [`Action::Find`] is active, the catalogue loaded, and it has no such plugin for this scope.
+    pub fn find_missing(&self) -> bool {
+        self.find.is_some() && self.tab == Tab::Discover && matches!(self.catalogue, CatalogueState::Ready(_)) && self.rows(Tab::Discover).is_empty()
     }
     pub fn selected(&self) -> Option<&str> {
         self.selected.as_deref()
@@ -302,7 +324,10 @@ impl Model {
             Tab::Updates => self.installed.iter().filter(|p| p.update.is_some()).map(|p| self.row(&p.card)).collect(),
             Tab::Problems => Vec::new(),
         };
-        rows.retain(|r| self.matches(&r.card));
+        match (&self.find, tab) {
+            (Some(id), Tab::Discover) => rows.retain(|r| &r.card.id == id),
+            _ => rows.retain(|r| self.matches(&r.card)),
+        }
         rows.sort_by_key(|r| r.card.name.to_lowercase());
         rows
     }
@@ -401,7 +426,7 @@ impl Model {
 
     /// Applies one action and returns what the host must do.
     pub fn apply(&mut self, action: Action) -> Vec<Effect> {
-        if !matches!(action, Action::Finished(_) | Action::SetQuery(_) | Action::SetTab(_) | Action::Select(_)) {
+        if !matches!(action, Action::Finished(_) | Action::SetQuery(_) | Action::Find(_) | Action::SetTab(_) | Action::Select(_)) {
             self.notice = None;
         }
         match action {
@@ -411,6 +436,13 @@ impl Model {
             }
             Action::SetQuery(q) => {
                 self.query = q;
+                self.find = None;
+                Vec::new()
+            }
+            Action::Find(id) => {
+                self.tab = Tab::Discover;
+                self.query.clear();
+                self.find = Some(id);
                 Vec::new()
             }
             Action::Select(id) => {

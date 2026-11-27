@@ -51,6 +51,12 @@ impl Presets {
     pub fn list(&self, plugin: &str, effect: &str, bundled: &[ContributedPreset]) -> Result<Vec<Preset>, PresetError> {
         let mut out: Vec<Preset> =
             bundled.iter().filter(|p| p.effect == effect).map(|p| Preset { name: p.name.clone(), values: p.values.clone(), bundled: true }).collect();
+        out.extend(self.user(plugin, effect)?);
+        Ok(out)
+    }
+
+    /// Only the user's saved presets for `effect`, sorted by name.
+    pub fn user(&self, plugin: &str, effect: &str) -> Result<Vec<Preset>, PresetError> {
         let dir = self.dir(plugin, effect)?;
         let mut names: Vec<String> = match std::fs::read_dir(&dir) {
             Ok(entries) => entries
@@ -61,6 +67,7 @@ impl Presets {
             Err(e) => return Err(PresetError::Io(dir, e)),
         };
         names.sort();
+        let mut out = Vec::new();
         for name in names {
             let values = self.load(plugin, effect, &name)?;
             out.push(Preset { name, values, bundled: false });
@@ -146,6 +153,8 @@ mod tests {
         presets.delete("io.github.alice.glow", "glow", "Warm").unwrap();
         assert!(matches!(presets.load("io.github.alice.glow", "glow", "Warm"), Err(PresetError::NotFound(_))));
         assert_eq!(presets.list("io.github.alice.glow", "glow", &[]).unwrap().len(), 1);
+        let only: Vec<String> = presets.user("io.github.alice.glow", "glow").unwrap().into_iter().map(|p| p.name).collect();
+        assert_eq!(only, ["Bright"]);
     }
 
     #[test]

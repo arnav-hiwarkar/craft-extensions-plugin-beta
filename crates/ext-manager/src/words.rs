@@ -43,6 +43,8 @@ words! {
     EmptyProblems "No problems",
     Permissions "Permissions",
     NoPermissions "Needs no permissions",
+    PermissionsBeforeInstall "Permissions shown before install",
+    NotInCatalogue "Not in the catalogue",
     FullAccess "Full access (native code, no sandbox)",
     Help "Help",
     Changes "What changed",

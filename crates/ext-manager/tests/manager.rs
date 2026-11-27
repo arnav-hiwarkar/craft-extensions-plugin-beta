@@ -267,3 +267,20 @@ fn allow_enables_what_the_sheet_showed_even_after_the_plugin_changed() {
     assert_eq!(*full_access, sheet.full_access);
     assert_eq!(digest.as_deref(), Some("shown"));
 }
+
+#[test]
+fn find_narrows_discover_to_one_id_and_says_when_it_is_missing() {
+    let mut store = FakeBackend { catalogue: Some(vec![grain(), FakeBackend::card("acme.blur", "Blur", "1.0.0")]), ..FakeBackend::default() };
+    let mut model = app_model();
+    model.apply_sync(&mut store, Action::Refresh);
+    model.apply_sync(&mut store, Action::Find("acme.grain".to_string()));
+    assert_eq!(model.tab(), Tab::Discover);
+    assert_eq!(names(&model.rows(Tab::Discover)), vec!["Grain"]);
+    assert!(!model.find_missing());
+    model.apply_sync(&mut store, Action::Find("acme.none".to_string()));
+    assert!(model.rows(Tab::Discover).is_empty());
+    assert!(model.find_missing());
+    model.apply_sync(&mut store, Action::SetQuery(String::new()));
+    assert_eq!(names(&model.rows(Tab::Discover)), vec!["Blur", "Grain"]);
+    assert_eq!(model.find(), None);
+}

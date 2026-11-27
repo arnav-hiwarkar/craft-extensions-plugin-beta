@@ -41,6 +41,8 @@ pub struct Card {
     pub tier: Tier,
     pub summary: String,
     pub permissions: Vec<Permission>,
+    /// Whether `permissions` is the plugin's real list; false for a catalogue row whose release has not been read yet.
+    pub permissions_known: bool,
     pub full_access: bool,
     pub apps: Vec<String>,
     pub revocation: Option<Revocation>,

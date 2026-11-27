@@ -1,13 +1,15 @@
-use craft_ext_core::catalogue::{Index, PackageFile, Severity};
+use craft_ext_core::catalogue::{Index, PackageFile, Release, Severity};
 use craft_ext_core::id::{AppId, ExtensionId};
-use craft_ext_core::signature::{PublicKey, SecretKey, trusted_keys, verify};
-use craft_ext_market::{Catalogue, Curl, DEFAULT_INDEX};
+use craft_ext_core::signature::{PublicKey, SecretKey, verify};
+use craft_ext_market::{Catalogue, Curl, index_url, keys, sha256_hex};
 use craft_ext_store::location::{Os, root_for};
 use craft_ext_store::{Origin, Registry, Source};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 const USAGE: &str = "craft-ext store index keygen --out <file>
+craft-ext store index build --bundles <dir> --out <dir> --key <seed-file> --vendor <login> [--github-id N] [--tier official|verified|community]
 craft-ext store index sign --key <seed-file> [--dir <dist>]
 craft-ext store index verify --pub <hex> [--dir <dist>]
 craft-ext store install <file|id> --app <app> [--suite <dir>] [--index <url>]
@@ -77,6 +79,7 @@ fn dispatch(args: &[&str]) -> Outcome {
     let a = Args::parse(args)?;
     match a.words.as_slice() {
         ["index", "keygen"] => keygen(Path::new(a.need("out")?)),
+        ["index", "build"] => build_index(&a),
         ["index", "sign"] => sign(&dist(&a), Path::new(a.need("key")?)),
         ["index", "verify"] => verify_dist(&dist(&a), a.need("pub")?),
         ["install", what] => install(&a, what),
@@ -140,6 +143,99 @@ fn sign(dist: &Path, key: &Path) -> Outcome {
     Ok(format!("signed serial {} with {}", parsed.serial, key.public().to_hex()))
 }
 
+const THIRTY_DAYS: u64 = 30 * 24 * 60 * 60;
+
+fn civil_date(unix: u64) -> String {
+    let z = (unix / 86_400) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+fn build_index(a: &Args<'_>) -> Outcome {
+    let bundles = Path::new(a.need("bundles")?);
+    let key = Path::new(a.need("key")?);
+    let vendor = a.need("vendor")?;
+    let github_id: u64 = a.opt("github-id").map_or(Ok(0), str::parse).map_err(|_| "--github-id must be a number".to_string())?;
+    let tier = a.opt("tier").unwrap_or("community");
+    let out = Path::new(a.need("out")?);
+    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let out = out.canonicalize().map_err(|e| e.to_string())?;
+    let mut folders: Vec<PathBuf> = std::fs::read_dir(bundles)
+        .map_err(|e| format!("{}: {e}", bundles.display()))?
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| path.join(craft_plugin::MANIFEST_FILE).is_file())
+        .collect();
+    folders.sort();
+    if folders.is_empty() {
+        return Err(format!("{} has no plugin folders", bundles.display()));
+    }
+    let issued = now();
+    let published = civil_date(issued);
+    let mut packages: BTreeMap<String, (serde_json::Value, Vec<Release>)> = BTreeMap::new();
+    for folder in folders {
+        let (archive, manifest) = crate::pack::pack_to(&folder, |m| out.join("packages").join(&m.id).join(format!("{}.craftplugin", m.version)))
+            .map_err(|e| format!("{}: {e}", folder.display()))?;
+        let bytes = std::fs::read(&archive).map_err(|e| e.to_string())?;
+        let sha256 = sha256_hex(&bytes);
+        let url = format!("file://{}", archive.display());
+        let assets: Vec<serde_json::Value> = if manifest.entry.native.is_empty() {
+            vec![serde_json::json!({ "platform": null, "url": url, "sha256": sha256, "size": bytes.len() })]
+        } else {
+            manifest.entry.native.keys().map(|p| serde_json::json!({ "platform": p, "url": url, "sha256": sha256, "size": bytes.len() })).collect()
+        };
+        let release: Release = serde_json::from_value(serde_json::json!({
+            "version": manifest.version, "tag": format!("v{}", manifest.version), "commit": "0", "published": published,
+            "assets": assets, "api": manifest.api, "apps": manifest.apps, "manifest": manifest,
+        }))
+        .map_err(|e| format!("{}: {e}", manifest.id))?;
+        let apps: Vec<String> = if manifest.apps.is_empty() { vec!["effectcraft".into()] } else { manifest.apps.keys().cloned().collect() };
+        let kinds: Vec<&str> =
+            [(manifest.has_wasm(), "effect"), (!manifest.contributes.presets.is_empty(), "preset"), (!manifest.contributes.luts.is_empty(), "lut")]
+                .into_iter()
+                .filter_map(|(on, kind)| on.then_some(kind))
+                .collect();
+        let summary = serde_json::json!({
+            "id": manifest.id, "name": manifest.name,
+            "summary": if manifest.description.is_empty() { &manifest.name } else { &manifest.description },
+            "vendor": vendor, "repo": format!("https://github.com/{vendor}/{}", manifest.id.rsplit('.').next().unwrap_or(&manifest.id)),
+            "kinds": kinds, "apps": apps, "native": !manifest.entry.native.is_empty(),
+            "license": if manifest.license.is_empty() { "MIT" } else { &manifest.license },
+            "latest": manifest.version, "updated": published, "file_sha256": "", "file_size": 0,
+        });
+        packages.entry(manifest.id.clone()).or_insert((summary, Vec::new())).1.push(release);
+    }
+    let mut rows = Vec::new();
+    for (id, (mut summary, releases)) in packages {
+        let ext_id = ExtensionId::new(&id).map_err(|e| format!("{id}: {e}"))?;
+        let latest = releases.iter().map(|r| r.version).max().ok_or("a package has no releases")?;
+        let file = PackageFile { schema: 1, id: ext_id, vendor: vendor.to_string(), releases };
+        let bytes = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
+        std::fs::write(out.join("packages").join(format!("{id}.json")), &bytes).map_err(|e| e.to_string())?;
+        summary["latest"] = serde_json::json!(latest);
+        summary["file_sha256"] = serde_json::json!(sha256_hex(&bytes));
+        summary["file_size"] = serde_json::json!(bytes.len());
+        rows.push(summary);
+    }
+    let count = rows.len();
+    let index = serde_json::json!({
+        "schema": 1, "serial": issued, "issued": issued, "expires": issued + THIRTY_DAYS,
+        "vendors": [{ "login": vendor, "github_id": github_id, "name": vendor, "tier": tier }],
+        "packages": rows, "revocations": [],
+    });
+    let bytes = serde_json::to_vec_pretty(&index).map_err(|e| e.to_string())?;
+    Index::parse_cached(&bytes).map_err(|e| e.to_string())?;
+    std::fs::write(out.join("index.json"), &bytes).map_err(|e| e.to_string())?;
+    sign(&out, key)?;
+    Ok(format!("built {count} packages into {}\nuse CRAFT_PLUGIN_INDEX=file://{}/index.json", out.display(), out.display()))
+}
+
 fn verify_dist(dist: &Path, public: &str) -> Outcome {
     let key = PublicKey::from_hex(public).map_err(|e| e.to_string())?;
     let read = |name: &str| std::fs::read(dist.join(name)).map_err(|e| format!("{name}: {e}"));
@@ -152,9 +248,9 @@ fn verify_dist(dist: &Path, public: &str) -> Outcome {
 fn catalogue(a: &Args<'_>, suite: &Path) -> Catalogue<Curl> {
     let keys = match a.opt("pub").map(PublicKey::from_hex) {
         Some(Ok(key)) => vec![key],
-        _ => trusted_keys(),
+        _ => keys(),
     };
-    Catalogue::new(Curl::default(), a.opt("index").unwrap_or(DEFAULT_INDEX), keys, suite.join("catalogue"))
+    Catalogue::new(Curl::default(), a.opt("index").map_or_else(index_url, str::to_string), keys, suite.join(craft_ext_store::CATALOGUE_DIR))
 }
 
 fn install(a: &Args<'_>, what: &str) -> Outcome {
@@ -243,6 +339,45 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap().replace("\"serial\": 2", "\"serial\": 3");
         std::fs::write(&path, text).unwrap();
         assert!(call(&["index", "verify", "--pub", &public, "--dir", dist.to_str().unwrap()]).is_err());
+    }
+
+    #[test]
+    fn index_build_makes_a_signed_file_catalogue_that_downloads_and_installs() {
+        let dir = TempDir::new().unwrap();
+        let bundles = dir.path().join("bundles");
+        let plugin = bundles.join("glow");
+        std::fs::create_dir_all(&plugin).unwrap();
+        std::fs::write(
+            plugin.join("plugin.json"),
+            r#"{"id":"io.github.alice.glow","name":"Glow","version":"1.0.0","entry":{"wasm":"glow.wasm"},"apps":{"effectcraft":">=0.1"}}"#,
+        )
+        .unwrap();
+        std::fs::write(plugin.join("glow.wasm"), b"\0asm\x01\0\0\0").unwrap();
+        let key = dir.path().join("dev.key");
+        let made = call(&["index", "keygen", "--out", key.to_str().unwrap()]).unwrap();
+        let public = made.split_whitespace().nth(2).unwrap().to_string();
+        let out = dir.path().join("dist");
+        call(&[
+            "index",
+            "build",
+            "--bundles",
+            bundles.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--key",
+            key.to_str().unwrap(),
+            "--vendor",
+            "alice",
+        ])
+        .unwrap();
+        assert!(out.join("packages/io.github.alice.glow/1.0.0.craftplugin").is_file());
+        assert!(call(&["index", "verify", "--pub", &public, "--dir", out.to_str().unwrap()]).unwrap().starts_with("signature ok"));
+        let suite = dir.path().join("suite");
+        let url = format!("file://{}/index.json", out.canonicalize().unwrap().display());
+        let installed =
+            call(&["install", "io.github.alice.glow", "--app", "effectcraft", "--suite", suite.to_str().unwrap(), "--index", &url, "--pub", &public])
+                .unwrap();
+        assert!(installed.starts_with("installed io.github.alice.glow 1.0.0 from the store"), "{installed}");
     }
 
     #[test]
