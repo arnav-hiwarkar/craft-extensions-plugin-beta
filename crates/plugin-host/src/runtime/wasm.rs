@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use craft_plugin::{ABI, Outcome, Pixel, Rect, Rendered};
+use craft_plugin::{ABI, Pixel};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -13,10 +13,14 @@ use wasmtime::{
 
 use sha2::{Digest, Sha256};
 
-use super::native;
+use craft_plugin_helper::wasm_cache;
+use scoped_tls_hkt::scoped_thread_local;
+
+use super::pixels::Pixels;
 use super::serve::{self, HostCx};
 use super::tasks::Slot;
-use crate::plugin::{Io, PluginError, drawn_in};
+use crate::plugin::{Io, PluginError};
+pub(crate) use wasm_cache::{described, keep_described};
 
 const TICK: Duration = Duration::from_millis(50);
 const MEMORY_LIMIT: usize = 3 << 30;
@@ -30,7 +34,6 @@ type FreeFn = TypedFunc<(u32, u32), ()>;
 
 struct State {
     limits: StoreLimits,
-    ctx: usize,
     alloc: Option<AllocFn>,
     deadline: Option<Instant>,
     cancel: Option<Arc<AtomicBool>>,
@@ -68,7 +71,7 @@ pub(crate) struct WasmModule {
 impl WasmModule {
     pub fn load(name: &str, cache: &Path, read: impl FnOnce() -> Result<Vec<u8>, PluginError>) -> Result<WasmModule, PluginError> {
         let engine = engine()?;
-        let module = cached(engine, name, cache, read)?;
+        let module = wasm_cache::load(engine, name, cache, || read().map_err(|error| error.to_string())).map_err(PluginError::Load)?;
         let mut linker = Linker::new(engine);
         linker.func_wrap("craft", "host_call", host_call).map_err(load_error)?;
         Ok(WasmModule { module, linker })
@@ -82,7 +85,7 @@ impl WasmModule {
             .tables(TABLE_LIMIT)
             .table_elements(TABLE_ELEMENT_LIMIT)
             .build();
-        let mut store = Store::new(self.module.engine(), State { limits, ctx: 0, alloc: None, deadline: None, cancel: None });
+        let mut store = Store::new(self.module.engine(), State { limits, alloc: None, deadline: None, cancel: None });
         store.limiter(|state| &mut state.limits);
         store.set_epoch_deadline(ticks(Duration::from_secs(5)));
         let instance = self.linker.instantiate(&mut store, &self.module).map_err(load_error)?;
@@ -145,10 +148,12 @@ impl WasmGuest {
     }
 
     fn run(&mut self, request: &[u8], io: Io, cx: &mut HostCx, deadline: Option<Instant>) -> Result<Vec<u8>, PluginError> {
-        self.store.data_mut().ctx = native::erase(cx);
         self.store.data_mut().deadline = deadline;
-        let reply = self.exchange(request, io);
-        self.store.data_mut().ctx = 0;
+        let mut respond = |request: &[u8], bulk: &[u8]| {
+            let (reply, bulk) = serve::guarded(cx, request, bulk);
+            (reply, bulk, std::mem::take(&mut cx.paused))
+        };
+        let reply = HOST.set(&mut respond, || self.exchange(request, io));
         self.store.data_mut().deadline = None;
         reply.map_err(|e| {
             log::warn!(target: "plugin", "{e:#}");
@@ -157,25 +162,20 @@ impl WasmGuest {
     }
 
     fn exchange(&mut self, request: &[u8], io: Io) -> wasmtime::Result<Vec<u8>> {
-        let (inputs, out_bytes): ([&[Pixel]; 2], usize) = match &io {
-            Io::None => ([&[], &[]], 0),
-            Io::InPlace(pixels) => ([pixels, &[]], 0),
-            Io::Region { input, .. } => ([input, &[]], 0),
-            Io::Render { input, out, .. } => ([input, out], 0),
-            Io::Draw { out, .. } => ([&[], &[]], size_of_val::<[Pixel]>(&**out)),
-            Io::Pass { src, aux, out } => ([src, aux], size_of_val::<[Pixel]>(&**out)),
-        };
-        let [first, second] = inputs.map(bytemuck::cast_slice::<Pixel, u8>);
-        let pixel_bytes = first.len() + second.len() + out_bytes;
+        let mut io = Pixels::from(io);
+        let (inputs, out_bytes) = io.parts(false);
+        let inputs = inputs.map(bytemuck::cast_slice::<Pixel, u8>);
+        let pixel_bytes = inputs.iter().map(|part| part.len()).sum::<usize>() + out_bytes;
         let pixels = self.pixel_buffer(pixel_bytes)?;
         let place = self.memory.data_mut(&mut self.store).get_mut(pixels as usize..).and_then(|tail| tail.get_mut(..pixel_bytes));
-        let place = place.ok_or_else(|| wasmtime::format_err!("the frame does not fit in plugin memory"))?;
-        let (first_place, rest) = place.split_at_mut(first.len());
-        first_place.copy_from_slice(first);
-        let (second_place, out_place) = rest.split_at_mut(second.len());
-        second_place.copy_from_slice(second);
-        if matches!(io, Io::Pass { .. }) {
-            out_place.fill(0);
+        let mut place = place.ok_or_else(|| wasmtime::format_err!("the frame does not fit in plugin memory"))?;
+        for source in inputs {
+            let (dest, rest) = place.split_at_mut(source.len());
+            dest.copy_from_slice(source);
+            place = rest;
+        }
+        if io.clear_target() {
+            place.fill(0);
         }
 
         let request_at = self.alloc.call(&mut self.store, len(request)?)?;
@@ -192,23 +192,12 @@ impl WasmGuest {
         self.memory.read(&self.store, self.out as usize, bytemuck::cast_slice_mut(&mut out))?;
         let reply = reply_bytes(self.memory.data(&self.store), out)?.to_vec();
         self.free.call(&mut self.store, (out[0], out[1]))?;
-        if !succeeded(&reply) {
-            return Ok(reply);
+        if let Some((skip, output)) = io.written(&reply) {
+            let output = bytemuck::cast_slice_mut(output);
+            let from = pixels as usize + skip * size_of::<Pixel>();
+            let rendered = self.memory.data(&self.store).get(from..).and_then(|tail| tail.get(..output.len()));
+            output.copy_from_slice(rendered.ok_or_else(|| wasmtime::format_err!("the frame does not fit in plugin memory"))?);
         }
-
-        let (output, skip, at): (&mut [Pixel], usize, Option<Rect>) = match io {
-            Io::None => return Ok(reply),
-            Io::InPlace(output) => (output, 0, None),
-            Io::Region { output, skip, .. } => (output, skip, None),
-            Io::Render { input, out, at } => (out, input.len(), Some(at)),
-            Io::Draw { out, at } => (out, 0, Some(at)),
-            Io::Pass { src, aux, out } => (out, src.len() + aux.len(), None),
-        };
-        let rows = at.map_or(0..output.len(), |at| drawn_rows(&reply, at));
-        let output: &mut [u8] = bytemuck::cast_slice_mut(&mut output[rows.clone()]);
-        let from = pixels as usize + (skip + rows.start) * size_of::<Pixel>();
-        let rendered = self.memory.data(&self.store).get(from..).and_then(|tail| tail.get(..output.len()));
-        output.copy_from_slice(rendered.ok_or_else(|| wasmtime::format_err!("the frame does not fit in plugin memory"))?);
         Ok(reply)
     }
 
@@ -229,6 +218,10 @@ impl WasmGuest {
     }
 }
 
+type Respond<'a> = dyn FnMut(&[u8], &[u8]) -> (Vec<u8>, serve::Bulk, Duration) + 'a;
+
+scoped_thread_local!(static mut HOST: for<'a> &'a mut Respond<'a>);
+
 fn host_call(mut caller: Caller<'_, State>, _ctx: u32, request: u32, request_len: u32, bulk: u32, bulk_len: u32, out: u32) -> wasmtime::Result<()> {
     let memory = caller.get_export("memory").and_then(Extern::into_memory).ok_or_else(|| wasmtime::format_err!("no memory"))?;
     let slice = |at: u32, len: u32| -> wasmtime::Result<Vec<u8>> {
@@ -238,7 +231,14 @@ fn host_call(mut caller: Caller<'_, State>, _ctx: u32, request: u32, request_len
     let request = slice(request, request_len)?;
     let (reply, bulk_out, paused) = match serve::refuse_oversized(&request, bulk_len as usize) {
         Some((reply, bulk_out)) => (reply, bulk_out, Duration::ZERO),
-        None => native::serve_erased(caller.data().ctx, &request, &slice(bulk, bulk_len)?),
+        None if HOST.is_set() => {
+            let bulk = slice(bulk, bulk_len)?;
+            HOST.with(|respond| respond(&request, &bulk))
+        }
+        None => {
+            let (reply, bulk) = serve::refusal("host calls are only available during a call from the app");
+            (reply, bulk, Duration::ZERO)
+        }
     };
     if !paused.is_zero()
         && let Some(deadline) = caller.data().deadline.and_then(|deadline| deadline.checked_add(paused))
@@ -269,176 +269,6 @@ fn host_call(mut caller: Caller<'_, State>, _ctx: u32, request: u32, request_len
     Ok(())
 }
 
-const KEY_FILE: &str = "key";
-const MAC_LEN: usize = 32;
-const COMPILED_EXTENSION: &str = "cwasm";
-const DESCRIBED_EXTENSION: &str = "described";
-const COMPILED_LIMIT: u64 = 1 << 30;
-const DESCRIBED_LIMIT: u64 = REPLY_LIMIT as u64 + 256;
-
-fn compile(engine: &Engine, wasm: &[u8]) -> Result<Vec<u8>, PluginError> {
-    static POOL: OnceLock<Result<rayon::ThreadPool, String>> = OnceLock::new();
-    let pool = POOL
-        .get_or_init(|| rayon::ThreadPoolBuilder::new().thread_name(|n| format!("craft-plugin-compile-{n}")).build().map_err(|e| e.to_string()))
-        .as_ref()
-        .map_err(|e| PluginError::Load(format!("the plugin compiler did not start: {e}")))?;
-    std::thread::scope(|scope| {
-        let compiling = std::thread::Builder::new()
-            .name("craft-plugin-compile".into())
-            .spawn_scoped(scope, || pool.install(|| engine.precompile_module(wasm)))
-            .map_err(|e| PluginError::Load(format!("the plugin compiler did not start: {e}")))?;
-        compiling.join().map_err(|_| PluginError::Load("the plugin compiler stopped".into()))?.map_err(load_error)
-    })
-}
-
-fn cached(engine: &Engine, name: &str, cache: &Path, read: impl FnOnce() -> Result<Vec<u8>, PluginError>) -> Result<Module, PluginError> {
-    let path = cache.join(format!("{name}.{COMPILED_EXTENSION}"));
-    let key = match install_key(cache) {
-        Ok(key) => key,
-        Err(error) => {
-            log::warn!("{}: the compiled plugin cache is off: {error}", cache.display());
-            return native::fresh_module(engine, &compile(engine, &read()?)?).map_err(load_error);
-        }
-    };
-    if let Some(module) = signed_entry(&key, &path, COMPILED_LIMIT).and_then(|body| native::compiled_module(engine, &body)) {
-        return Ok(module);
-    }
-    let compiled = compile(engine, &read()?)?;
-    let module = native::fresh_module(engine, &compiled).map_err(load_error)?;
-    if let Err(error) = store(&key, &path, &compiled) {
-        log::warn!("{}: the compiled plugin was not cached: {error}", path.display());
-    }
-    Ok(module)
-}
-
-pub(crate) fn described(cache: &Path, record: &str) -> Option<(String, Vec<u8>)> {
-    let body = signed_entry(&install_key(cache).ok()?, &cache.join(format!("{record}.{DESCRIBED_EXTENSION}")), DESCRIBED_LIMIT)?;
-    let split = body.iter().position(|&byte| byte == b'\n')?;
-    Some((String::from_utf8(body[..split].to_vec()).ok()?, body[split + 1..].to_vec()))
-}
-
-pub(crate) fn keep_described(cache: &Path, record: &str, module: &str, reply: &[u8]) {
-    let path = cache.join(format!("{record}.{DESCRIBED_EXTENSION}"));
-    let body = [module.as_bytes(), b"\n", reply].concat();
-    if let Err(error) = install_key(cache).and_then(|key| store(&key, &path, &body)) {
-        log::warn!("{}: the plugin's description was not kept: {error}", path.display());
-    }
-}
-
-fn mac_path(path: &Path) -> std::path::PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(".mac");
-    name.into()
-}
-
-fn signed(key: &[u8; 32], path: &Path, body: &[u8]) -> [u8; 32] {
-    hmac(key, &[path.file_name().unwrap_or_default().as_encoded_bytes(), &[0], body])
-}
-
-fn read_at_most(path: &Path, limit: u64) -> Option<Vec<u8>> {
-    let file = std::fs::File::open(path).ok()?;
-    if file.metadata().ok()?.len() > limit {
-        return None;
-    }
-    let mut body = Vec::new();
-    std::io::Read::read_to_end(&mut std::io::Read::take(file, limit + 1), &mut body).ok()?;
-    (body.len() as u64 <= limit).then_some(body)
-}
-
-fn signed_entry(key: &[u8; 32], path: &Path, limit: u64) -> Option<Vec<u8>> {
-    let mac = read_at_most(&mac_path(path), MAC_LEN as u64)?;
-    let body = read_at_most(path, limit)?;
-    let expected = signed(key, path, &body);
-    let equal = mac.len() == MAC_LEN && mac.iter().zip(expected).fold(0, |differ, (a, b)| differ | (a ^ b)) == 0;
-    equal.then_some(body)
-}
-
-fn store(key: &[u8; 32], path: &Path, body: &[u8]) -> std::io::Result<()> {
-    let part = |path: &Path| {
-        let mut name = path.as_os_str().to_owned();
-        name.push(format!(".{}.part", std::process::id()));
-        std::path::PathBuf::from(name)
-    };
-    let (mac, staged, staged_mac) = (mac_path(path), part(path), part(&mac_path(path)));
-    let stored = std::fs::write(&staged, body)
-        .and_then(|()| std::fs::write(&staged_mac, signed(key, path, body)))
-        .and_then(|()| std::fs::rename(&staged, path))
-        .and_then(|()| std::fs::rename(&staged_mac, &mac));
-    if stored.is_err() {
-        let _ = std::fs::remove_file(&staged);
-        let _ = std::fs::remove_file(&staged_mac);
-    }
-    stored
-}
-
-fn hmac(key: &[u8], message: &[&[u8]]) -> [u8; 32] {
-    let mut padded = [0u8; 64];
-    padded[..key.len()].copy_from_slice(key);
-    let pad = |byte: u8| padded.map(|k| k ^ byte);
-    let inner = message.iter().fold(Sha256::new().chain_update(pad(0x36)), |digest, part| digest.chain_update(part)).finalize();
-    Sha256::new().chain_update(pad(0x5c)).chain_update(inner).finalize().into()
-}
-
-fn install_key(cache: &Path) -> std::io::Result<[u8; 32]> {
-    std::fs::create_dir_all(cache)?;
-    let path = cache.join(KEY_FILE);
-    match read_key(&path) {
-        Ok(key) => return Ok(key),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            log::warn!("{}: replacing an unusable cache key: {error}", path.display());
-            if let Err(error) = std::fs::remove_file(&path)
-                && error.kind() != std::io::ErrorKind::NotFound
-            {
-                return Err(error);
-            }
-        }
-    }
-    publish_key(&path)?;
-    read_key(&path)
-}
-
-fn publish_key(path: &Path) -> std::io::Result<()> {
-    let (mut key, mut tag) = ([0u8; 32], [0u8; 8]);
-    getrandom::fill(&mut key).and_then(|()| getrandom::fill(&mut tag)).map_err(|e| std::io::Error::other(e.to_string()))?;
-    let staged = path.with_extension(format!("{}.{:x}.part", std::process::id(), u64::from_le_bytes(tag)));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let written = options.open(&staged).and_then(|mut file| std::io::Write::write_all(&mut file, &key));
-    let published = written.and_then(|()| match std::fs::hard_link(&staged, path) {
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        linked => linked,
-    });
-    let _ = std::fs::remove_file(&staged);
-    published
-}
-
-fn read_key(path: &Path) -> std::io::Result<[u8; 32]> {
-    #[cfg(unix)]
-    let file = {
-        use rustix::fs::{Mode, OFlags};
-        std::fs::File::from(rustix::fs::open(path, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())?)
-    };
-    #[cfg(not(unix))]
-    let file = std::fs::File::open(path)?;
-    let meta = file.metadata()?;
-    #[cfg(unix)]
-    let private = {
-        use std::os::unix::fs::MetadataExt;
-        meta.uid() == rustix::process::getuid().as_raw() && meta.mode() & 0o077 == 0
-    };
-    #[cfg(not(unix))]
-    let private = true;
-    if !meta.is_file() || !private || meta.len() != 32 {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "the key must be a 32-byte file only its owner can read"));
-    }
-    let mut key = [0u8; 32];
-    std::io::Read::read_exact(&mut &file, &mut key)?;
-    Ok(key)
-}
-
 struct DigestHasher(Sha256);
 
 impl Hasher for DigestHasher {
@@ -466,19 +296,6 @@ fn cache_name(engine: &Engine, bytes: &[u8]) -> String {
     hasher.0.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn drawn_rows(reply: &[u8], at: Rect) -> std::ops::Range<usize> {
-    let rendered = match serde_json::from_slice::<Outcome<Option<Rendered>>>(reply) {
-        Ok(Outcome::Ok(rendered)) => rendered,
-        _ => None,
-    };
-    let drawn = drawn_in(rendered, at);
-    let (width, top) = (at.width() as usize, (drawn.top - at.top) as usize);
-    match drawn.is_empty() {
-        true => 0..0,
-        false => top * width..(top + drawn.height() as usize) * width,
-    }
-}
-
 fn reply_bytes(memory: &[u8], [at, len]: [u32; 2]) -> wasmtime::Result<&[u8]> {
     if len as usize > REPLY_LIMIT {
         wasmtime::bail!(
@@ -487,10 +304,6 @@ fn reply_bytes(memory: &[u8], [at, len]: [u32; 2]) -> wasmtime::Result<&[u8]> {
     }
     let end = (at as usize).checked_add(len as usize);
     end.and_then(|end| memory.get(at as usize..end)).filter(|_| at != 0).ok_or_else(|| wasmtime::format_err!("the plugin returned no reply"))
-}
-
-fn succeeded(reply: &[u8]) -> bool {
-    matches!(serde_json::from_slice::<Outcome<serde::de::IgnoredAny>>(reply), Ok(Outcome::Ok(_)))
 }
 
 fn len(bytes: &[u8]) -> wasmtime::Result<u32> {

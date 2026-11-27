@@ -1,0 +1,154 @@
+#![cfg(any(target_os = "linux", target_os = "macos"))]
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use craft_plugin::{Call, Layout, RenderCx, native_target};
+use craft_plugin_host::{Bundle, Host, Limits, Plugin, PluginError, Rect, Refusal};
+use serde_json::json;
+
+const FIXTURE: &str = "CRAFT_NATIVE_PROBE_CASE";
+const BINARY: &str = env!("CARGO_BIN_EXE_craft-plugin-helper");
+
+struct NoHost;
+
+impl Host for NoHost {}
+
+fn with_helper(case: &str, run: impl FnOnce()) {
+    if std::env::var(FIXTURE).as_deref() == Ok(case) {
+        run();
+        return;
+    }
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", case, "--nocapture"])
+        .env(FIXTURE, case)
+        .env("CRAFT_PLUGIN_HELPER", BINARY)
+        .output()
+        .unwrap();
+    print!("{}", String::from_utf8_lossy(&output.stdout));
+    eprint!("{}", String::from_utf8_lossy(&output.stderr));
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+fn native_probe() -> PathBuf {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/native-probe");
+    let target = fixture.join("target");
+    let success = Command::new(env!("CARGO"))
+        .args(["build", "-p", "native-probe", "--quiet", "--manifest-path"])
+        .arg(fixture.join("Cargo.toml"))
+        .env("CARGO_TARGET_DIR", &target)
+        .status()
+        .unwrap();
+    assert!(success.success());
+    target.join("debug").join(format!("{}native_probe{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX))
+}
+
+struct Probe {
+    plugin: Plugin,
+    root: tempfile::TempDir,
+    data: PathBuf,
+}
+
+impl Probe {
+    fn start(work: Duration) -> Self {
+        let source = native_probe();
+        let root = tempfile::tempdir().unwrap();
+        let bundle = root.path().join("bundle");
+        std::fs::create_dir(&bundle).unwrap();
+        let name = source.file_name().unwrap().to_str().unwrap();
+        std::fs::copy(&source, bundle.join(name)).unwrap();
+        let manifest = json!({
+            "id": "test.native-helper", "name": "Native probe", "version": "1.0.0",
+            "entry": {"native": {native_target(): name}}, "permissions": ["files.write"]
+        });
+        std::fs::write(bundle.join("plugin.json"), manifest.to_string()).unwrap();
+        std::fs::write(bundle.join("amount"), [3]).unwrap();
+        let bundle = Bundle::open(&bundle).unwrap();
+        let data = root.path().join("data");
+        let limits = Limits { interactive: Duration::from_secs(2), work };
+        let protected = root.path().join("state.json");
+        std::fs::write(&protected, b"private").unwrap();
+        let digest = bundle.digest().unwrap();
+        let started = Instant::now();
+        let plugin =
+            Plugin::open_with_protected_paths(&bundle, &digest, bundle.manifest.permissions.clone(), data.clone(), limits, vec![protected]).unwrap();
+        eprintln!("native helper spawn plus describe: {:?}", started.elapsed());
+        Self { plugin, root, data }
+    }
+
+    fn command(&self, command: &str) -> Result<(), PluginError> {
+        self.plugin.call(&Call::Command { command: command.into() }, None, &mut NoHost)
+    }
+
+    fn pid(&self) -> u32 {
+        self.command("pid").unwrap();
+        std::fs::read_to_string(self.data.join("pid")).unwrap().parse().unwrap()
+    }
+
+    fn check_sandbox(&self) {
+        let protected = self.root.path().join("state.json");
+        std::fs::write(self.data.join("target"), protected.to_str().unwrap()).unwrap();
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        std::fs::write(self.data.join("port"), listener.local_addr().unwrap().port().to_string()).unwrap();
+        self.command("sandbox").unwrap();
+        assert_eq!(std::fs::read(self.data.join("access")).unwrap(), [0, 0, 0, 0, 1]);
+        assert_eq!(std::fs::read(self.data.join("inside")).unwrap(), b"inside");
+        assert_eq!(std::fs::read(&protected).unwrap(), b"private");
+        assert!(self.command("proxy").unwrap_err().to_string().contains("that folder belongs to the app"));
+    }
+}
+
+#[test]
+fn native_helper_renders_exact_pixels_and_proxies_host_bulk() {
+    with_helper("native_helper_renders_exact_pixels_and_proxies_host_bulk", || {
+        let probe = Probe::start(Duration::from_secs(2));
+        let original = [0.125, 0.25, 0.5, 1.0];
+        let mut pixels = vec![original; 64 * 64];
+        let cx = RenderCx { size: [64, 64], ..RenderCx::default() };
+        let started = Instant::now();
+        let rect = probe.plugin.render("invert", &cx, &Layout::pointwise(), None, &mut pixels, || NoHost).unwrap();
+        eprintln!("native helper 64x64 render round-trip: {:?}", started.elapsed());
+        assert_eq!(rect, Rect::of_size([64, 64]));
+        assert_eq!(pixels, vec![[0.625, 0.5, 0.25, 1.0]; 64 * 64]);
+        assert_eq!(probe.plugin.cached("probe-rendered").as_deref(), Some(&b"rendered"[..]));
+        assert_ne!(probe.pid(), std::process::id());
+    });
+}
+
+#[test]
+fn native_helper_kills_a_hung_call_and_restarts_for_the_next_call() {
+    with_helper("native_helper_kills_a_hung_call_and_restarts_for_the_next_call", || {
+        let probe = Probe::start(Duration::from_millis(250));
+        let first = probe.pid();
+        assert_eq!(probe.command("hang"), Err(PluginError::Trap("the native helper exceeded its time limit".into())));
+        assert_ne!(probe.pid(), first);
+    });
+}
+
+#[test]
+fn native_helper_quarantines_after_four_crashes() {
+    with_helper("native_helper_quarantines_after_four_crashes", || {
+        let probe = Probe::start(Duration::from_secs(2));
+        let mut pids = BTreeSet::new();
+        for _ in 0..4 {
+            assert!(pids.insert(probe.pid()));
+            assert!(matches!(probe.command("crash"), Err(PluginError::Trap(_))));
+        }
+        assert!(matches!(probe.command("pid"), Err(PluginError::Refused(Refusal::Quarantined(_)))));
+        assert_eq!(probe.plugin.failure().as_deref(), Some("it was turned off because its native helper stopped four times"));
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn native_helper_linux_denies_network_and_writes_outside_data() {
+    with_helper("native_helper_linux_denies_network_and_writes_outside_data", || Probe::start(Duration::from_secs(2)).check_sandbox());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_helper_macos_denies_network_and_writes_outside_data() {
+    with_helper("native_helper_macos_denies_network_and_writes_outside_data", || Probe::start(Duration::from_secs(2)).check_sandbox());
+}

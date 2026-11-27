@@ -17,7 +17,7 @@ use serde::de::DeserializeOwned;
 use crate::host::{Host, Origin};
 use crate::journal::{LogLine, LogPage};
 use crate::kernels::{self, Image, Step};
-use crate::registry::Bundle;
+use crate::registry::{Bundle, Refusal};
 use crate::runtime::{Engine, Staged};
 
 const MIN_BAND_ROWS: usize = 64;
@@ -84,6 +84,8 @@ pub enum PluginError {
     Failed(String),
     #[error("the plugin sent a reply this app does not understand: {0}")]
     Protocol(String),
+    #[error(transparent)]
+    Refused(#[from] Refusal),
     #[error("the render was called off")]
     Cancelled,
 }
@@ -159,11 +161,22 @@ impl Plugin {
     }
 
     pub fn open(bundle: &Bundle, digest: &str, grants: BTreeSet<Permission>, data_dir: PathBuf, limits: Limits) -> Result<Plugin, PluginError> {
-        let engine = Engine::open(bundle, digest, grants, data_dir)?;
+        Self::open_with_protected_paths(bundle, digest, grants, data_dir, limits, Vec::new())
+    }
+
+    pub fn open_with_protected_paths(
+        bundle: &Bundle,
+        digest: &str,
+        grants: BTreeSet<Permission>,
+        data_dir: PathBuf,
+        limits: Limits,
+        protected_paths: Vec<PathBuf>,
+    ) -> Result<Plugin, PluginError> {
+        let engine = Engine::open(bundle, digest, grants, data_dir, protected_paths, limits)?;
         Plugin::described(bundle.manifest.clone(), engine, limits)
     }
 
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "testing", not(target_family = "wasm")))]
     pub fn in_process(
         manifest: Manifest,
         plugin: craft_plugin::Plugin,
@@ -171,7 +184,7 @@ impl Plugin {
         data_dir: PathBuf,
         limits: Limits,
     ) -> Result<Plugin, PluginError> {
-        let engine = Engine::in_process(plugin, &manifest.id, dir, manifest.permissions.clone(), data_dir);
+        let engine = Engine::in_process(plugin, &manifest.id, dir, manifest.permissions.clone(), data_dir, limits);
         Plugin::described(manifest, engine, limits)
     }
 
@@ -352,8 +365,7 @@ impl Plugin {
         let band_rows = match reach {
             _ if separate && layout.maps_input => even_rows,
             Some(_) if ignores => even_rows,
-            Some(reach) if separate && self.engine.copies_pixels() => copied_band_rows(area, height, width, reach, bands, STAGED_BYTES),
-            Some(_) if separate => even_rows,
+            Some(reach) if separate => copied_band_rows(area, height, width, reach, bands, STAGED_BYTES),
             Some(reach) if even_rows.max(reach + 1) + 2 * reach < rows => even_rows.max(reach + 1),
             _ => rows,
         };
@@ -387,7 +399,6 @@ impl Plugin {
             };
             let last = first + held.len() / width;
             let mut host = make_host();
-            let spread = !self.engine.copies_pixels();
             let reply = if !separate {
                 let frame = FrameDesc { width: cx.size[0], height: (last - first) as u32, origin: [0, first as u32], ..Default::default() };
                 let call = Call::Render { effect: effect.into(), cx: cx.clone(), frame };
@@ -396,13 +407,10 @@ impl Plugin {
             } else {
                 let window = Window { size: cx.size, first_row: first as u32, rows: (last - first) as u32 };
                 let origin = [area.left as u32, top as u32];
-                let frame = FrameDesc { width: out_width as u32, height: (written.len() / out_width) as u32, origin, input: Some(window), spread };
+                let frame =
+                    FrameDesc { width: out_width as u32, height: (written.len() / out_width) as u32, origin, input: Some(window), spread: false };
                 let call = Call::Render { effect: effect.into(), cx: cx.clone(), frame };
-                if spread {
-                    let address = |pixels: &[Pixel]| [pixels.as_ptr() as u64, pixels.len() as u64];
-                    let mut table: [Pixel; 3] = bytemuck::cast([address(held), address(&[]), [written.as_mut_ptr() as u64, written.len() as u64]]);
-                    self.exchange(&call, Io::InPlace(&mut table), &mut host, Some(&memo))?
-                } else if ignores {
+                if ignores {
                     self.exchange(&call, Io::Draw { out: written, at: out }, &mut host, Some(&memo))?
                 } else {
                     self.exchange(&call, Io::Render { input: held, out: written, at: out }, &mut host, Some(&memo))?
@@ -579,7 +587,6 @@ impl Plugin {
         memo: &Staged,
     ) -> Result<(), PluginError> {
         let (width, height) = (size[0] as usize, size[1] as usize);
-        let spread = !self.engine.copies_pixels();
         let bands = if pass.reach.is_some() { (height / MIN_BAND_ROWS).clamp(1, rayon::current_num_threads()) } else { 1 };
         let band_rows = height.div_ceil(bands);
         out.par_chunks_mut(band_rows * width).enumerate().try_for_each(|(index, rows)| {
@@ -596,15 +603,9 @@ impl Plugin {
                 src: src_window,
                 aux: aux_window,
                 out: band,
-                spread,
+                spread: false,
             };
-            if spread {
-                let address = |pixels: &[Pixel]| [pixels.as_ptr() as u64, pixels.len() as u64];
-                let mut table: [Pixel; 3] = bytemuck::cast([address(src_held), address(aux_held), [rows.as_mut_ptr() as u64, rows.len() as u64]]);
-                self.exchange::<()>(&call, Io::InPlace(&mut table), &mut make_host(), Some(memo))
-            } else {
-                self.exchange::<()>(&call, Io::Pass { src: src_held, aux: aux_held, out: rows }, &mut make_host(), Some(memo))
-            }
+            self.exchange::<()>(&call, Io::Pass { src: src_held, aux: aux_held, out: rows }, &mut make_host(), Some(memo))
         })
     }
 

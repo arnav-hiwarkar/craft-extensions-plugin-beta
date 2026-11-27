@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
+#[cfg(not(unix))]
+use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -19,7 +21,7 @@ pub(crate) struct Identity {
     pub id: String,
     pub dir: PathBuf,
     pub data_dir: PathBuf,
-    pub app_folders: Vec<PathBuf>,
+    pub protected_paths: Vec<PathBuf>,
     pub grants: BTreeSet<Permission>,
     pub cache: Arc<Cache>,
     pub tasks: Tasks,
@@ -100,8 +102,8 @@ impl Identity {
             (chosen.held.clone(), chosen.folder.clone())
         };
         let opened = match (write, &held, folder) {
-            (true, Some(_), _) => OpenOptions::new().write(true).open(path),
-            (false, Some(_), _) => File::open(path),
+            (true, Some(_), _) => open_file(&user_path(self, Path::new(path)).map_err(FileError::other)?, FileAccess::Write),
+            (false, Some(_), _) => open_file(&user_path(self, Path::new(path)).map_err(FileError::other)?, FileAccess::Read),
             (true, None, Some(folder)) => create_in(&folder, Path::new(path)),
             _ => return Err(FileError::other(format!("{path}: the picked file did not exist when it was picked"))),
         };
@@ -131,6 +133,7 @@ pub(crate) struct HostCx<'a> {
     pub task: Option<Arc<Slot>>,
     pub on_task_thread: bool,
     pub paused: Duration,
+    pub deadline: Option<Instant>,
     pub memo: Option<&'a Staged>,
 }
 
@@ -171,7 +174,16 @@ fn needs_the_app(call: &HostCall) -> bool {
     )
 }
 
-pub(crate) fn serve(cx: &mut HostCx, request: &[u8], bulk: &[u8]) -> (Vec<u8>, Bulk) {
+pub(crate) fn guarded(cx: &mut HostCx, request: &[u8], bulk: &[u8]) -> (Vec<u8>, Bulk) {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    catch_unwind(AssertUnwindSafe(|| serve(cx, request, bulk))).unwrap_or_else(|_| refusal("the app failed to answer"))
+}
+
+pub(crate) fn refusal(why: &str) -> (Vec<u8>, Bulk) {
+    reply(Err(why.into()))
+}
+
+fn serve(cx: &mut HostCx, request: &[u8], bulk: &[u8]) -> (Vec<u8>, Bulk) {
     let call = match serde_json::from_slice::<HostCall>(request) {
         Ok(call) => call,
         Err(e) => return reply(Err(format!("malformed host call: {e}"))),
@@ -183,7 +195,7 @@ pub(crate) fn serve(cx: &mut HostCx, request: &[u8], bulk: &[u8]) -> (Vec<u8>, B
         && needs_the_app(&call)
         && let Some(task) = cx.task.clone()
     {
-        return cx.plugin.tasks.forward(&task, request, bulk).unwrap_or_else(|e| reply(Err(e)));
+        return cx.plugin.tasks.forward(&task, request, bulk, cx.deadline).unwrap_or_else(|e| reply(Err(e)));
     }
     reply(answer(cx, call, bulk))
 }
@@ -279,14 +291,12 @@ fn answer(cx: &mut HostCx, call: HostCall, bulk: &[u8]) -> Result<(Value, Bulk),
             cx.host.placement(&param, time).map(|placement| (json!(placement), Bulk::None)).ok_or(format!("no layer is chosen in {param}"))
         }
         HostCall::ReadFile { root, path, error_kind } => {
-            let read = if root == Root::User && !cx.plugin.grants.contains(&Permission::FilesRead) {
-                cx.plugin.open_picked(&path, false).and_then(|mut file| {
-                    let mut bytes = Vec::new();
-                    file.read_to_end(&mut bytes).map(|_| bytes).map_err(|e| FileError::of(&path, &e))
-                })
+            let file = if root == Root::User && !cx.plugin.grants.contains(&Permission::FilesRead) {
+                cx.plugin.open_picked(&path, false)
             } else {
-                resolve(cx.plugin, root, &path).and_then(|at| std::fs::read(at).map_err(|e| FileError::of(&path, &e)))
+                resolve(cx.plugin, root, &path).and_then(|at| open_file(&at, FileAccess::Read).map_err(|e| FileError::of(&path, &e)))
             };
+            let read = file.and_then(|file| read_file(file, cx.deadline.is_some()).map_err(|e| FileError::of(&path, &e)));
             match read {
                 Ok(bytes) => Ok((Value::Null, Bulk::Bytes(bytes))),
                 Err(failed) if error_kind == Some(true) => plain(json!(craft_plugin::ReadFailed { failed })),
@@ -299,13 +309,14 @@ fn answer(cx: &mut HostCx, call: HostCall, bulk: &[u8]) -> Result<(Value, Bulk),
             plain(Value::Null)
         }
         HostCall::WriteFile { root, path } => {
-            std::fs::write(resolve(cx.plugin, root, &path)?, bulk).map_err(|e| format!("{path}: {e}"))?;
+            let at = resolve(cx.plugin, root, &path)?;
+            let mut file = open_file(&at, FileAccess::Create).map_err(|e| format!("{path}: {e}"))?;
+            file.set_len(0).and_then(|()| file.write_all(bulk)).map_err(|e| format!("{path}: {e}"))?;
             plain(Value::Null)
         }
         HostCall::ListFiles { root, path } => {
             let dir = resolve(cx.plugin, root, &path)?;
-            let mut names: Vec<String> =
-                std::fs::read_dir(dir).map_err(|e| format!("{path}: {e}"))?.filter_map(|entry| entry.ok()?.file_name().into_string().ok()).collect();
+            let mut names = list_files(&dir).map_err(|e| format!("{path}: {e}"))?;
             names.sort();
             plain(json!(names))
         }
@@ -402,11 +413,13 @@ fn user_path(plugin: &Identity, path: &Path) -> Result<PathBuf, String> {
     }
     let existing = path.ancestors().find(|ancestor| ancestor.symlink_metadata().is_ok()).ok_or("no part of that path exists")?;
     let real = existing.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
-    let owned = plugin.app_folders.iter().any(|folder| real.starts_with(folder.canonicalize().as_deref().unwrap_or(folder)));
+    let real = real.join(path.strip_prefix(existing).map_err(|e| e.to_string())?);
+    let owned =
+        plugin.protected_paths.iter().any(|folder| path.starts_with(folder) || real.starts_with(folder.canonicalize().as_deref().unwrap_or(folder)));
     if owned {
         return Err("that folder belongs to the app".into());
     }
-    Ok(path.to_path_buf())
+    Ok(real)
 }
 
 fn resolve(plugin: &Identity, root: Root, path: &str) -> Result<PathBuf, FileError> {
@@ -432,6 +445,95 @@ fn resolve(plugin: &Identity, root: Root, path: &str) -> Result<PathBuf, FileErr
     anchor.starts_with(&base).then_some(joined).ok_or(FileError::other(format!("`{path}` leaves the plugin's folder")))
 }
 
+#[cfg(unix)]
+fn open_path(path: &Path, flags: rustix::fs::OFlags, mode: rustix::fs::Mode) -> std::io::Result<File> {
+    use rustix::fs::{Mode, OFlags, open, openat};
+    let mut parts = path.components().peekable();
+    let root = parts.next().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let protect = OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let directory = OFlags::RDONLY | OFlags::DIRECTORY | protect;
+    let mut dir = open(root.as_os_str(), directory, Mode::empty())?;
+    while let Some(part) = parts.next() {
+        if parts.peek().is_none() {
+            return Ok(File::from(openat(&dir, part.as_os_str(), flags | protect, mode)?));
+        }
+        dir = openat(&dir, part.as_os_str(), directory, Mode::empty())?;
+    }
+    Ok(File::from(dir))
+}
+
+#[derive(Clone, Copy)]
+enum FileAccess {
+    Read,
+    Write,
+    Create,
+}
+
+#[cfg(unix)]
+fn open_file(path: &Path, mode: FileAccess) -> std::io::Result<File> {
+    use rustix::fs::{Mode, OFlags};
+    let (access, mode) = match mode {
+        FileAccess::Read => (OFlags::RDONLY, Mode::empty()),
+        FileAccess::Write => (OFlags::WRONLY, Mode::empty()),
+        FileAccess::Create => (OFlags::WRONLY | OFlags::CREATE, Mode::from_raw_mode(0o666)),
+    };
+    let file = open_path(path, access | OFlags::NONBLOCK, mode)?;
+    regular(&file)?;
+    Ok(file)
+}
+
+#[cfg(not(unix))]
+fn open_file(path: &Path, mode: FileAccess) -> std::io::Result<File> {
+    let file = OpenOptions::new()
+        .read(matches!(mode, FileAccess::Read))
+        .write(matches!(mode, FileAccess::Write | FileAccess::Create))
+        .create(matches!(mode, FileAccess::Create))
+        .open(path)?;
+    regular(&file)?;
+    Ok(file)
+}
+
+fn regular(file: &File) -> std::io::Result<()> {
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("the path is not a regular file"));
+    }
+    Ok(())
+}
+
+fn read_file(file: File, from_helper: bool) -> std::io::Result<Vec<u8>> {
+    regular(&file)?;
+    let mut bytes = Vec::new();
+    if from_helper {
+        const LIMIT: u64 = 64 << 20;
+        file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > LIMIT {
+            return Err(std::io::Error::other("the helper can read at most 64 MiB per file"));
+        }
+    } else {
+        (&file).read_to_end(&mut bytes)?;
+    }
+    Ok(bytes)
+}
+
+#[cfg(unix)]
+fn list_files(path: &Path) -> std::io::Result<Vec<String>> {
+    use rustix::fs::{Dir, Mode, OFlags};
+    let file = open_path(path, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty())?;
+    let entries = Dir::read_from(file)?;
+    Ok(entries
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let name = entry.file_name().to_str().ok()?;
+            (!matches!(name, "." | "..")).then(|| name.to_string())
+        })
+        .collect())
+}
+
+#[cfg(not(unix))]
+fn list_files(path: &Path) -> std::io::Result<Vec<String>> {
+    Ok(std::fs::read_dir(path)?.filter_map(|entry| entry.ok()?.file_name().into_string().ok()).collect())
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use std::sync::mpsc::channel;
@@ -447,7 +549,7 @@ mod tests {
             id: "test.serve".into(),
             dir: dir.to_path_buf(),
             data_dir: dir.join("data"),
-            app_folders: vec![dir.join("app")],
+            protected_paths: vec![dir.join("app")],
             grants: Default::default(),
             cache: Arc::new(Cache::new(BUDGET)),
             tasks: Default::default(),

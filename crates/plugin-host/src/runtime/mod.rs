@@ -1,5 +1,7 @@
 mod gate;
-mod native;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod helper;
+mod pixels;
 mod serve;
 mod tasks;
 mod wasm;
@@ -12,7 +14,8 @@ use std::time::Duration;
 use craft_plugin::{Call, Outcome, Permission, RunMode, TaskState};
 use serde_json::Value;
 
-use self::native::NativeGuest;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use self::helper::Helper;
 use self::serve::{HostCx, Identity};
 use self::tasks::{PROJECT_CLOSED, Project, Slot, Tasks};
 use self::wasm::{WasmGuest, WasmModule};
@@ -20,14 +23,13 @@ pub(crate) use crate::cache::Staged;
 use crate::cache::{BUDGET, Cache};
 use crate::host::{Host, Origin};
 use crate::images::{IMAGE_BUDGET, Images, PluginImage};
-use crate::plugin::{Instance, Io, PluginError, Scope};
+use crate::plugin::{Instance, Io, Limits, PluginError, Scope};
 use crate::registry::Bundle;
 
 const COMPILED_DIR: &str = ".compiled";
 
-fn app_folders(data_dir: &Path) -> Vec<PathBuf> {
-    let shared = data_dir.parent().unwrap_or(data_dir);
-    std::iter::once(shared).chain(crate::registry::install_root(shared)).map(Path::to_path_buf).collect()
+fn compile_cache(data_dir: &Path) -> PathBuf {
+    data_dir.parent().unwrap_or(data_dir).join(COMPILED_DIR)
 }
 
 struct LazyModule {
@@ -72,38 +74,75 @@ impl LazyModule {
 }
 
 enum Kind {
-    Wasm { module: Box<LazyModule>, main: Mutex<Option<Box<WasmGuest>>>, tool: Mutex<Option<Box<WasmGuest>>>, pool: Mutex<Vec<WasmGuest>> },
-    Native(NativeGuest),
+    Wasm {
+        module: Box<LazyModule>,
+        main: Mutex<Option<Box<WasmGuest>>>,
+        tool: Mutex<Option<Box<WasmGuest>>>,
+        pool: Mutex<Vec<WasmGuest>>,
+    },
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    Helper(Box<Helper>),
+    #[cfg(feature = "testing")]
+    Static(Box<craft_plugin::Plugin>),
 }
 
 pub(crate) struct Engine {
     identity: Identity,
     kind: Kind,
+    work_budget: Duration,
 }
 
 impl Engine {
-    pub fn open(bundle: &Bundle, digest: &str, grants: BTreeSet<Permission>, data_dir: PathBuf) -> Result<Arc<Engine>, PluginError> {
-        let entry = bundle.entry_path().map_err(|e| PluginError::Load(e.to_string()))?;
+    pub fn open(
+        bundle: &Bundle,
+        digest: &str,
+        grants: BTreeSet<Permission>,
+        data_dir: PathBuf,
+        protected_paths: Vec<PathBuf>,
+        limits: Limits,
+    ) -> Result<Arc<Engine>, PluginError> {
         let kind = if bundle.mode == RunMode::Sandboxed {
-            let (record, cache) = (wasm::name_of(digest.as_bytes())?, data_dir.parent().unwrap_or(&data_dir).join(COMPILED_DIR));
+            let (record, cache) = (wasm::name_of(digest.as_bytes())?, compile_cache(&data_dir));
             let kept = wasm::described(&cache, &record);
             let module = LazyModule { bundle: bundle.clone(), digest: digest.to_string(), record, cache, kept, module: OnceLock::new() };
             Kind::Wasm { module: Box::new(module), main: Mutex::new(None), tool: Mutex::new(None), pool: Mutex::new(Vec::new()) }
         } else {
-            Kind::Native(NativeGuest::load(&entry)?)
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            {
+                Kind::Helper(Box::new(Helper::new(bundle, digest, &data_dir, &protected_paths)))
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            return Err(PluginError::Load("native helpers are available on Linux and macOS".into()));
         };
-        Ok(Engine::with(kind, &bundle.manifest.id, bundle.dir.clone(), grants, data_dir))
+        Ok(Engine::with(kind, &bundle.manifest.id, bundle.dir.clone(), grants, data_dir, protected_paths, limits.work))
     }
 
-    pub fn in_process(plugin: craft_plugin::Plugin, id: &str, dir: PathBuf, grants: BTreeSet<Permission>, data_dir: PathBuf) -> Arc<Engine> {
-        Engine::with(Kind::Native(NativeGuest::in_process(plugin)), id, dir, grants, data_dir)
+    #[cfg(feature = "testing")]
+    pub fn in_process(
+        plugin: craft_plugin::Plugin,
+        id: &str,
+        dir: PathBuf,
+        grants: BTreeSet<Permission>,
+        data_dir: PathBuf,
+        limits: Limits,
+    ) -> Arc<Engine> {
+        Engine::with(Kind::Static(Box::new(plugin)), id, dir, grants, data_dir, Vec::new(), limits.work)
     }
 
-    fn with(kind: Kind, id: &str, dir: PathBuf, grants: BTreeSet<Permission>, data_dir: PathBuf) -> Arc<Engine> {
+    fn with(
+        kind: Kind,
+        id: &str,
+        dir: PathBuf,
+        grants: BTreeSet<Permission>,
+        data_dir: PathBuf,
+        mut protected_paths: Vec<PathBuf>,
+        work_budget: Duration,
+    ) -> Arc<Engine> {
+        protected_paths.extend([dir.clone(), data_dir.clone(), compile_cache(&data_dir)]);
         let identity = Identity {
             id: id.into(),
             dir,
-            app_folders: app_folders(&data_dir),
+            protected_paths,
             data_dir,
             grants,
             cache: Arc::new(Cache::new(BUDGET)),
@@ -112,7 +151,7 @@ impl Engine {
             images: Images::new(IMAGE_BUDGET),
             journal: Default::default(),
         };
-        Arc::new(Engine { identity, kind })
+        Arc::new(Engine { identity, kind, work_budget })
     }
 
     pub fn journal(&self) -> &crate::journal::Journal {
@@ -126,28 +165,30 @@ impl Engine {
     pub fn module_digest(&self) -> Option<&str> {
         match &self.kind {
             Kind::Wasm { module, .. } => module.name(),
-            Kind::Native(_) => None,
+            _ => None,
         }
     }
 
     pub fn started(&self) -> bool {
         match &self.kind {
             Kind::Wasm { module, .. } => matches!(module.module.get(), Some(Ok(_))),
-            Kind::Native(_) => true,
+            _ => true,
         }
     }
 
     pub fn failure(&self) -> Option<String> {
         match &self.kind {
             Kind::Wasm { module, .. } => module.module.get()?.as_ref().err().map(ToString::to_string),
-            Kind::Native(_) => None,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Kind::Helper(helper) => helper.failure(),
+            _ => None,
         }
     }
 
     pub fn described(&self) -> Option<Vec<u8>> {
         match &self.kind {
             Kind::Wasm { module, .. } => module.kept.as_ref().map(|(_, reply)| reply.clone()),
-            Kind::Native(_) => None,
+            _ => None,
         }
     }
 
@@ -184,10 +225,6 @@ impl Engine {
         self.identity.cache.generation()
     }
 
-    pub fn copies_pixels(&self) -> bool {
-        matches!(self.kind, Kind::Wasm { .. })
-    }
-
     pub fn call(
         self: &Arc<Self>,
         request: &[u8],
@@ -197,16 +234,25 @@ impl Engine {
         budget: Duration,
         Scope { cancel, memo }: Scope,
     ) -> Result<Vec<u8>, PluginError> {
-        let mut cx = HostCx { host, plugin: &self.identity, engine: self, origin, task: None, on_task_thread: false, paused: Duration::ZERO, memo };
+        let mut cx = HostCx {
+            host,
+            plugin: &self.identity,
+            engine: self,
+            origin,
+            task: None,
+            on_task_thread: false,
+            paused: Duration::ZERO,
+            deadline: None,
+            memo,
+        };
         match &self.kind {
-            Kind::Native(guest) => match io {
-                Io::None => Ok(guest.call(request, None, &mut cx)),
-                Io::InPlace(pixels) => Ok(guest.call(request, Some(pixels), &mut cx)),
-                Io::Region { input, output, skip } => Ok(guest.render_band(request, input, output, skip, &mut cx)),
-                Io::Render { .. } | Io::Draw { .. } | Io::Pass { .. } => {
-                    Err(PluginError::Protocol("native plugins read their images through their addresses".into()))
-                }
-            },
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Kind::Helper(helper) => {
+                let cancelled = || cancel.as_ref().is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Relaxed));
+                helper.call(request, io, &mut cx, budget, cancel.as_ref().map(|_| &cancelled as &dyn Fn() -> bool))
+            }
+            #[cfg(feature = "testing")]
+            Kind::Static(plugin) => Ok(test_guest(plugin, request, io, &mut cx)),
             Kind::Wasm { module, main, tool, .. } if instance != Instance::Pooled => {
                 let kept = if instance == Instance::Tool { tool } else { main };
                 let mut slot = kept.lock().map_err(|_| PluginError::Trap("an earlier call panicked".into()))?;
@@ -271,10 +317,16 @@ impl Engine {
             task: Some(slot.clone()),
             on_task_thread: true,
             paused: Duration::ZERO,
+            deadline: None,
             memo: None,
         };
         let reply = match &self.kind {
-            Kind::Native(guest) => guest.call(request, None, &mut cx),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Kind::Helper(helper) => helper
+                .call(request, Io::None, &mut cx, self.work_budget, Some(&|| slot.overdue() || slot.project_closed()))
+                .map_err(|e| e.to_string())?,
+            #[cfg(feature = "testing")]
+            Kind::Static(plugin) => test_guest(plugin, request, Io::None, &mut cx),
             Kind::Wasm { module, .. } => {
                 module.instantiate().and_then(|mut guest| guest.run_task(request, &mut cx, slot.clone())).map_err(|e| e.to_string())?
             }
@@ -303,6 +355,9 @@ impl Engine {
         let queue = self.identity.tasks.take_queue();
         let served = queue.len();
         for forwarded in queue {
+            if forwarded.deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
+                continue;
+            }
             if forwarded.task.project_closed() {
                 let _ =
                     forwarded.reply.send((serde_json::to_vec(&Outcome::<Value>::Err(PROJECT_CLOSED.into())).unwrap_or_default(), serve::Bulk::None));
@@ -316,9 +371,10 @@ impl Engine {
                 task: Some(forwarded.task.clone()),
                 on_task_thread: false,
                 paused: Duration::ZERO,
+                deadline: None,
                 memo: None,
             };
-            let answer = native::guarded(&mut cx, &forwarded.request, &forwarded.bulk);
+            let answer = serve::guarded(&mut cx, &forwarded.request, &forwarded.bulk);
             let _ = forwarded.reply.send(answer);
         }
         self.identity.tasks.cancel_orphans();
@@ -328,3 +384,20 @@ impl Engine {
 
 struct Detached;
 impl Host for Detached {}
+
+#[cfg(feature = "testing")]
+fn test_guest(plugin: &craft_plugin::Plugin, request: &[u8], io: Io<'_>, cx: &mut HostCx<'_>) -> Vec<u8> {
+    let mut io = pixels::Pixels::from(io);
+    let mut pixels = io.parts(true).0.concat();
+    let mut respond = |request: &[u8], bulk: &[u8]| {
+        let (reply, bulk) = serve::guarded(cx, request, bulk);
+        (reply, bulk.bytes().to_vec())
+    };
+    let reply = craft_plugin_helper::testing::dispatch(plugin, request, &mut pixels, &mut respond);
+    if let Some((skip, out)) = io.written(&reply)
+        && let Some(returned) = pixels.get(skip..skip + out.len())
+    {
+        out.copy_from_slice(returned);
+    }
+    reply
+}
