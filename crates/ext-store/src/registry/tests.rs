@@ -160,3 +160,19 @@ fn protected_paths_cover_consents_generation_and_every_bundle_including_later_on
     let protected = single.protected_paths(GLOW);
     assert!(protected.contains(&legacy.path().join("state.json")));
 }
+
+#[test]
+fn revocations_fail_closed_when_the_id_or_version_cannot_be_read() {
+    let suite = TempDir::new().unwrap();
+    let (mut ec, _) = apps(suite.path());
+    ec.set_revocations(vec![revocation(Severity::BlockNew)]);
+    let loose = bundle("build-7", &[]);
+    assert!(matches!(ec.install(loose.path()), Err(BundleError::Refused(_, Refusal::Revoked(Severity::BlockNew)))));
+
+    ec.set_revocations(Vec::new());
+    let odd = bundle("1.0.0", &[]);
+    let manifest = serde_json::json!({"id": "io.github.alice.glow-", "name": "Glow", "version": "1.0.0", "entry": {"wasm": "glow.wasm"}});
+    std::fs::write(odd.path().join(MANIFEST_FILE), manifest.to_string()).unwrap();
+    assert!(Manifest::parse(&manifest.to_string()).is_ok());
+    assert!(matches!(ec.install(odd.path()), Err(BundleError::Refused(_, Refusal::Unchecked(_)))));
+}

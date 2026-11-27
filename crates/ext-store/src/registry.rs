@@ -84,6 +84,8 @@ pub enum Refusal {
     Changed(String),
     #[error("{}", revoked_text(*.0))]
     Revoked(Severity),
+    #[error("its id `{0}` cannot be checked against the store's withdrawals")]
+    Unchecked(String),
 }
 
 fn revoked_text(severity: Severity) -> &'static str {
@@ -335,13 +337,24 @@ impl Registry {
         self.revocation_with(manifest, &self.origin(&manifest.id).unwrap_or_else(Origin::file))
     }
 
+    /// A version that does not parse matches every version range.
     fn revocation_with(&self, manifest: &Manifest, origin: &Origin) -> Option<&Revocation> {
         let id = ExtensionId::new(&manifest.id).ok()?;
-        let version = Version::parse(&manifest.version).ok()?;
-        strongest(&self.revocations, &id, version, origin.archive_sha256.as_deref(), origin.vendor.as_deref())
+        let (sha, vendor) = (origin.archive_sha256.as_deref(), origin.vendor.as_deref());
+        match Version::parse(&manifest.version) {
+            Ok(version) => strongest(&self.revocations, &id, version, sha, vendor),
+            Err(_) => self
+                .revocations
+                .iter()
+                .filter(|r| Revocation { versions: None, ..(*r).clone() }.matches(&id, Version::new(0, 0, 0), sha, vendor))
+                .max_by_key(|r| r.severity),
+        }
     }
 
     fn refuse_revoked(&self, manifest: &Manifest, origin: &Origin, from: Severity) -> Result<(), Refusal> {
+        if ExtensionId::new(&manifest.id).is_err() {
+            return Err(Refusal::Unchecked(manifest.id.clone()));
+        }
         match self.revocation_with(manifest, origin) {
             Some(r) if r.severity >= from => Err(Refusal::Revoked(r.severity)),
             _ => Ok(()),
