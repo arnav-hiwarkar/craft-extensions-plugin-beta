@@ -291,10 +291,12 @@ impl Registry {
         Ok(())
     }
 
-    /// Files and folders a plugin with this id must never read or write: the consents of every app,
-    /// the generation counter, origin records, staging folders, every bundle (its own included) and
-    /// every other plugin's data folder. Its own data folder is the only writable place in the store.
-    pub fn protected_paths(&self, id: &str) -> Vec<PathBuf> {
+    /// Files and folders a plugin must never reach as user files: the consents of every app, the
+    /// generation counter and the whole plugins folder, which holds every bundle, origin record,
+    /// staging folder and data folder, including ones created later. A plugin reaches its own data
+    /// folder only through its data root, and a sandbox lets it through by skipping the protected
+    /// folders that contain that data folder.
+    pub fn protected_paths(&self, _id: &str) -> Vec<PathBuf> {
         let mut paths = match &self.apps {
             Some(apps) => vec![apps.clone()],
             None => [STATE_FILE, STATE_LOCK, RUNS_DIR].iter().map(|name| self.state.join(name)).collect(),
@@ -302,17 +304,10 @@ impl Registry {
         paths.push(self.generation.clone());
         paths.push(self.generation.with_extension("lock"));
         paths.push(self.generation.with_extension("new"));
-        paths.push(self.root.join(ORIGINS_DIR));
         if self.apps.is_none() {
             paths.push(self.state.join(format!("{STATE_FILE}.new")));
         }
-        let children = |dir: &Path| -> Vec<PathBuf> {
-            std::fs::read_dir(dir).map(|entries| entries.filter_map(|e| Some(e.ok()?.path())).collect()).unwrap_or_default()
-        };
-        let data = self.root.join(DATA_DIR);
-        paths.extend(children(&self.root).into_iter().filter(|path| path != &data));
-        paths.extend(children(&data).into_iter().filter(|path| path.file_name().is_none_or(|name| name != id)));
-        paths.push(data.join(".compiled"));
+        paths.push(self.root.clone());
         paths.sort();
         paths.dedup();
         paths

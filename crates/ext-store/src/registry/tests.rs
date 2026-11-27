@@ -140,18 +140,16 @@ fn a_store_install_records_its_archive_digest_and_cannot_be_replaced_by_a_file()
 }
 
 #[test]
-fn protected_paths_cover_consents_generation_and_every_bundle_but_not_the_plugins_own_data() {
+fn protected_paths_cover_consents_generation_and_every_bundle_including_later_ones() {
     let suite = TempDir::new().unwrap();
     let (mut ec, _) = apps(suite.path());
     let installed = ec.install(bundle("1.0.0", &[]).path()).unwrap();
     ec.approve(&installed).unwrap();
-    std::fs::create_dir_all(ec.data_dir(GLOW)).unwrap();
-    std::fs::create_dir_all(ec.data_dir("io.github.bob.other")).unwrap();
     let protected = ec.protected_paths(GLOW);
-    for must in [suite.path().join("apps"), suite.path().join("generation"), installed.dir.clone(), ec.data_dir("io.github.bob.other")] {
-        assert!(protected.contains(&must), "{must:?} in {protected:?}");
+    let later = ec.root().join(".installing-io.github.bob.other");
+    for must in [suite.path().join("apps"), suite.path().join("generation"), installed.dir.clone(), ec.data_dir("io.github.bob.other"), later] {
+        assert!(protected.iter().any(|p| must.starts_with(p)), "{must:?} under {protected:?}");
     }
-    assert!(!protected.iter().any(|p| ec.data_dir(GLOW).starts_with(p)), "{protected:?}");
 
     let legacy = TempDir::new().unwrap();
     let single = Registry::open(legacy.path());

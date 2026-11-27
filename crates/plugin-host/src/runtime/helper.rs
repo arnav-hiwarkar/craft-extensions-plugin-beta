@@ -145,6 +145,9 @@ fn paths(entry: &Path, bundle: &Path, data: &Path, protected: &[PathBuf]) -> io:
     }
     for protected in protected {
         let protected = serve::canonical_target(protected)?;
+        if data != protected && data.starts_with(&protected) {
+            continue;
+        }
         let overlaps = |path: &Path| path.starts_with(&protected) || protected.starts_with(path);
         if overlaps(&data) || (protected != bundle && overlaps(&bundle)) {
             return Err(wire::invalid("the native helper's folders overlap a protected app path"));
