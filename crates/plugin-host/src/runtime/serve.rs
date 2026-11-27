@@ -208,8 +208,10 @@ fn memo_get(cx: &HostCx, key: &str) -> Option<Arc<[u8]>> {
 }
 
 pub(crate) fn refuse_oversized(request: &[u8], bulk: usize) -> Option<(Vec<u8>, Bulk)> {
-    let call = serde_json::from_slice::<HostCall>(request).ok()?;
-    oversized(&call, bulk).map(|refused| reply(Err(refused)))
+    match serde_json::from_slice::<HostCall>(request) {
+        Ok(call) => oversized(&call, bulk).map(|refused| refusal(&refused)),
+        Err(error) => Some(refusal(&format!("malformed host call: {error}"))),
+    }
 }
 
 fn oversized(call: &HostCall, bulk: usize) -> Option<String> {

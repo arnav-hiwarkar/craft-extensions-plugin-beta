@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 
 use super::pixels::Pixels;
 use super::serve::{self, HostCx};
+use crate::cache::BUDGET;
 use crate::plugin::{Io, PluginError};
 use crate::registry::{Bundle, Refusal};
 
@@ -250,22 +251,31 @@ impl Process {
                     receive_pixels(&mut socket, result, pixels.written(&reply)).map_err(call_error)?;
                     return Ok(reply);
                 }
-                Kind::HostCall if header.bulk <= wire::HOST_BULK_LIMIT => {
-                    let request = wire::read_bytes(&mut socket, header.json).map_err(call_error)?;
-                    let bulk = wire::read_bytes(&mut socket, header.bulk).map_err(call_error)?;
-                    helper.waiting_for_task_host(cx.on_task_thread);
-                    cx.deadline = Some(socket.deadline);
-                    let (reply, bulk) = serve::guarded(cx, &request, &bulk);
-                    helper.waiting_for_task_host(false);
-                    socket.deadline = socket
-                        .deadline
-                        .checked_add(std::mem::take(&mut cx.paused))
-                        .ok_or_else(|| call_error(wire::invalid("invalid helper deadline")))?;
-                    wire::write_message(&mut socket, Kind::HostReply, &reply, &[bulk.bytes()]).map_err(call_error)?;
-                }
+                Kind::HostCall if header.bulk <= BUDGET => Self::answer_host(&mut socket, header, cx, helper).map_err(call_error)?,
                 _ => return Err(call_error(wire::invalid("unexpected reply from the native helper"))),
             }
         }
+    }
+
+    fn answer_host(socket: &mut Timed<'_>, header: wire::Header, cx: &mut HostCx<'_>, helper: &Helper) -> io::Result<()> {
+        let request = wire::read_bytes(&mut *socket, header.json)?;
+        let (reply, bulk) = match serve::refuse_oversized(&request, header.bulk) {
+            Some(refusal) => {
+                discard(socket, header.bulk)?;
+                refusal
+            }
+            None => {
+                let bulk = wire::read_bytes(&mut *socket, header.bulk)?;
+                helper.waiting_for_task_host(cx.on_task_thread);
+                cx.deadline = Some(socket.deadline);
+                let answer = serve::guarded(cx, &request, &bulk);
+                helper.waiting_for_task_host(false);
+                socket.deadline =
+                    socket.deadline.checked_add(std::mem::take(&mut cx.paused)).ok_or_else(|| wire::invalid("invalid helper deadline"))?;
+                answer
+            }
+        };
+        wire::write_message(socket, Kind::HostReply, &reply, &[bulk.bytes()])
     }
 
     fn kill(&mut self) {

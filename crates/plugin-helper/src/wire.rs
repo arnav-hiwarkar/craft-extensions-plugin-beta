@@ -2,7 +2,6 @@ use std::io::{self, Read, Write};
 
 pub const JSON_LIMIT: usize = 64 << 20;
 pub const BULK_LIMIT: usize = 3 << 30;
-pub const HOST_BULK_LIMIT: usize = 64 << 20;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
