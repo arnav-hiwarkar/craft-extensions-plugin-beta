@@ -1,0 +1,215 @@
+{
+  "cases": {
+    "fused-plan-1080p": {
+      "counters": {
+        "bytes_from_plugin": 568,
+        "bytes_to_plugin": 251,
+        "fused_passes": 2,
+        "gpu_steps": 1,
+        "helper_spawns": 0,
+        "host_calls": {},
+        "host_kernel_passes": 0,
+        "instantiations": 0,
+        "module_compiles": 0,
+        "module_loads": 0,
+        "pixels_from_plugin": 0,
+        "pixels_to_plugin": 0,
+        "plan_steps": 1,
+        "plugin_calls": {
+          "layout": 1
+        },
+        "plugin_passes": 0,
+        "wgsl_builds": 1
+      },
+      "pixels": "4e0388615a66b040",
+      "threads": 1
+    },
+    "host-blur-1080p": {
+      "counters": {
+        "bytes_from_plugin": 368,
+        "bytes_to_plugin": 250,
+        "fused_passes": 0,
+        "gpu_steps": 0,
+        "helper_spawns": 0,
+        "host_calls": {},
+        "host_kernel_passes": 1,
+        "instantiations": 0,
+        "module_compiles": 0,
+        "module_loads": 0,
+        "pixels_from_plugin": 0,
+        "pixels_to_plugin": 0,
+        "plan_steps": 1,
+        "plugin_calls": {
+          "layout": 1
+        },
+        "plugin_passes": 0,
+        "wgsl_builds": 0
+      },
+      "pixels": "edcbfd7a8de3a590",
+      "threads": 1
+    },
+    "host-calls-1000": {
+      "counters": {
+        "bytes_from_plugin": 31137,
+        "bytes_to_plugin": 13552,
+        "fused_passes": 0,
+        "gpu_steps": 0,
+        "helper_spawns": 0,
+        "host_calls": {
+          "cache_has": 1000
+        },
+        "host_kernel_passes": 0,
+        "instantiations": 0,
+        "module_compiles": 0,
+        "module_loads": 0,
+        "pixels_from_plugin": 64,
+        "pixels_to_plugin": 64,
+        "plan_steps": 0,
+        "plugin_calls": {
+          "layout": 1,
+          "render": 1
+        },
+        "plugin_passes": 0,
+        "wgsl_builds": 0
+      },
+      "pixels": "3dbb780d7ab84115",
+      "threads": 1
+    },
+    "instantiate-cold": {
+      "counters": {
+        "bytes_from_plugin": 87886,
+        "bytes_to_plugin": 66081,
+        "fused_passes": 0,
+        "gpu_steps": 0,
+        "helper_spawns": 0,
+        "host_calls": {},
+        "host_kernel_passes": 0,
+        "instantiations": 2,
+        "module_compiles": 1,
+        "module_loads": 1,
+        "pixels_from_plugin": 4096,
+        "pixels_to_plugin": 4096,
+        "plan_steps": 0,
+        "plugin_calls": {
+          "describe": 1,
+          "layout": 1,
+          "render": 1
+        },
+        "plugin_passes": 0,
+        "wgsl_builds": 0
+      },
+      "pixels": "ff94c0152f81dcf5",
+      "threads": 1
+    },
+    "instantiate-warm": {
+      "counters": {
+        "bytes_from_plugin": 65649,
+        "bytes_to_plugin": 66062,
+        "fused_passes": 0,
+        "gpu_steps": 0,
+        "helper_spawns": 0,
+        "host_calls": {},
+        "host_kernel_passes": 0,
+        "instantiations": 1,
+        "module_compiles": 0,
+        "module_loads": 1,
+        "pixels_from_plugin": 4096,
+        "pixels_to_plugin": 4096,
+        "plan_steps": 0,
+        "plugin_calls": {
+          "layout": 1,
+          "render": 1
+        },
+        "plugin_passes": 0,
+        "wgsl_builds": 0
+      },
+      "pixels": "ff94c0152f81dcf5",
+      "threads": 1
+    },
+    "neighbourhood-bands-1080p": {
+      "counters": {
+        "bytes_from_plugin": 33177746,
+        "bytes_to_plugin": 66541137,
+        "fused_passes": 0,
+        "gpu_steps": 0,
+        "helper_spawns": 0,
+        "host_calls": {},
+        "host_kernel_passes": 0,
+        "instantiations": 0,
+        "module_compiles": 0,
+        "module_loads": 0,
+        "pixels_from_plugin": 2073600,
+        "pixels_to_plugin": 4158720,
+        "plan_steps": 0,
+        "plugin_calls": {
+          "layout": 1,
+          "render": 4
+        },
+        "plugin_passes": 0,
+        "wgsl_builds": 0
+      },
+      "pixels": "ad9d1f70b931bd57",
+      "threads": 4
+    },
+    "pointwise-1080p": {
+      "counters": {
+        "bytes_from_plugin": 33177713,
+        "bytes_to_plugin": 33178146,
+        "fused_passes": 0,
+        "gpu_steps": 0,
+        "helper_spawns": 0,
+        "host_calls": {},
+        "host_kernel_passes": 0,
+        "instantiations": 0,
+        "module_compiles": 0,
+        "module_loads": 0,
+        "pixels_from_plugin": 2073600,
+        "pixels_to_plugin": 2073600,
+        "plan_steps": 0,
+        "plugin_calls": {
+          "layout": 1,
+          "render": 1
+        },
+        "plugin_passes": 0,
+        "wgsl_builds": 0
+      },
+      "pixels": "bb174550529151a2",
+      "threads": 1
+    },
+    "sparse-generator-4k": {
+      "counters": {
+        "bytes_from_plugin": 12288168,
+        "bytes_to_plugin": 631,
+        "fused_passes": 0,
+        "gpu_steps": 0,
+        "helper_spawns": 0,
+        "host_calls": {},
+        "host_kernel_passes": 0,
+        "instantiations": 0,
+        "module_compiles": 0,
+        "module_loads": 0,
+        "pixels_from_plugin": 768000,
+        "pixels_to_plugin": 0,
+        "plan_steps": 0,
+        "plugin_calls": {
+          "layout": 1,
+          "render": 1
+        },
+        "plugin_passes": 0,
+        "wgsl_builds": 0
+      },
+      "pixels": "f18a742ba6a64483",
+      "threads": 1
+    }
+  },
+  "ms": {
+    "fused-plan-1080p": 49.046240999999995,
+    "host-blur-1080p": 120.816966,
+    "host-calls-1000": 1.447967,
+    "instantiate-cold": 570.541714,
+    "instantiate-warm": 6.424677999999999,
+    "neighbourhood-bands-1080p": 23.428158,
+    "pointwise-1080p": 23.257769,
+    "sparse-generator-4k": 163.043028
+  }
+}

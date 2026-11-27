@@ -117,6 +117,7 @@ impl Helper {
     }
 
     fn spawn(&self) -> Result<Process, PluginError> {
+        crate::measure::add(|live| &live.helper_spawns, 1);
         if self.verified.get().is_none() {
             self.bundle.entry_if_unchanged(&self.digest).map_err(PluginError::Load)?;
             let _ = self.verified.set(());

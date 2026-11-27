@@ -42,6 +42,7 @@ impl<'a> Pixels<'a> {
             Target::Draw | Target::Pass if !keep_target => (&[], size_of_val(self.output)),
             _ => (self.output, 0),
         };
+        crate::measure::pixels_to_plugin(self.input[0].len() + self.input[1].len() + target.len());
         ([self.input[0], self.input[1], target], reserved)
     }
 
@@ -54,6 +55,7 @@ impl<'a> Pixels<'a> {
             return None;
         }
         let rows = self.at.map_or(0..self.output.len(), |at| drawn_rows(reply, at));
+        crate::measure::pixels_from_plugin(rows.len());
         Some((self.skip + rows.start, &mut self.output[rows]))
     }
 }
