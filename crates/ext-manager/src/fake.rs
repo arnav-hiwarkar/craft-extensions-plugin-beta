@@ -24,6 +24,7 @@ impl FakeBackend {
             tier: Tier::Community,
             summary: format!("{name} summary"),
             permissions: Vec::new(),
+            permissions_known: true,
             full_access: false,
             apps: Vec::new(),
             revocation: None,

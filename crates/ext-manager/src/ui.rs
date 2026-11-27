@@ -164,6 +164,10 @@ fn list(model: &Model, ui: &mut egui::Ui, theme: &Theme, words: Words, actions: 
             return;
         }
         let rows = model.rows(model.tab());
+        if model.find_missing() {
+            ui.label(RichText::new(words(Word::NotInCatalogue)).color(theme.muted));
+            return;
+        }
         if rows.is_empty() && model.catalogue() != &CatalogueState::Offline || rows.is_empty() && model.tab() != Tab::Discover {
             let word = match model.tab() {
                 Tab::Discover => Word::EmptyDiscover,
@@ -189,6 +193,18 @@ fn card(model: &Model, row: &Row, ui: &mut egui::Ui, theme: &Theme, words: Words
             ui.label(RichText::new(&row.card.version).small().color(theme.muted));
         });
         ui.label(RichText::new(&row.card.summary).color(theme.muted));
+        if model.tab() == Tab::Discover && !row.installed {
+            let line = if !row.card.permissions_known {
+                words(Word::PermissionsBeforeInstall)
+            } else if row.card.full_access {
+                words(Word::FullAccess)
+            } else if row.card.permissions.is_empty() {
+                words(Word::NoPermissions)
+            } else {
+                format!("{}: {}", words(Word::Permissions), row.card.permissions.iter().map(|p| p.id.as_str()).collect::<Vec<_>>().join(", "))
+            };
+            ui.label(RichText::new(line).small().color(theme.muted));
+        }
         ui.horizontal(|ui| match model.tab() {
             Tab::Discover if !row.installed => {
                 if ui.button(words(Word::Install)).clicked() {
@@ -242,7 +258,9 @@ fn details(model: &Model, d: &Detail, ui: &mut egui::Ui, theme: &Theme, words: W
         }
         ui.separator();
         ui.strong(words(Word::Permissions));
-        if d.card.permissions.is_empty() && !d.card.full_access {
+        if !d.card.permissions_known {
+            ui.label(RichText::new(words(Word::PermissionsBeforeInstall)).color(theme.muted));
+        } else if d.card.permissions.is_empty() && !d.card.full_access {
             ui.label(RichText::new(words(Word::NoPermissions)).color(theme.muted));
         }
         for p in &d.card.permissions {

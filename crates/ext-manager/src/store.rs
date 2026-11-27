@@ -168,6 +168,16 @@ impl StoreBackend {
         Some(file)
     }
 
+    /// The manifest the catalogue recorded for the newest release of `row`, from a package file already in memory.
+    fn listed_manifest(&self, row: &PackageSummary, index: &Index) -> Option<Manifest> {
+        let (sha, file) = self.packages.get(row.id.as_str())?;
+        if sha != &row.file_sha256 {
+            return None;
+        }
+        let value = self.newest(file, index)?.manifest.as_ref()?;
+        Manifest::parse(&value.to_string()).ok()
+    }
+
     fn newest<'a>(&self, file: &'a PackageFile, index: &Index) -> Option<&'a Release> {
         let platform = native_target();
         file.releases
@@ -270,6 +280,7 @@ impl StoreBackend {
             tier: tier_of,
             summary: manifest.description.clone(),
             permissions: permissions(manifest),
+            permissions_known: true,
             full_access: needs_full_access(manifest),
             apps: manifest.apps.keys().cloned().collect(),
             revocation: self.registries[0].1.revocation(manifest).map(revocation),
@@ -333,17 +344,21 @@ impl Backend for StoreBackend {
         Ok(index
             .packages
             .iter()
-            .map(|row| Card {
-                id: row.id.as_str().to_string(),
-                name: row.name.clone(),
-                version: row.latest.to_string(),
-                author: index.vendor(&row.vendor).map_or_else(|| row.vendor.clone(), |v| v.name.clone()),
-                tier: tier(index.tier_of(&row.id)),
-                summary: row.summary.clone(),
-                permissions: Vec::new(),
-                full_access: row.native,
-                apps: row.apps.iter().map(|a| a.as_str().to_string()).collect(),
-                revocation: index.revocation(&row.id, row.latest, None).map(revocation),
+            .map(|row| {
+                let known = self.listed_manifest(row, &index);
+                Card {
+                    id: row.id.as_str().to_string(),
+                    name: row.name.clone(),
+                    version: row.latest.to_string(),
+                    author: index.vendor(&row.vendor).map_or_else(|| row.vendor.clone(), |v| v.name.clone()),
+                    tier: tier(index.tier_of(&row.id)),
+                    summary: row.summary.clone(),
+                    permissions: known.as_ref().map(permissions).unwrap_or_default(),
+                    permissions_known: known.is_some(),
+                    full_access: row.native,
+                    apps: row.apps.iter().map(|a| a.as_str().to_string()).collect(),
+                    revocation: index.revocation(&row.id, row.latest, None).map(revocation),
+                }
             })
             .collect())
     }

@@ -192,7 +192,7 @@ fn build_index(a: &Args<'_>) -> Outcome {
         };
         let release: Release = serde_json::from_value(serde_json::json!({
             "version": manifest.version, "tag": format!("v{}", manifest.version), "commit": "0", "published": published,
-            "assets": assets, "api": manifest.api, "apps": manifest.apps,
+            "assets": assets, "api": manifest.api, "apps": manifest.apps, "manifest": manifest,
         }))
         .map_err(|e| format!("{}: {e}", manifest.id))?;
         let apps: Vec<String> = if manifest.apps.is_empty() { vec!["effectcraft".into()] } else { manifest.apps.keys().cloned().collect() };
