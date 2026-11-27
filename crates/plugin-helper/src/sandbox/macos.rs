@@ -3,7 +3,7 @@
 use std::io;
 use std::path::Path;
 
-pub(crate) fn apply(_: &Path, _: &Path, _: i32) -> Result<Option<String>, String> {
+pub(crate) fn apply(_: &Path, _: &Path) -> Result<Option<String>, String> {
     // SAFETY: the helper has started, and getdtablesize takes no arguments.
     let limit = unsafe { libc::getdtablesize() };
     if limit < 0 {

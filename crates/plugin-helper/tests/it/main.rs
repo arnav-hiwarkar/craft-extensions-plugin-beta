@@ -130,6 +130,25 @@ fn native_helper_kills_a_hung_call_and_restarts_for_the_next_call() {
 }
 
 #[test]
+fn native_helper_outlives_the_thread_that_started_it() {
+    with_helper("native_helper_outlives_the_thread_that_started_it", || {
+        let probe = Probe::start(Duration::from_secs(2));
+        let started = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    assert!(matches!(probe.command("crash"), Err(PluginError::Trap(_))));
+                    probe.pid()
+                })
+                .join()
+                .unwrap()
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(probe.pid(), started, "the helper started on a finished thread keeps serving");
+        assert_eq!(probe.plugin.failure(), None);
+    });
+}
+
+#[test]
 fn native_helper_quarantines_after_four_crashes() {
     with_helper("native_helper_quarantines_after_four_crashes", || {
         let probe = Probe::start(Duration::from_secs(2));

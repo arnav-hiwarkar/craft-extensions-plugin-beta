@@ -6,18 +6,10 @@ use std::path::Path;
 use landlock::{ABI, Access, AccessFs, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus};
 use seccompiler::{BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter, SeccompRule};
 
-pub(crate) fn apply(bundle: &Path, data: &Path, parent: i32) -> Result<Option<String>, String> {
+pub(crate) fn apply(bundle: &Path, data: &Path) -> Result<Option<String>, String> {
     // SAFETY: these are unowned inherited descriptors above the three stdio descriptors set by the launcher.
     if unsafe { libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32) } != 0 {
         return Err(format!("closing inherited helper descriptors: {}", io::Error::last_os_error()));
-    }
-    // SAFETY: this is a new single-threaded helper; the prctl arguments are Linux's scalar parent-death settings.
-    if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) } != 0 {
-        return Err(format!("setting the helper parent-death signal: {}", io::Error::last_os_error()));
-    }
-    // SAFETY: getppid takes no arguments and detects a parent exit racing with prctl.
-    if unsafe { libc::getppid() } != parent {
-        return Err("the helper's parent has exited".into());
     }
     // SAFETY: no threads or plugin code exist at this point. The flags create private user and network namespaces.
     let warning = (unsafe { libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNET) } != 0)

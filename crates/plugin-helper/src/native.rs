@@ -4,6 +4,7 @@ use std::io::{self, Read};
 use std::os::fd::FromRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use craft_plugin::{ABI, Pixel};
 use libloading::Library;
@@ -79,6 +80,33 @@ fn host_call(socket: &mut UnixStream, request: &[u8], bulk: &[u8]) -> io::Result
     Ok((wire::read_bytes(&mut *socket, header.json)?, wire::read_bytes(socket, header.bulk)?))
 }
 
+const PARENT_POLL: Duration = Duration::from_millis(250);
+
+fn parent_alive(parent: i32) -> bool {
+    // SAFETY: getppid takes no arguments and cannot fail.
+    unsafe { libc::getppid() == parent }
+}
+
+/// Exits the helper as soon as the app process that launched it is gone, even while plugin code is running.
+/// It watches the parent process, not the launching thread, so a helper outlives the task thread that started it.
+/// The watcher starts after the sandbox, so it runs under the same restrictions.
+fn exit_with_parent(parent: i32) -> Result<(), String> {
+    if !parent_alive(parent) {
+        return Err("the helper's parent has exited".into());
+    }
+    std::thread::Builder::new()
+        .name("craft-plugin-parent".into())
+        .spawn(move || {
+            while parent_alive(parent) {
+                std::thread::sleep(PARENT_POLL);
+            }
+            // SAFETY: _exit ends the process at once without running the plugin's exit handlers.
+            unsafe { libc::_exit(1) }
+        })
+        .map(drop)
+        .map_err(|error| format!("watching the helper's parent: {error}"))
+}
+
 pub(crate) fn run() -> io::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let [launch, entry, bundle, data, parent] = args.as_slice() else {
@@ -92,7 +120,9 @@ pub(crate) fn run() -> io::Result<()> {
     let mut socket = unsafe { UnixStream::from_raw_fd(0) };
     let bundle = PathBuf::from(bundle);
     let data = PathBuf::from(data);
-    let loaded = crate::sandbox::apply(&bundle, &data, parent).and_then(|warning| Guest::load(Path::new(entry)).map(|guest| (guest, warning)));
+    let loaded = crate::sandbox::apply(&bundle, &data)
+        .and_then(|warning| exit_with_parent(parent).map(|()| warning))
+        .and_then(|warning| Guest::load(Path::new(entry)).map(|guest| (guest, warning)));
     match loaded {
         Ok((guest, warning)) => {
             let warning = serde_json::to_vec(&warning)?;
