@@ -39,6 +39,17 @@ const UNPACKING_DIR: &str = ".unpacking";
 const INSTALLING_DIR: &str = ".installing-";
 const REPLACED_DIR: &str = ".replaced-";
 const INSTALL_LOCK: &str = ".install.lock";
+const STAGED_DIR: &str = ".staged";
+const REMOVING_DIR: &str = ".removing-";
+
+fn unique() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+fn needs_full_access(manifest: &Manifest) -> bool {
+    !manifest.has_wasm() && !manifest.is_data_only()
+}
 
 /// The plugins folder that owns `data_folder` (the parent of `.data`).
 pub fn install_root(data_folder: &Path) -> Option<&Path> {
@@ -73,6 +84,8 @@ pub enum BundleError {
     WouldReplaceStorePackage(String),
     #[error("plugin `{0}` cannot be used: {1}")]
     Refused(String, Refusal),
+    #[error("an earlier update of `{0}` ({1}) is still waiting for approval in an app that uses it; approve it or turn the plugin off there first")]
+    UpdateWaiting(String, String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -262,6 +275,17 @@ pub struct Consent {
     pub quarantined: Option<String>,
 }
 
+impl Consent {
+    /// Whether this consent already allows `manifest`, so the app moves to it without being asked again.
+    pub fn covers(&self, manifest: &Manifest) -> bool {
+        manifest.permissions.is_subset(&self.granted) && !(needs_full_access(manifest) && self.unsandboxed.is_none())
+    }
+
+    fn uses(&self, version: &str) -> bool {
+        self.enabled && self.quarantined.is_none() && self.approved.as_ref().is_some_and(|approved| approved.version == version)
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Approved {
     pub version: String,
@@ -317,8 +341,9 @@ impl Registry {
     }
 
     fn interrupted(&self) -> bool {
-        let Ok(entries) = std::fs::read_dir(&self.root) else { return false };
-        entries.filter_map(|entry| entry.ok()).any(|entry| entry.file_name().to_string_lossy().starts_with(REPLACED_DIR))
+        let staged = std::fs::read_dir(self.root.join(STAGED_DIR)).is_ok_and(|mut entries| entries.next().is_some());
+        let Ok(entries) = std::fs::read_dir(&self.root) else { return staged };
+        staged || entries.filter_map(|entry| entry.ok()).any(|entry| entry.file_name().to_string_lossy().starts_with(REPLACED_DIR))
     }
 
     /// The folder that holds the plugin bundles.
@@ -380,6 +405,15 @@ impl Registry {
         serde_json::from_str(&text).ok()
     }
 
+    fn origin_in(&self, dir: &Path, id: &str) -> Origin {
+        let origin = if dir == self.root.join(id) {
+            self.origin(id)
+        } else {
+            std::fs::read_to_string(dir.join(ORIGIN_FILE)).ok().and_then(|text| serde_json::from_str(&text).ok())
+        };
+        origin.unwrap_or_else(Origin::file)
+    }
+
     fn legacy_origin(&self, id: &str) -> PathBuf {
         self.root.join(ORIGINS_DIR).join(format!("{id}.json"))
     }
@@ -418,7 +452,42 @@ impl Registry {
         }
     }
 
+    /// The bundle this app loads for each installed plugin: the live one, or the staged update once this
+    /// app approved its version.
     pub fn bundles(&self) -> Vec<Result<Bundle, BundleError>> {
+        self.live_bundles().into_iter().map(|bundle| bundle.map(|live| self.chosen(live))).collect()
+    }
+
+    /// The bundle this app loads for `id`, as in [`Registry::bundles`].
+    pub fn bundle(&self, id: &str) -> Option<Bundle> {
+        self.live(id).map(|live| self.chosen(live))
+    }
+
+    /// The installed `<plugins>/<id>/` bundle, whatever this app loads.
+    pub fn live(&self, id: &str) -> Option<Bundle> {
+        Bundle::open(&self.root.join(id)).ok().filter(|bundle| bundle.manifest.id == id)
+    }
+
+    /// An update of `id` that asks for more than an app using the live version allowed. It waits in
+    /// `<plugins>/.staged/<id>/`; each app that approves it loads it from there, and it replaces the live
+    /// bundle once no app still uses the live version.
+    pub fn pending(&self, id: &str) -> Option<Bundle> {
+        Bundle::open(&self.staged_dir(id)).ok().filter(|bundle| bundle.manifest.id == id)
+    }
+
+    fn staged_dir(&self, id: &str) -> PathBuf {
+        self.root.join(STAGED_DIR).join(id)
+    }
+
+    fn chosen(&self, live: Bundle) -> Bundle {
+        let approved = self.consents.get(&live.manifest.id).and_then(|consent| consent.approved.as_ref());
+        match self.pending(&live.manifest.id) {
+            Some(pending) if approved.is_some_and(|approved| approved.version == pending.manifest.version) => pending,
+            _ => live,
+        }
+    }
+
+    fn live_bundles(&self) -> Vec<Result<Bundle, BundleError>> {
         let Ok(entries) = std::fs::read_dir(&self.root) else { return Vec::new() };
         let mut dirs: Vec<PathBuf> = entries
             .filter_map(|entry| Some(entry.ok()?.path()))
@@ -444,7 +513,7 @@ impl Registry {
 
     /// The load check: approved in this app, enabled, not quarantined or revoked, files unchanged.
     pub fn approved(&self, bundle: &Bundle) -> Result<ApprovedBundle, Refusal> {
-        let origin = self.origin(&bundle.manifest.id).unwrap_or_else(Origin::file);
+        let origin = self.origin_in(&bundle.dir, &bundle.manifest.id);
         self.refuse_revoked(&bundle.manifest, &origin, Severity::Disable)?;
         let consent = self.consents.get(&bundle.manifest.id).ok_or(Refusal::NotApproved)?;
         if let Some(reason) = &consent.quarantined {
@@ -504,26 +573,103 @@ impl Registry {
     }
 
     /// Holds the store's install lock, so one install or uninstall runs at a time across apps, and
-    /// finishes what an interrupted install left behind: staging folders are removed, and a retired
-    /// bundle is put back when its live folder is missing or unreadable, otherwise removed.
+    /// finishes what an interrupted install left behind: staging folders are removed, a retired
+    /// bundle is put back when its live or staged folder is missing or unreadable, otherwise removed,
+    /// and a staged update no app still needs the live version for replaces the live bundle.
     fn lock_installs(&self) -> Result<File, BundleError> {
         let lock = self.root.join(INSTALL_LOCK);
         let held = std::fs::create_dir_all(&self.root)
             .and_then(|()| File::create(&lock))
             .and_then(|held| held.lock().map(|()| held))
             .map_err(|e| BundleError::Io(lock, e))?;
-        let entries = std::fs::read_dir(&self.root).map_err(|e| BundleError::Io(self.root.clone(), e))?;
-        let mut paths: Vec<PathBuf> = entries.filter_map(|entry| Some(entry.ok()?.path())).filter(|path| path.is_dir()).collect();
-        paths.sort();
-        for path in paths {
-            let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-            if name.starts_with(REPLACED_DIR) {
-                self.finish_swap(&path)?;
-            } else if [UNPACKING_DIR, INSTALLING_DIR].iter().any(|prefix| name.starts_with(prefix)) {
-                std::fs::remove_dir_all(&path).map_err(|e| BundleError::Io(path, e))?;
+        for dir in [self.root.clone(), self.root.join(STAGED_DIR)] {
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            let mut paths: Vec<PathBuf> = entries.filter_map(|entry| Some(entry.ok()?.path())).filter(|path| path.is_dir()).collect();
+            paths.sort();
+            for path in paths {
+                let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                if name.starts_with(REPLACED_DIR) {
+                    self.finish_swap(&path)?;
+                } else if [UNPACKING_DIR, INSTALLING_DIR, REMOVING_DIR].iter().any(|prefix| name.starts_with(prefix)) {
+                    std::fs::remove_dir_all(&path).map_err(|e| BundleError::Io(path, e))?;
+                }
             }
         }
+        self.settle()?;
         Ok(held)
+    }
+
+    fn in_use(&self, live: &Bundle) -> bool {
+        let id = &live.manifest.id;
+        self.all_consents().iter().any(|consents| consents.get(id).is_some_and(|consent| consent.uses(&live.manifest.version)))
+    }
+
+    fn settle(&self) -> Result<(), BundleError> {
+        let Ok(entries) = std::fs::read_dir(self.root.join(STAGED_DIR)) else { return Ok(()) };
+        let mut ids: Vec<String> = entries.filter_map(|e| e.ok()?.file_name().into_string().ok()).filter(|name| !name.starts_with('.')).collect();
+        ids.sort();
+        let mut promoted = false;
+        for id in ids {
+            let staged = self.staged_dir(&id);
+            if self.pending(&id).is_none() {
+                self.discard(&staged)?;
+            } else if !self.live(&id).is_some_and(|live| self.in_use(&live)) {
+                self.publish(&staged, &self.root.join(&id))?;
+                promoted = true;
+            }
+        }
+        if promoted {
+            self.bump_generation()?;
+        }
+        Ok(())
+    }
+
+    /// Moves `staging` to `target` in one rename, retiring what was at `target` beside it first.
+    /// Leaves `staging` in place when the move fails.
+    fn publish(&self, staging: &Path, target: &Path) -> Result<(), BundleError> {
+        let name = target.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let retired = target.with_file_name(format!("{REPLACED_DIR}{name}-{}", unique()));
+        let replaces = target.exists();
+        if replaces {
+            std::fs::rename(target, &retired).map_err(|e| BundleError::Io(target.to_path_buf(), e))?;
+        }
+        if let Err(error) = std::fs::rename(staging, target) {
+            if replaces {
+                std::fs::rename(&retired, target).map_err(|e| BundleError::Io(target.to_path_buf(), e))?;
+            }
+            return Err(BundleError::Io(target.to_path_buf(), error));
+        }
+        if replaces {
+            std::fs::remove_dir_all(&retired).map_err(|e| BundleError::Io(retired, e))?;
+        }
+        Ok(())
+    }
+
+    fn discard(&self, dir: &Path) -> Result<(), BundleError> {
+        if !dir.exists() {
+            return Ok(());
+        }
+        let name = dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let removing = self.root.join(format!("{REMOVING_DIR}{name}-{}", unique()));
+        std::fs::rename(dir, &removing).map_err(|e| BundleError::Io(dir.to_path_buf(), e))?;
+        std::fs::remove_dir_all(&removing).map_err(|e| BundleError::Io(removing, e))
+    }
+
+    /// Whether `incoming` goes to the staged slot: when an app using the live version has not allowed
+    /// what it asks for. Refused when an app using the staged update has not allowed it either.
+    fn stages(&self, incoming: &Manifest) -> Result<bool, BundleError> {
+        let Some(live) = self.live(&incoming.id) else { return Ok(false) };
+        let pending = self.pending(&incoming.id);
+        let consents = self.all_consents();
+        let covered = |version: &str| {
+            consents.iter().filter_map(|consents| consents.get(&incoming.id)).filter(|consent| consent.uses(version)).all(|c| c.covers(incoming))
+        };
+        let staged_covered = pending.as_ref().is_none_or(|pending| covered(&pending.manifest.version));
+        match (covered(&live.manifest.version), staged_covered) {
+            (true, true) => Ok(false),
+            (false, true) => Ok(true),
+            _ => Err(BundleError::UpdateWaiting(incoming.id.clone(), pending.map(|p| p.manifest.version).unwrap_or_default())),
+        }
     }
 
     fn finish_swap(&self, retired: &Path) -> Result<(), BundleError> {
@@ -531,7 +677,7 @@ impl Registry {
             let path = path.to_path_buf();
             move |e| BundleError::Io(path, e)
         };
-        let live = Bundle::open(retired).ok().map(|bundle| self.root.join(bundle.manifest.id)).filter(|live| Bundle::open(live).is_err());
+        let live = Bundle::open(retired).ok().map(|bundle| retired.with_file_name(bundle.manifest.id)).filter(|live| Bundle::open(live).is_err());
         match live {
             Some(live) => {
                 if live.exists() {
@@ -544,13 +690,12 @@ impl Registry {
     }
 
     fn install_from(&mut self, source: &Path, origin: Origin, check: impl FnOnce(&Bundle) -> Result<(), String>) -> Result<Bundle, BundleError> {
-        static STAGED: AtomicU64 = AtomicU64::new(0);
         let io = |path: &Path| {
             let path = path.to_path_buf();
             move |e| BundleError::Io(path, e)
         };
         let held = self.lock_installs()?;
-        let unique = format!("{}-{}", std::process::id(), STAGED.fetch_add(1, Ordering::Relaxed));
+        let unique = unique();
         let unpacking = self.root.join(format!("{UNPACKING_DIR}-{unique}"));
         let from_file = source.is_file();
         let unpacked = if from_file {
@@ -558,7 +703,7 @@ impl Registry {
         } else {
             Bundle::open(source)
         };
-        let incoming = match unpacked.and_then(|bundle| {
+        let (incoming, staged) = match unpacked.and_then(|bundle| {
             if bundle.manifest.is_data_only() {
                 if let Some(lut) = bundle.manifest.contributes.luts.iter().map(|lut| bundle.dir.join(lut)).find(|lut| !lut.is_file()) {
                     return Err(BundleError::MissingLut(lut));
@@ -584,9 +729,10 @@ impl Registry {
             if reused {
                 return Err(BundleError::VersionReused(bundle.manifest.id.clone(), bundle.manifest.version.clone()));
             }
-            Ok(bundle)
+            let staged = self.stages(&bundle.manifest)?;
+            Ok((bundle, staged))
         }) {
-            Ok(bundle) => bundle,
+            Ok(placed) => placed,
             Err(error) => {
                 if from_file {
                     let _ = std::fs::remove_dir_all(&unpacking);
@@ -594,34 +740,26 @@ impl Registry {
                 return Err(error);
             }
         };
-        let target = self.root.join(&incoming.manifest.id);
-        let staging = self.root.join(format!("{INSTALLING_DIR}{}-{unique}", incoming.manifest.id));
-        let retired = self.root.join(format!("{REPLACED_DIR}{}-{unique}", incoming.manifest.id));
+        let id = incoming.manifest.id.clone();
+        let target = if staged { self.staged_dir(&id) } else { self.root.join(&id) };
+        let staging = self.root.join(format!("{INSTALLING_DIR}{id}-{unique}"));
         if from_file {
             std::fs::rename(&unpacking, &staging).map_err(io(&staging))?;
         } else {
             copy_dir(source, &staging).map_err(io(&staging))?;
         }
         let record = staging.join(ORIGIN_FILE);
-        if let Err(error) = write_origin(&record, &origin) {
+        let prepared = write_origin(&record, &origin)
+            .map_err(io(&record))
+            .and_then(|()| target.parent().map_or(Ok(()), std::fs::create_dir_all).map_err(io(&target)))
+            .and_then(|()| self.publish(&staging, &target));
+        if let Err(error) = prepared {
             let _ = std::fs::remove_dir_all(&staging);
-            return Err(BundleError::Io(record, error));
+            return Err(error);
         }
-        let replaces = target.exists();
-        if replaces && let Err(error) = std::fs::rename(&target, &retired) {
-            let _ = std::fs::remove_dir_all(&staging);
-            return Err(BundleError::Io(target, error));
-        }
-        if let Err(error) = std::fs::rename(&staging, &target) {
-            if replaces {
-                std::fs::rename(&retired, &target).map_err(io(&target))?;
-            }
-            let _ = std::fs::remove_dir_all(&staging);
-            return Err(BundleError::Io(target, error));
-        }
-        let _ = std::fs::remove_file(self.legacy_origin(&incoming.manifest.id));
-        if replaces {
-            std::fs::remove_dir_all(&retired).map_err(io(&retired))?;
+        if !staged {
+            let _ = std::fs::remove_file(self.legacy_origin(&id));
+            self.discard(&self.staged_dir(&id))?;
         }
         let installed = Bundle::open(&target);
         drop(held);
@@ -649,7 +787,8 @@ impl Registry {
         let target = self.installed_dir(id)?;
         self.update(|consents| Ok(consents.remove(id)))?;
         let _ = std::fs::remove_file(self.legacy_origin(id));
-        std::fs::remove_dir_all(&target).map_err(|e| BundleError::Io(target, e))?;
+        self.discard(&self.staged_dir(id))?;
+        self.discard(&target)?;
         drop(held);
         self.bump_generation()
     }
@@ -676,16 +815,24 @@ impl Registry {
             let why = format!("its plugin.json changed, found {digest:.12}");
             return Err(BundleError::Refused(manifest.id.clone(), Refusal::Changed(why)));
         }
-        let origin = self.origin(&manifest.id).unwrap_or_else(Origin::file);
+        let origin = self.origin_in(&bundle.dir, &manifest.id);
         self.refuse_revoked(manifest, &origin, Severity::BlockNew).map_err(|r| BundleError::Refused(manifest.id.clone(), r))?;
         let approved = Some(Approved { version: manifest.version.clone(), digest });
         self.update(|consents| {
             let chosen = consents.get(&manifest.id).and_then(|consent| consent.unsandboxed.clone()).filter(|version| version == &manifest.version);
-            let unsandboxed = if manifest.has_wasm() || manifest.is_data_only() { chosen } else { Some(manifest.version.clone()) };
+            let unsandboxed = if needs_full_access(manifest) { Some(manifest.version.clone()) } else { chosen };
             let consent = Consent { enabled: true, granted: manifest.permissions.clone(), unsandboxed, approved, quarantined: None };
             consents.insert(manifest.id.clone(), consent);
             Ok(())
-        })
+        })?;
+        self.settle_after(&manifest.id);
+        Ok(())
+    }
+
+    fn settle_after(&self, id: &str) {
+        if self.staged_dir(id).exists() {
+            let _ = self.lock_installs();
+        }
     }
 
     pub fn set_unsandboxed(&mut self, manifest: &Manifest, unsandboxed: bool) -> Result<(), BundleError> {
@@ -706,7 +853,9 @@ impl Registry {
         self.update(|consents| {
             consents.entry(id.to_string()).or_default().enabled = false;
             Ok(())
-        })
+        })?;
+        self.settle_after(id);
+        Ok(())
     }
 
     pub fn recover(&mut self) -> Result<Vec<String>, BundleError> {
@@ -753,7 +902,7 @@ impl Registry {
     }
 
     fn installed_dir(&self, id: &str) -> Result<PathBuf, BundleError> {
-        self.bundles()
+        self.live_bundles()
             .into_iter()
             .flatten()
             .find(|bundle| bundle.manifest.id == id)

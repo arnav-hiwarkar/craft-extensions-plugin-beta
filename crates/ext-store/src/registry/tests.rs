@@ -74,6 +74,101 @@ fn an_update_asking_for_more_waits_for_consent_in_every_app() {
     assert!(matches!(pc.grants(&wider), Err(Refusal::Wider)));
 }
 
+fn loaded(suite: &Path, app: &str) -> (String, Result<BTreeSet<Permission>, Refusal>) {
+    let registry = Registry::for_app(suite, app);
+    let bundle = registry.bundles().pop().unwrap().unwrap();
+    let grants = registry.approved(&bundle).map(|approved| approved.grants);
+    (bundle.manifest.version, grants)
+}
+
+#[test]
+fn each_app_keeps_the_version_it_approved_until_it_consents_to_a_wider_update() {
+    let suite = TempDir::new().unwrap();
+    let (mut ec, mut pc) = apps(suite.path());
+    let installed = ec.install(bundle("1.0.0", &[]).path()).unwrap();
+    ec.approve(&installed).unwrap();
+    pc.approve(&installed).unwrap();
+    let wider = ec.install(bundle("1.1.0", &["files.read"]).path()).unwrap();
+    assert_ne!(wider.dir, installed.dir, "a wider update waits beside the live bundle");
+    assert_eq!(Bundle::open(&installed.dir).unwrap().manifest.version, "1.0.0");
+    assert_eq!(loaded(suite.path(), "effectcraft"), ("1.0.0".into(), Ok(BTreeSet::new())));
+    assert_eq!(loaded(suite.path(), "photocraft"), ("1.0.0".into(), Ok(BTreeSet::new())));
+
+    Registry::for_app(suite.path(), "effectcraft").approve(&wider).unwrap();
+    assert_eq!(loaded(suite.path(), "effectcraft"), ("1.1.0".into(), Ok(BTreeSet::from([Permission::FilesRead]))));
+    assert_eq!(loaded(suite.path(), "photocraft"), ("1.0.0".into(), Ok(BTreeSet::new())), "an app that did not consent stays on the old version");
+    assert_eq!(Bundle::open(&installed.dir).unwrap().manifest.version, "1.0.0");
+
+    let again = ec.install(bundle("1.2.0", &["files.read", "clipboard"]).path());
+    assert!(matches!(again, Err(BundleError::UpdateWaiting(..))), "a third version never displaces one an app still runs");
+
+    pc.disable(GLOW).unwrap();
+    assert_eq!(Bundle::open(&installed.dir).unwrap().manifest.version, "1.1.0", "the update goes live once no app uses the old version");
+    assert!(Registry::for_app(suite.path(), "photocraft").pending(GLOW).is_none());
+    assert_eq!(loaded(suite.path(), "effectcraft"), ("1.1.0".into(), Ok(BTreeSet::from([Permission::FilesRead]))));
+}
+
+#[test]
+fn an_interrupted_promotion_or_staging_recovers_to_whole_bundles_each_app_approved() {
+    for crash in ["consented", "retired", "published", "restaging"] {
+        let suite = TempDir::new().unwrap();
+        let (mut ec, mut pc) = apps(suite.path());
+        let installed = ec.install(bundle("1.0.0", &[]).path()).unwrap();
+        ec.approve(&installed).unwrap();
+        pc.approve(&installed).unwrap();
+        let wider = ec.install(bundle("1.1.0", &["files.read"]).path()).unwrap();
+        ec.approve(&wider).unwrap();
+        let (live, staged) = (ec.root().join(GLOW), ec.staged_dir(GLOW));
+        let expected = if crash == "restaging" {
+            std::fs::rename(&staged, staged.with_file_name(format!("{REPLACED_DIR}{GLOW}-1-0"))).unwrap();
+            copy_dir(bundle("1.1.1", &["files.read"]).path(), &ec.root().join(format!("{INSTALLING_DIR}{GLOW}-1-0"))).unwrap();
+            [("effectcraft", "1.1.0", true), ("photocraft", "1.0.0", true)]
+        } else {
+            pc.update(|consents| {
+                consents.get_mut(GLOW).unwrap().enabled = false;
+                Ok(())
+            })
+            .unwrap();
+            let retired = ec.root().join(format!("{REPLACED_DIR}{GLOW}-1-0"));
+            if crash != "consented" {
+                std::fs::rename(&live, &retired).unwrap();
+            }
+            if crash == "published" {
+                std::fs::rename(&staged, &live).unwrap();
+            }
+            [("effectcraft", "1.1.0", true), ("photocraft", "1.1.0", false)]
+        };
+        for (app, version, runs) in expected {
+            let (found, grants) = loaded(suite.path(), app);
+            assert_eq!((found.as_str(), grants.is_ok()), (version, runs), "{crash} {app}");
+        }
+        let reopened = Registry::for_app(suite.path(), "effectcraft");
+        assert_eq!(reopened.pending(GLOW).is_some(), crash == "restaging", "{crash}");
+        let leftovers: Vec<_> = [reopened.root().to_path_buf(), reopened.root().join(STAGED_DIR)]
+            .iter()
+            .flat_map(|dir| std::fs::read_dir(dir).unwrap())
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|name| [UNPACKING_DIR, INSTALLING_DIR, REPLACED_DIR, REMOVING_DIR].iter().any(|prefix| name.starts_with(prefix)))
+            .collect();
+        assert_eq!(leftovers, Vec::<String>::new(), "{crash}");
+    }
+}
+
+#[test]
+fn uninstall_removes_a_staged_update_too() {
+    let suite = TempDir::new().unwrap();
+    let (mut ec, _) = apps(suite.path());
+    let installed = ec.install(bundle("1.0.0", &[]).path()).unwrap();
+    ec.approve(&installed).unwrap();
+    let wider = ec.install(bundle("1.1.0", &["files.read"]).path()).unwrap();
+    assert!(wider.dir.is_dir());
+    ec.uninstall(GLOW).unwrap();
+    assert!(!wider.dir.exists());
+    assert!(ec.pending(GLOW).is_none());
+    let fresh = ec.install(bundle("2.0.0", &["clipboard"]).path()).unwrap();
+    assert_eq!(fresh.dir, installed.dir, "a later install goes live, not beside a stale copy");
+}
+
 #[test]
 fn a_version_approved_in_another_app_cannot_be_reused_with_other_files() {
     let suite = TempDir::new().unwrap();
