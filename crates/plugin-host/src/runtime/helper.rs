@@ -62,7 +62,7 @@ impl Helper {
         budget: Duration,
         cancelled: Option<&dyn Fn() -> bool>,
     ) -> Result<Vec<u8>, PluginError> {
-        let mut lease = self.acquire(cancelled)?;
+        let mut lease = self.acquire(cancelled, budget)?;
         let deadline = || Instant::now().checked_add(budget).ok_or_else(|| PluginError::Protocol("invalid helper deadline".into()));
         let result = (|| {
             if lease.process.is_none() {
@@ -83,8 +83,8 @@ impl Helper {
         result
     }
 
-    fn acquire(&self, cancelled: Option<&dyn Fn() -> bool>) -> Result<Lease<'_>, PluginError> {
-        let owner = thread::current().id();
+    fn acquire(&self, cancelled: Option<&dyn Fn() -> bool>, budget: Duration) -> Result<Lease<'_>, PluginError> {
+        let (owner, started) = (thread::current().id(), Instant::now());
         let mut state = self.state.lock().map_err(|_| stopped())?;
         loop {
             if cancelled.is_some_and(|check| check()) {
@@ -103,7 +103,13 @@ impl Helper {
                 Some(_) if cancelled.is_some() => {
                     state = self.available.wait_timeout(state, CANCELLATION_POLL).map_err(|_| stopped())?.0;
                 }
-                Some(_) => state = self.available.wait(state).map_err(|_| stopped())?,
+                Some(_) => {
+                    let left = budget.saturating_sub(started.elapsed());
+                    if left.is_zero() {
+                        return Err(PluginError::Failed("the native plugin is busy".into()));
+                    }
+                    state = self.available.wait_timeout(state, left).map_err(|_| stopped())?.0;
+                }
             }
         }
     }
