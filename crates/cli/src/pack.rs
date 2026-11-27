@@ -5,6 +5,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use craft_plugin::{MANIFEST_FILE, Manifest};
+use craft_plugin_host::{PACKAGE_EXTENSION, PACKAGE_MAX_BYTES, PACKAGE_MAX_ENTRIES};
 use zip::write::SimpleFileOptions;
 
 use crate::{Result, file_in, read_manifest};
@@ -27,12 +28,12 @@ pub(crate) fn run(directory: &Path) -> Result<()> {
     let dir = directory.canonicalize()?;
     let (manifest, text) = read_manifest(&dir)?;
     let mut files = referenced_files(&manifest);
-    let filename = format!("{}-{}.craftplugin", manifest.id, manifest.version);
+    let filename = format!("{}-{}.{PACKAGE_EXTENSION}", manifest.id, manifest.version);
     if Path::new(&filename).file_name() != Some(OsStr::new(&filename)) || files.contains(filename.as_str()) {
         return Err("the manifest must give the package its own filename inside the plugin directory".into());
     }
     files.insert(MANIFEST_FILE);
-    if files.len() > craft_plugin_host::PACKAGE_MAX_ENTRIES {
+    if files.len() > PACKAGE_MAX_ENTRIES {
         return Err("the package has too many files".into());
     }
 
@@ -43,7 +44,7 @@ pub(crate) fn run(directory: &Path) -> Result<()> {
         .compression_method(zip::CompressionMethod::Stored)
         .last_modified_time(zip::DateTime::default())
         .unix_permissions(0o644);
-    let mut remaining = craft_plugin_host::PACKAGE_MAX_BYTES;
+    let mut remaining = PACKAGE_MAX_BYTES;
     for name in files {
         zip.start_file(name, options)?;
         let written = if name == MANIFEST_FILE {

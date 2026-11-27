@@ -33,7 +33,7 @@ fn a_new_standalone_plugin_packs_only_manifest_files_in_sorted_order() {
     fs::write(project.join("en.json"), "{}").unwrap();
     let manifest_path = project.join("plugin.json");
     let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
-    manifest["api"] = 2.into();
+    assert_eq!(manifest["api"], 2);
     manifest["help"] = "docs/help.md".into();
     manifest["changes"] = "CHANGES.md".into();
     manifest["strings"] = serde_json::json!({"en": "en.json"});

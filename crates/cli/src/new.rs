@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use craft_plugin::MANIFEST_FILE;
+use craft_plugin::{API, MANIFEST_FILE};
 
 use crate::Result;
 
@@ -69,6 +69,7 @@ pub(crate) fn run(name: &str) -> Result<()> {
     let dir = Path::new(name);
     let title = name.split('-').map(|word| word[..1].to_ascii_uppercase() + &word[1..]).collect::<Vec<_>>().join(" ");
     let manifest = serde_json::json!({
+        "api": API,
         "id": format!("com.example.{name}"),
         "name": title,
         "version": "0.1.0",
