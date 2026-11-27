@@ -23,12 +23,13 @@ pub(crate) fn run(directory: &Path, bless: bool) -> Result<()> {
     }
     let staged = tempfile::tempdir().map_err(|error| context.error("load", error))?;
     let bundle = stage(&dir, staged.path(), &manifest, &text).map_err(|error| context.error("load", error))?;
-    let plugin = TestPlugin::load(&bundle).map_err(|error| {
-        let phase = if error.starts_with("the plugin could not be loaded:") { "load" } else { "describe" };
-        context.error(phase, error)
+    let plugin = TestPlugin::load(&bundle).map_err(|error| match error.strip_prefix("the plugin could not be loaded: ") {
+        Some(detail) if described_contribution(detail).is_none() => context.error("load", error),
+        Some(detail) => context.describe(detail, &error),
+        None => context.describe(&error, &error),
     })?;
     let contributions = plugin.plugin().contributions();
-    craft_plugin_host::validate(&bundle.manifest, contributions).map_err(|error| context.error("describe", error))?;
+    craft_plugin_host::validate(&bundle.manifest, contributions).map_err(|error| context.describe(&error, &error))?;
 
     let fixtures = fixture_dirs(&dir).map_err(|error| context.error("fixture compare", error))?;
     let mut tested = BTreeSet::new();
@@ -72,9 +73,25 @@ struct Context<'a> {
 }
 
 impl Context<'_> {
+    fn describe(self, detail: &str, error: &str) -> Box<dyn std::error::Error> {
+        match described_contribution(detail) {
+            Some(contribution) => Context { contribution, ..self }.error("describe", error),
+            None => self.error("describe", error),
+        }
+    }
+
     fn error(self, phase: &str, error: impl Display) -> Box<dyn std::error::Error> {
         format!("plugin `{}`, {}, {phase}: {error}", self.plugin, self.contribution).lines().map(str::trim).collect::<Vec<_>>().join(" ").into()
     }
+}
+
+fn described_contribution(error: &str) -> Option<&str> {
+    let (kind, rest) = error.split_once(" `")?;
+    if !matches!(kind, "effect" | "effect id" | "panel" | "command" | "task" | "tool") {
+        return None;
+    }
+    let (id, _) = rest.split_once('`')?;
+    error.get(..kind.len() + id.len() + 3)
 }
 
 fn render_effect(context: Context<'_>, effect: &craft_plugin::EffectSpec, render: Render<'_>, source: Picture) -> Result<Picture> {

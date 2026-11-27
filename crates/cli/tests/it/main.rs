@@ -71,7 +71,10 @@ fn check_describes_wasm_and_renders_a_frame_from_the_host_fixture() {
     fixture(dir.path(), r#"{"id":"test.shared","name":"Shared","version":"1.0.0","entry":{"wasm":"shared.wasm"}}"#);
     assert_eq!(succeeds(dir.path(), &["check"]), "Checked test.shared and rendered 1 effect(s).\n");
     fs::write(dir.path().join("shared.wasm"), b"broken wasm").unwrap();
-    assert!(!invoke(dir.path(), &["check"]).status.success());
+    let output = invoke(dir.path(), &["check"]);
+    assert!(!output.status.success());
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("plugin `test.shared`, bundle, load:"), "{error}");
 }
 
 #[test]
@@ -81,7 +84,7 @@ fn check_reports_a_broken_manifest() {
     let output = invoke(dir.path(), &["check"]);
     assert!(!output.status.success());
     let error = String::from_utf8(output.stderr).unwrap();
-    assert!(error.contains("plugin.json") && error.contains("invalid plugin"), "{error}");
+    assert!(error.contains("plugin `invalid plugin`, bundle, manifest:") && error.contains("plugin.json"), "{error}");
 }
 
 #[cfg(unix)]
@@ -164,4 +167,11 @@ fn check_compares_named_fixtures_and_bless_replaces_the_expected_image() {
     assert_eq!(Picture::open(&expected).unwrap().rgba8(), [255, 255, 255, 255]);
     assert!(!actual.exists() && !diff.exists());
     succeeds(dir.path(), &["check"]);
+
+    fs::write(config, r#"{"effect":"peek","params":{"missing":42}}"#).unwrap();
+    let output = invoke(dir.path(), &["check"]);
+    assert!(!output.status.success());
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("plugin `test.shared`, effect `peek` fixture `white`, layout:"), "{error}");
+    assert!(error.contains("no parameter `missing`"), "{error}");
 }
