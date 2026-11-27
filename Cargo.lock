@@ -268,6 +268,8 @@ name = "craft-ext-market"
 version = "0.1.0"
 dependencies = [
  "craft-ext-core",
+ "craft-ext-store",
+ "getrandom 0.3.4",
  "sha2 0.11.1",
  "tempfile",
 ]
@@ -277,8 +279,13 @@ name = "craft-ext-store"
 version = "0.1.0"
 dependencies = [
  "craft-ext-core",
+ "craft-plugin",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror",
+ "zip",
 ]
 
 [[package]]
@@ -295,6 +302,7 @@ name = "craft-plugin-host"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "craft-ext-store",
  "craft-plugin",
  "craft-plugin-host",
  "getrandom 0.3.4",
