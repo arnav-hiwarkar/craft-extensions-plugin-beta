@@ -70,6 +70,11 @@ pub fn validate_text(text: &str, max_chars: usize, lines: Lines) -> Result<(), T
     Ok(())
 }
 
+/// Lowercase hex of 32 bytes.
+pub fn is_sha256_hex(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
