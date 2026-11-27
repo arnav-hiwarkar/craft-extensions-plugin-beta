@@ -202,7 +202,14 @@ impl Drop for Lease<'_> {
         let mut state = self.helper.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         state.owner = None;
         state.task_waiting = false;
-        state.crashes += u8::from(self.crashed);
+        if self.crashed {
+            state.crashes += 1;
+            if state.crashes == CRASH_LIMIT
+                && let Err(error) = self.helper.bundle.quarantine(QUARANTINED)
+            {
+                log::error!("could not quarantine plugin {}: {error}", self.helper.bundle.manifest.id);
+            }
+        }
         if !thread::panicking() {
             state.process = self.process.take();
         }

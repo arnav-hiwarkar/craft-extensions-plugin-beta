@@ -126,6 +126,7 @@ pub struct Bundle {
     pub manifest: Manifest,
     pub mode: RunMode,
     protected_paths: Option<Vec<PathBuf>>,
+    quarantine: Option<Quarantine>,
 }
 
 impl Bundle {
@@ -134,11 +135,25 @@ impl Bundle {
         let text = std::fs::read_to_string(&file).map_err(|e| BundleError::Io(file, e))?;
         let manifest = Manifest::parse(&text)?;
         let mode = manifest.mode(false);
-        Ok(Bundle { dir: dir.to_path_buf(), manifest, mode, protected_paths: None })
+        Ok(Bundle { dir: dir.to_path_buf(), manifest, mode, protected_paths: None, quarantine: None })
     }
 
     pub fn protected_paths(&self) -> Option<&[PathBuf]> {
         self.protected_paths.as_deref()
+    }
+
+    pub fn quarantine(&self, reason: &str) -> Result<(), BundleError> {
+        let Some(approval) = &self.quarantine else { return Ok(()) };
+        let mut registry = Registry::with_dirs(approval.root.clone(), approval.state.clone(), approval.generation.clone(), None);
+        registry.update(|consents| {
+            if let Some(consent) = consents.get_mut(&approval.id)
+                && consent.approved.as_ref() == Some(&approval.bundle)
+                && consent.quarantined.is_none()
+            {
+                consent.quarantined = Some(reason.to_owned());
+            }
+            Ok(())
+        })
     }
 
     pub fn manifest_of(source: &Path) -> Result<Manifest, BundleError> {
@@ -166,7 +181,7 @@ impl Bundle {
             String::from_utf8(text).map_err(|e| BundleError::Io(dir.join(MANIFEST_FILE), std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
         let manifest = Manifest::parse(&text)?;
         let mode = manifest.mode(false);
-        Ok((Bundle { dir: dir.to_path_buf(), manifest, mode, protected_paths: None }, digest))
+        Ok((Bundle { dir: dir.to_path_buf(), manifest, mode, protected_paths: None, quarantine: None }, digest))
     }
 
     /// The entry file's bytes, only if the bundle still has the digest it was started with.
@@ -204,6 +219,15 @@ pub struct Consent {
 pub struct Approved {
     pub version: String,
     pub digest: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Quarantine {
+    root: PathBuf,
+    state: PathBuf,
+    generation: PathBuf,
+    id: String,
+    bundle: Approved,
 }
 
 pub struct ApprovedBundle {
@@ -370,7 +394,15 @@ impl Registry {
         if approved.digest != found {
             return Err(Refusal::Changed(format!("approved {} {:.12}, found {} {found:.12}", approved.version, approved.digest, manifest.version)));
         }
-        Ok(ApprovedBundle { grants: manifest.permissions.clone(), digest: found, bundle: self.running(&bundle) })
+        let mut running = self.running(&bundle);
+        running.quarantine = Some(Quarantine {
+            root: self.root.clone(),
+            state: self.state.clone(),
+            generation: self.generation.clone(),
+            id: manifest.id.clone(),
+            bundle: approved.clone(),
+        });
+        Ok(ApprovedBundle { grants: manifest.permissions.clone(), digest: found, bundle: running })
     }
 
     pub fn running(&self, bundle: &Bundle) -> Bundle {
