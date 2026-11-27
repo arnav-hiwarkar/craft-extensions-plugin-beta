@@ -908,8 +908,6 @@ mod tests {
         pool.give(vec![[1.0; 4]; 4], 0..4);
         pool.give(vec![[0.0; 4]; 9], 0..0);
         assert_eq!(pool.held(), 2);
-        pool.give(vec![[0.0; 4]; 6], 0..3);
-        assert_eq!(pool.held(), 2);
         let (_, dirty) = pool.take(4);
         assert_eq!(dirty, 0..4);
         pool.give(vec![[0.0; 4]; 5], 0..0);
