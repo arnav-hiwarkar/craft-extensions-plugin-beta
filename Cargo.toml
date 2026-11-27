@@ -11,6 +11,7 @@ repository = "https://github.com/storytold/craft-extensions"
 
 [workspace.dependencies]
 craft-ext-core = { path = "crates/ext-core" }
+craft-ext-store = { path = "crates/ext-store" }
 craft-plugin = { path = "crates/plugin-sdk" }
 craft-plugin-host = { path = "crates/plugin-host" }
 craft-plugin-ui = { path = "crates/plugin-ui" }

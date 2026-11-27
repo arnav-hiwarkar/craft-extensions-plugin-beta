@@ -1,3 +1,9 @@
+//! Unpacking a `.craftplugin` archive nobody has vouched for.
+//!
+//! Invariants: entry names stay inside the destination; only plain files and folders; no encrypted
+//! entries; the archive size, the entry count and the unpacked total are capped while streaming, so a
+//! lying header or a compression bomb cannot fill the disk.
+
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -5,6 +11,7 @@ use std::path::{Path, PathBuf};
 pub const MAX_ENTRIES: usize = 4096;
 pub const MAX_UNPACKED_BYTES: u64 = 512 * 1024 * 1024;
 pub const EXTENSION: &str = "craftplugin";
+pub const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
 
 const FILE_KIND_MASK: u32 = 0o170_000;
 const REGULAR_FILE: u32 = 0o100_000;
@@ -24,6 +31,10 @@ pub enum PackageError {
     TooManyEntries,
     #[error("the package unpacks to more than {} MiB", MAX_UNPACKED_BYTES / (1024 * 1024))]
     TooLarge,
+    #[error("the package file is larger than {} MiB", MAX_ARCHIVE_BYTES / (1024 * 1024))]
+    ArchiveTooLarge,
+    #[error("the package entry `{0}` is encrypted")]
+    Encrypted(String),
 }
 
 fn safe_relative(name: &str) -> Option<PathBuf> {
@@ -58,6 +69,9 @@ pub fn unpack(archive: &Path, destination: &Path) -> Result<(), PackageError> {
         move |e| PackageError::Io(path, e)
     };
     let file = File::open(archive).map_err(io(archive))?;
+    if file.metadata().map_err(io(archive))?.len() > MAX_ARCHIVE_BYTES {
+        return Err(PackageError::ArchiveTooLarge);
+    }
     let mut zip = zip::ZipArchive::new(file).map_err(|e| PackageError::Archive(archive.to_path_buf(), e.to_string()))?;
     if zip.len() > MAX_ENTRIES {
         return Err(PackageError::TooManyEntries);
@@ -68,6 +82,9 @@ pub fn unpack(archive: &Path, destination: &Path) -> Result<(), PackageError> {
         let mut entry = zip.by_index(index).map_err(|e| PackageError::Archive(archive.to_path_buf(), e.to_string()))?;
         let name = entry.name().map_err(|e| PackageError::Archive(archive.to_path_buf(), e.to_string()))?.to_string();
         let relative = safe_relative(&name).ok_or_else(|| PackageError::UnsafePath(name.clone()))?;
+        if entry.encrypted() {
+            return Err(PackageError::Encrypted(name));
+        }
         let kind = entry.unix_mode().map(|mode| mode & FILE_KIND_MASK);
         let is_dir = entry.is_dir();
         if entry.is_symlink() || !matches!(kind, None | Some(REGULAR_FILE) | Some(DIRECTORY)) || (kind == Some(DIRECTORY)) != is_dir && kind.is_some()
