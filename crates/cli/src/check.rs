@@ -81,7 +81,7 @@ fn render_effect(context: Context<'_>, effect: &craft_plugin::EffectSpec, render
     let render =
         effect.params.iter().filter(|param| param.kind == ParamKind::Layer).fold(render, |render, param| render.layer(&param.id, source.clone()));
     render.layout().map_err(|error| context.error("layout", error))?;
-    Ok(render.run().map_err(|error| context.error("render", error))?)
+    render.run().map_err(|error| context.error("render", error))
 }
 
 fn fixture_dirs(dir: &Path) -> Result<Vec<PathBuf>> {

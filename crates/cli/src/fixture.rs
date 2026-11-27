@@ -49,7 +49,7 @@ pub(crate) fn compare(dir: &Path, actual: &Picture, tolerance: u8, bless: bool) 
             Ok(expected) if (expected.width, expected.height) == (actual.width, actual.height) => {
                 let found = difference(&expected.rgba8(), &actual.rgba8(), actual.width, tolerance);
                 found.first.map(|(x, y)| {
-                    let pixels = found.image.chunks_exact(4).map(|pixel| std::array::from_fn(|i| f32::from(pixel[i]) / 255.0)).collect();
+                    let pixels = found.image.as_chunks::<4>().0.iter().map(|pixel| pixel.map(|channel| f32::from(channel) / 255.0)).collect();
                     (
                         Picture { width: actual.width, height: actual.height, pixels },
                         format!(
