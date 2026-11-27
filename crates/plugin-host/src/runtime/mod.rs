@@ -415,7 +415,9 @@ impl Host for Detached {}
 #[cfg(feature = "testing")]
 fn test_guest(plugin: &craft_plugin::Plugin, request: &[u8], io: Io<'_>, cx: &mut HostCx<'_>) -> Vec<u8> {
     let mut io = pixels::Pixels::from(io);
-    let mut pixels = io.parts(true).0.concat();
+    let (parts, blank) = io.parts(true);
+    let mut pixels = parts.concat();
+    pixels.resize(pixels.len() + blank / size_of::<craft_plugin::Pixel>(), [0.0; 4]);
     let mut respond = |request: &[u8], bulk: &[u8]| {
         let (reply, bulk) = serve::guarded(cx, request, bulk);
         (reply, bulk.bytes().to_vec())

@@ -1714,6 +1714,39 @@ fn several_generator_plugins_rendering_alternately_share_at_most_two_buffers_and
     }
 }
 
+struct Scribbles(Option<Arc<AtomicUsize>>);
+
+impl Host for Scribbles {
+    fn finish(&mut self, written: &mut [Pixel]) {
+        match &self.0 {
+            None => written.fill([9.0; 4]),
+            Some(seen) => {
+                seen.fetch_add(written.iter().filter(|pixel| pixel[3] != 0.0 && pixel[3] != 1.0).count(), Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_generator_band_never_shows_what_an_earlier_finish_wrote_outside_its_rectangle() {
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+    each_kind(|kind| {
+        let loaded = load(kind, &[]);
+        let mut cx = cx(300, 260);
+        cx.params.insert("drawn".into(), craft_plugin_host::Value::Bool(true));
+        let layout = loaded.plugin.call::<Layout>(&Call::Layout { effect: "sprite".into(), cx: cx.clone() }, None, &mut Recorder::default()).unwrap();
+        let mut first = vec![[0.5; 4]; 300 * 260];
+        pool.install(|| loaded.plugin.render("sprite", &cx, &layout, None, &mut first, || Scribbles(None))).unwrap();
+        assert!(first.iter().all(|pixel| *pixel == [9.0; 4]), "{kind:?}: the first finish wrote every pixel it was given");
+        let seen = Arc::new(AtomicUsize::new(0));
+        let mut second = vec![[0.5; 4]; 300 * 260];
+        let area = pool.install(|| loaded.plugin.render("sprite", &cx, &layout, None, &mut second, || Scribbles(Some(seen.clone())))).unwrap();
+        assert_eq!(area, Rect { left: 50, top: 30, right: 250, bottom: 230 }, "{kind:?}");
+        assert_eq!(seen.load(Ordering::Relaxed), 0, "{kind:?}: the second finish saw pixels from an earlier frame");
+        assert!(second.iter().all(|pixel| *pixel != [9.0; 4]), "{kind:?}");
+    });
+}
+
 #[test]
 fn a_generator_whose_last_band_fails_leaves_its_input_whole() {
     let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();

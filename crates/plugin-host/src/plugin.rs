@@ -24,12 +24,18 @@ const MIN_BAND_ROWS: usize = 64;
 const STAGED_BYTES: usize = 1 << 30;
 const SEPARATE_INSTANCES_LEVEL: u32 = 2;
 
-mod zeroed_pool {
+mod frames {
     use super::Pixel;
     use std::sync::Mutex;
 
     const KEPT: usize = 2;
+    const KEPT_BYTES: usize = 128 << 20;
+
     static POOL: Mutex<Vec<Vec<Pixel>>> = Mutex::new(Vec::new());
+
+    fn bytes(buffer: &Vec<Pixel>) -> usize {
+        buffer.capacity() * size_of::<Pixel>()
+    }
 
     pub(super) fn take(len: usize) -> Vec<Pixel> {
         let Ok(mut kept) = POOL.lock() else { return vec![[0.0; 4]; len] };
@@ -45,19 +51,21 @@ mod zeroed_pool {
     pub(super) fn give(buffer: Vec<Pixel>) {
         if let Ok(mut kept) = POOL.lock()
             && kept.len() < KEPT
+            && !buffer.is_empty()
+            && kept.iter().map(bytes).sum::<usize>() + bytes(&buffer) <= KEPT_BYTES
         {
             kept.push(buffer);
         }
     }
 
-    pub fn held() -> usize {
+    pub(super) fn held() -> usize {
         POOL.lock().map_or(0, |kept| kept.len())
     }
 }
 
 #[doc(hidden)]
 pub fn pooled_generator_buffers() -> usize {
-    zeroed_pool::held()
+    frames::held()
 }
 
 fn plain_id(id: &str) -> bool {
@@ -111,7 +119,7 @@ pub(crate) enum Io<'a> {
     None,
     InPlace(&'a mut [Pixel]),
     Region { input: &'a [Pixel], output: &'a mut [Pixel], skip: usize },
-    Render { input: &'a [Pixel], out: &'a mut [Pixel], at: Rect },
+    Render { input: &'a [Pixel], out: &'a mut [Pixel], at: Rect, blank: bool },
     Draw { out: &'a mut [Pixel], at: Rect },
     Pass { src: &'a [Pixel], aux: &'a [Pixel], out: &'a mut [Pixel] },
 }
@@ -388,17 +396,13 @@ impl Plugin {
             _ => rows,
         };
         let input: &[Pixel] = pixels;
-        let mut output = if pointwise && !ignores {
-            let mut shown = Vec::with_capacity(out_width * rows);
-            for row in input.chunks_exact(width).skip(area.top as usize).take(rows) {
-                shown.extend_from_slice(&row[area.left as usize..area.right as usize]);
+        let starts_blank = separate && (ignores || !pointwise);
+        let mut output = frames::take(out_width * rows);
+        if pointwise && !ignores {
+            for (shown, row) in output.chunks_exact_mut(out_width).zip(input.chunks_exact(width).skip(area.top as usize)) {
+                shown.copy_from_slice(&row[area.left as usize..area.right as usize]);
             }
-            shown
-        } else if ignores {
-            zeroed_pool::take(out_width * rows)
-        } else {
-            vec![[0.0; 4]; out_width * rows]
-        };
+        }
         let drawn = output.par_chunks_mut(band_rows * out_width).enumerate().map(|(band, written)| {
             let top = area.top + (band * band_rows) as i32;
             let out = Rect { top, bottom: top + (written.len() / out_width) as i32, ..area };
@@ -431,29 +435,22 @@ impl Plugin {
                 if ignores {
                     self.exchange(&call, Io::Draw { out: written, at: out }, &mut host, Some(&memo))?
                 } else {
-                    self.exchange(&call, Io::Render { input: held, out: written, at: out }, &mut host, Some(&memo))?
+                    self.exchange(&call, Io::Render { input: held, out: written, at: out, blank: !pointwise }, &mut host, Some(&memo))?
                 }
             };
+            let drawn = drawn_in(reply, out);
+            if starts_blank {
+                let copied = if drawn.is_empty() { 0..0 } else { (drawn.top - top) as usize..(drawn.bottom - top) as usize };
+                written[..copied.start * out_width].fill([0.0; 4]);
+                written[copied.end * out_width..].fill([0.0; 4]);
+            }
             host.finish(written);
-            Ok(drawn_in(reply, out))
+            Ok(drawn)
         });
         let drawn = drawn.collect::<Result<Vec<Rect>, PluginError>>()?;
         self.commit(memo, &make_host())?;
-        if !ignores {
-            *pixels = output;
-            return Ok(cropped(pixels, area, &drawn));
-        }
-        let (rect, kept) = cropped_from(&output, area, &drawn);
-        let Some(kept) = kept else {
-            *pixels = output;
-            return Ok(rect);
-        };
-        for row in output.chunks_exact_mut(out_width).skip((rect.top - area.top) as usize).take(rect.height() as usize) {
-            row[(rect.left - area.left) as usize..(rect.right - area.left) as usize].fill([0.0; 4]);
-        }
-        zeroed_pool::give(output);
-        *pixels = kept;
-        Ok(rect)
+        frames::give(std::mem::replace(pixels, output));
+        Ok(cropped(pixels, area, &drawn))
     }
 
     pub fn accept_drop(&self, path: &std::path::Path) -> Result<(), String> {
@@ -730,7 +727,7 @@ pub(crate) fn drawn_in(reply: Option<Rendered>, band: Rect) -> Rect {
 fn cropped(pixels: &mut Vec<Pixel>, area: Rect, bands: &[Rect]) -> Rect {
     let (rect, kept) = cropped_from(pixels, area, bands);
     if let Some(kept) = kept {
-        *pixels = kept;
+        frames::give(std::mem::replace(pixels, kept));
     }
     rect
 }
@@ -812,20 +809,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_pool_hands_back_the_same_buffer_keeps_at_most_two_and_drops_one_of_the_wrong_size() {
-        let first = zeroed_pool::take(7);
-        let second = zeroed_pool::take(7);
+    fn the_pool_hands_back_the_same_buffer_keeps_at_most_two_and_128_mib_and_drops_one_of_the_wrong_size() {
+        let first = frames::take(7);
+        let second = frames::take(7);
         let (first_at, second_at) = (first.as_ptr(), second.as_ptr());
-        zeroed_pool::give(first);
-        zeroed_pool::give(second);
-        zeroed_pool::give(vec![[0.0; 4]; 7]);
-        assert_eq!(zeroed_pool::held(), 2);
-        let again = zeroed_pool::take(7);
+        frames::give(first);
+        frames::give(second);
+        frames::give(vec![[0.0; 4]; 7]);
+        assert_eq!(frames::held(), 2);
+        let again = frames::take(7);
         assert!(again.as_ptr() == first_at || again.as_ptr() == second_at);
-        assert_eq!(zeroed_pool::held(), 1);
-        zeroed_pool::give(again);
-        assert_eq!(zeroed_pool::take(9), vec![[0.0; 4]; 9]);
-        assert_eq!(zeroed_pool::held(), 0);
+        assert_eq!(frames::held(), 1);
+        frames::give(again);
+        assert_eq!(frames::take(9), vec![[0.0; 4]; 9]);
+        assert_eq!(frames::held(), 0);
+        let mut huge = Vec::with_capacity((128 << 20) / size_of::<Pixel>() + 1);
+        huge.push([0.0; 4]);
+        frames::give(huge);
+        assert_eq!(frames::held(), 0);
     }
 
     #[test]

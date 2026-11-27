@@ -22,6 +22,7 @@ use crate::registry::{Bundle, Refusal, Roots};
 const CRASH_LIMIT: u8 = 4;
 const QUARANTINED: &str = "its native helper stopped four times";
 const CANCELLATION_POLL: Duration = Duration::from_millis(50);
+static ZEROS: [u8; 1 << 16] = [0; 1 << 16];
 
 pub(super) struct Helper {
     bundle: Bundle,
@@ -299,7 +300,9 @@ impl Process {
     ) -> Result<Vec<u8>, PluginError> {
         let mut socket = Timed { socket: &self.socket, deadline, cancelled };
         let mut pixels = Pixels::from(pixels);
-        let payload = pixels.parts(true).0.map(bytemuck::cast_slice::<Pixel, u8>);
+        let (parts, blank) = pixels.parts(true);
+        let zeros = (0..blank).step_by(ZEROS.len()).map(|at| &ZEROS[..(blank - at).min(ZEROS.len())]);
+        let payload: Vec<&[u8]> = parts.map(bytemuck::cast_slice::<Pixel, u8>).into_iter().chain(zeros).collect();
         let result: usize = payload.iter().map(|part| part.len()).sum();
         wire::write_message(&mut socket, Kind::Call, request, &payload).map_err(call_error)?;
         loop {
