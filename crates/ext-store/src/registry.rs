@@ -125,6 +125,7 @@ pub struct Bundle {
     pub dir: PathBuf,
     pub manifest: Manifest,
     pub mode: RunMode,
+    protected_paths: Option<Vec<PathBuf>>,
 }
 
 impl Bundle {
@@ -133,7 +134,11 @@ impl Bundle {
         let text = std::fs::read_to_string(&file).map_err(|e| BundleError::Io(file, e))?;
         let manifest = Manifest::parse(&text)?;
         let mode = manifest.mode(false);
-        Ok(Bundle { dir: dir.to_path_buf(), manifest, mode })
+        Ok(Bundle { dir: dir.to_path_buf(), manifest, mode, protected_paths: None })
+    }
+
+    pub fn protected_paths(&self) -> Option<&[PathBuf]> {
+        self.protected_paths.as_deref()
     }
 
     pub fn manifest_of(source: &Path) -> Result<Manifest, BundleError> {
@@ -161,7 +166,7 @@ impl Bundle {
             String::from_utf8(text).map_err(|e| BundleError::Io(dir.join(MANIFEST_FILE), std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
         let manifest = Manifest::parse(&text)?;
         let mode = manifest.mode(false);
-        Ok((Bundle { dir: dir.to_path_buf(), manifest, mode }, digest))
+        Ok((Bundle { dir: dir.to_path_buf(), manifest, mode, protected_paths: None }, digest))
     }
 
     /// The entry file's bytes, only if the bundle still has the digest it was started with.
@@ -272,6 +277,11 @@ impl Registry {
         };
         paths.push(self.generation.clone());
         paths.push(self.generation.with_extension("lock"));
+        paths.push(self.generation.with_extension("new"));
+        paths.push(self.root.join(ORIGINS_DIR));
+        if self.apps.is_none() {
+            paths.push(self.state.join(format!("{STATE_FILE}.new")));
+        }
         let children = |dir: &Path| -> Vec<PathBuf> {
             std::fs::read_dir(dir).map(|entries| entries.filter_map(|e| Some(e.ok()?.path())).collect()).unwrap_or_default()
         };
@@ -364,7 +374,9 @@ impl Registry {
     }
 
     pub fn running(&self, bundle: &Bundle) -> Bundle {
-        bundle.clone().with_mode(self.mode(&bundle.manifest))
+        let mut running = bundle.clone().with_mode(self.mode(&bundle.manifest));
+        running.protected_paths = Some(self.protected_paths(&bundle.manifest.id));
+        running
     }
 
     pub fn data_dir(&self, id: &str) -> PathBuf {

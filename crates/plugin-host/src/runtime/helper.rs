@@ -143,7 +143,8 @@ fn paths(entry: &Path, bundle: &Path, data: &Path, protected: &[PathBuf]) -> io:
     if !entry.starts_with(&bundle) || bundle.starts_with(&data) || data.starts_with(&bundle) {
         return Err(wire::invalid("the helper needs a library inside its bundle and a separate data folder"));
     }
-    for protected in protected.iter().filter_map(|path| serve::canonical_target(path).ok()) {
+    for protected in protected {
+        let protected = serve::canonical_target(protected)?;
         let overlaps = |path: &Path| path.starts_with(&protected) || protected.starts_with(path);
         if overlaps(&data) || (protected != bundle && overlaps(&bundle)) {
             return Err(wire::invalid("the native helper's folders overlap a protected app path"));

@@ -418,9 +418,11 @@ fn user_path(plugin: &Identity, path: &Path) -> Result<PathBuf, String> {
         return Err(format!("`{}` must not contain `..`", path.display()));
     }
     let real = canonical_target(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let owned = protected.iter().any(|folder| path.starts_with(folder) || real.starts_with(canonical_target(folder).as_deref().unwrap_or(folder)));
-    if owned {
-        return Err("that folder belongs to the app".into());
+    for folder in protected {
+        let canonical = canonical_target(folder).map_err(|e| format!("could not check a protected app path: {e}"))?;
+        if path.starts_with(folder) || real.starts_with(canonical) {
+            return Err("that folder belongs to the app".into());
+        }
     }
     Ok(real)
 }
