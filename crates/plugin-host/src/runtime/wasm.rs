@@ -66,12 +66,12 @@ pub(crate) struct WasmModule {
 }
 
 impl WasmModule {
-    pub fn load(name: &str, cache: &Path, read: impl FnOnce() -> Result<Vec<u8>, PluginError>) -> Result<WasmModule, PluginError> {
+    pub fn load(name: &str, cache: &Path, read: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<WasmModule, PluginError> {
         let engine = engine()?;
         crate::measure::add(|live| &live.module_loads, 1);
         let compile = || {
             crate::measure::add(|live| &live.module_compiles, 1);
-            read().map_err(|error| error.to_string())
+            read()
         };
         let module = wasm_cache::load(engine, name, cache, compile).map_err(PluginError::Load)?;
         let mut linker = Linker::new(engine);

@@ -63,7 +63,7 @@ pub(crate) fn pack_to(dir: &Path, target: impl FnOnce(&Manifest) -> PathBuf) -> 
             zip.write_all(text.as_bytes())?;
             text.len() as u64
         } else {
-            let file = File::open(file_in(&dir, name)?)?;
+            let file = File::open(file_in(dir, name)?)?;
             io::copy(&mut io::Read::take(file, remaining.saturating_add(1)), &mut zip)?
         };
         remaining = remaining.checked_sub(written).ok_or("the package exceeds the unpacked size limit")?;

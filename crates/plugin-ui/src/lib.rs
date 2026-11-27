@@ -87,7 +87,6 @@ pub trait Host {
         None
     }
 
-    #[expect(clippy::disallowed_types)]
     fn combo_box(&self, ui: &mut egui::Ui, id: egui::IdSalt, label: &str, selected: String, menu: &mut dyn FnMut(&mut egui::Ui)) -> egui::Response {
         egui::ComboBox::new(id, label).selected_text(selected).show_ui(ui, menu).response
     }
