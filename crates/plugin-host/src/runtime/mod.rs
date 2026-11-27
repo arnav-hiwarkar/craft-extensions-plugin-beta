@@ -42,8 +42,8 @@ struct LazyModule {
 }
 
 impl LazyModule {
-    fn bytes(&self) -> Result<Vec<u8>, PluginError> {
-        self.bundle.entry_if_unchanged(&self.digest).map_err(PluginError::Load)
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        self.bundle.entry_if_unchanged(&self.digest)
     }
 
     fn get(&self) -> Result<&WasmModule, PluginError> {
@@ -51,7 +51,7 @@ impl LazyModule {
             let (name, bytes) = match &self.kept {
                 Some((name, _)) => (name.clone(), None),
                 None => {
-                    let bytes = self.bytes()?;
+                    let bytes = self.bytes().map_err(PluginError::Load)?;
                     (wasm::name_of(&bytes)?, Some(bytes))
                 }
             };

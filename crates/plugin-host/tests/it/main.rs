@@ -111,11 +111,15 @@ fn load_before_regions() -> Loaded {
 }
 
 fn open(dir: tempfile::TempDir, bundle: Bundle) -> Loaded {
+    open_protecting(dir, bundle, Vec::new())
+}
+
+fn open_protecting(dir: tempfile::TempDir, bundle: Bundle, protected: Vec<PathBuf>) -> Loaded {
     let data = tempfile::tempdir().unwrap();
     let grants = bundle.manifest.permissions.clone();
     let limits = Limits { interactive: Duration::from_millis(400), work: Duration::from_millis(400) };
     let digest = bundle.digest().unwrap();
-    let plugin = Plugin::open_with_protected_paths(&bundle, &digest, grants, data.path().join("data"), limits, Vec::new()).unwrap();
+    let plugin = Plugin::open_with_protected_paths(&bundle, &digest, grants, data.path().join("data"), limits, protected).unwrap();
     Loaded { _dir: dir, data, plugin }
 }
 
@@ -126,6 +130,7 @@ struct Recorder {
     clipboard: String,
     answer: Option<serde_json::Value>,
     panels: Vec<(String, bool)>,
+    stall: Duration,
 }
 
 impl Host for Recorder {
@@ -138,6 +143,7 @@ impl Host for Recorder {
     }
 
     fn command(&mut self, id: &str, params: Value) -> Result<Value, String> {
+        std::thread::sleep(self.stall);
         self.commands.push(id.to_string());
         Ok(json!({"echo": params}))
     }
@@ -1016,9 +1022,7 @@ fn an_effect_whose_last_band_fails_leaves_each_other_band_finished_or_as_it_was(
             }
             let band = 3 * 128;
             let (earlier, last) = pixels.split_at(source.len() - band);
-            let last_is_written = last.iter().all(|pixel| *pixel == [9.0; 4]);
-            let last_is_untouched = last == &source[source.len() - band..];
-            assert!(if kind == Kind::Native { last_is_written } else { last_is_untouched }, "{kind:?}: the failing band");
+            assert!(last == &source[source.len() - band..], "{kind:?}: the failing band");
             for (at, rows) in earlier.chunks(band).enumerate() {
                 let written = rows.iter().all(|pixel| *pixel == [9.0; 4]);
                 let untouched = rows == &source[at * band..(at + 1) * band];
@@ -1384,8 +1388,10 @@ fn a_new_save_target_is_created_in_the_folder_the_user_picked_even_if_that_folde
 #[test]
 fn a_save_target_picked_inside_the_apps_folders_is_refused() {
     each_kind(|kind| {
-        let loaded = load(kind, &[]);
-        let planted = loaded.data.path().join("planted.json");
+        let (dir, bundle) = bundle(kind, &[]);
+        let apps = tempfile::tempdir().unwrap();
+        let loaded = open_protecting(dir, bundle, vec![apps.path().to_path_buf()]);
+        let planted = apps.path().join("effectcraft/state.json");
         let mut host = Recorder { picked: Some(planted.clone()), ..Default::default() };
         let error = command(&loaded, "pick-and-save", &mut host).unwrap_err().to_string();
         assert!(error.contains("that folder belongs to the app"), "{kind:?} {error}");
@@ -1393,29 +1399,13 @@ fn a_save_target_picked_inside_the_apps_folders_is_refused() {
     });
 }
 
-#[cfg(unix)]
 #[test]
-fn a_sandboxed_call_whose_file_write_stalls_returns_only_after_the_write_landed() {
-    let outside = tempfile::tempdir().unwrap();
-    let stalled = outside.path().join("stalled");
-    assert!(Command::new("mkfifo").arg(&stalled).status().unwrap().success());
-    let loaded = load(Kind::Wasm, &["files.read", "files.write"]);
-    std::fs::write(loaded._dir.path().join("user-target.txt"), stalled.to_str().unwrap()).unwrap();
-    std::thread::scope(|scope| {
-        let reader = scope.spawn(|| {
-            std::thread::sleep(Duration::from_millis(700));
-            let released = std::time::Instant::now();
-            let mut written = String::new();
-            std::io::Read::read_to_string(&mut std::fs::File::open(&stalled).unwrap(), &mut written).unwrap();
-            (released, written)
-        });
-        let error = command(&loaded, "write-user", &mut Recorder::default()).unwrap_err().to_string();
-        let returned = std::time::Instant::now();
-        let (released, written) = reader.join().unwrap();
-        assert!(error.contains("the plugin passed its time limit while the host served a call"), "{error}");
-        assert!(returned > released, "the call returned {:?} before the disk let the write through", released - returned);
-        assert_eq!(written, "written by plugin");
-    });
+fn a_sandboxed_call_whose_host_request_stalls_returns_only_after_the_request_finished() {
+    let loaded = load(Kind::Wasm, &["document.write"]);
+    let mut host = Recorder { stall: Duration::from_millis(700), ..Default::default() };
+    let error = command(&loaded, "mark", &mut host).unwrap_err().to_string();
+    assert!(error.contains("the plugin passed its time limit while the host served a call"), "{error}");
+    assert_eq!(host.commands, ["layer.newNull"]);
 }
 
 const PASS_FRAME: [u32; 2] = [37, 301];

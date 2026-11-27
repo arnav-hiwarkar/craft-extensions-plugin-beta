@@ -42,7 +42,7 @@ fn a_plugin_installs_once_and_each_app_enables_it_on_its_own() {
     assert!(ec.generation() > before);
 
     let seen: Vec<_> = pc.bundles().into_iter().flatten().map(|b| b.dir).collect();
-    assert_eq!(seen, [installed.dir.clone()], "the other app sees the same install");
+    assert_eq!(seen, std::slice::from_ref(&installed.dir), "the other app sees the same install");
     assert_eq!(ec.grants(&installed), Err(Refusal::NotApproved), "an install enables nothing");
     assert_eq!(pc.grants(&installed), Err(Refusal::NotApproved));
 
