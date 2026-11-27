@@ -51,7 +51,7 @@ impl<'a> Pixels<'a> {
     }
 
     pub fn clear_target(&self) -> bool {
-        matches!(self.target, Target::Blank | Target::Pass)
+        matches!(self.target, Target::Draw | Target::Blank | Target::Pass)
     }
 
     pub fn written(&mut self, reply: &[u8]) -> Option<(usize, &mut [Pixel])> {
