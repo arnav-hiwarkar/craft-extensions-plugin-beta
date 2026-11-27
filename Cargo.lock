@@ -255,6 +255,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-ext-manager"
+version = "0.1.0"
+dependencies = [
+ "craft-ext-manager",
+ "egui",
+ "egui_kittest",
+]
+
+[[package]]
 name = "craft-ext-market"
 version = "0.1.0"
 dependencies = [
@@ -276,6 +285,7 @@ dependencies = [
 name = "craft-plugin"
 version = "0.1.0"
 dependencies = [
+ "semver",
  "serde",
  "serde_json",
 ]

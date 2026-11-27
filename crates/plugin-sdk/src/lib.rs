@@ -16,7 +16,7 @@ pub use curve::{Curve, MAX_CURVE_POINTS, default_curves_text};
 pub use effect::{Aux, Cx, Effect, Frame, Image, Pass, Press, Rows};
 pub use gradient::{Gradient, MAX_GRADIENT_STOPS};
 pub use kernels::*;
-pub use manifest::{ContributedPreset, Contributes, Entry, MANIFEST_FILE, Manifest, ManifestError, Permission, RunMode, native_target};
+pub use manifest::{API, ContributedPreset, Contributes, Entry, MANIFEST_FILE, Manifest, ManifestError, Permission, RunMode, native_target};
 pub use plugin::{Error, Plugin, Result, Task};
 pub use typed::{FromParam, LayerParam};
 pub use ui::{Canvas, ListOptions, Menu, Panel, Picked, Selection, Ui};

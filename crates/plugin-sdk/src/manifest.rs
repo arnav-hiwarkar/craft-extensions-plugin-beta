@@ -7,6 +7,9 @@ use crate::wire::Value;
 
 pub const MANIFEST_FILE: &str = "plugin.json";
 
+/// The newest manifest `api` this kit understands. A host refuses a plugin that asks for a newer one.
+pub const API: u32 = 2;
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Manifest {
     pub id: String,
@@ -22,6 +25,28 @@ pub struct Manifest {
     pub contributes: Contributes,
     #[serde(default)]
     pub permissions: BTreeSet<Permission>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub api: u32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub apps: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reasons: BTreeMap<Permission, String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub license: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub strings: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<String>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -117,6 +142,11 @@ pub enum ManifestError {
     DataOnlyPermissions,
     Preset(String),
     Lut(String),
+    Api(u32),
+    Version(String),
+    AppRange { app: String, range: String },
+    Reason(Permission),
+    BundlePath { field: &'static str, path: String },
 }
 
 impl fmt::Display for ManifestError {
@@ -138,6 +168,17 @@ impl fmt::Display for ManifestError {
             }
             ManifestError::Preset(problem) => write!(f, "plugin.json preset {problem}"),
             ManifestError::Lut(path) => write!(f, "plugin.json lut `{path}` must be a .cube file name inside the plugin folder, listed once"),
+            ManifestError::Api(api) => write!(f, "plugin.json asks for api {api}, but this app understands api {API} at most; update the app"),
+            ManifestError::Version(version) => write!(f, "plugin.json version `{version}` is not a semantic version such as 1.2.0"),
+            ManifestError::AppRange { app, range } => {
+                write!(f, "plugin.json apps.{app} `{range}` is not a version range such as \">=0.9\" or \"^1.2\"")
+            }
+            ManifestError::Reason(permission) => {
+                write!(f, "plugin.json gives a reason for `{permission}`, which is not in `permissions`; add it there or remove the reason")
+            }
+            ManifestError::BundlePath { field, path } => {
+                write!(f, "plugin.json {field} `{path}` must be a relative path inside the plugin folder, such as docs/help.md")
+            }
         }
     }
 }
@@ -161,6 +202,7 @@ impl Manifest {
         if self.version.trim().is_empty() {
             return Err(ManifestError::Field("version"));
         }
+        self.validate_v2()?;
         let paths: Vec<&String> = self.entry.wasm.iter().chain(self.entry.native.values()).collect();
         self.contributes.validate()?;
         if paths.is_empty() {
@@ -174,6 +216,49 @@ impl Manifest {
         match paths.into_iter().find(|path| !valid_entry_path(path)) {
             Some(path) => Err(ManifestError::EntryPath(path.clone())),
             None => Ok(()),
+        }
+    }
+
+    fn validate_v2(&self) -> Result<(), ManifestError> {
+        if self.api > API {
+            return Err(ManifestError::Api(self.api));
+        }
+        if self.effective_api() >= 2 && semver::Version::parse(&self.version).is_err() {
+            return Err(ManifestError::Version(self.version.clone()));
+        }
+        if let Some((app, range)) = self.apps.iter().find(|(_, range)| semver::VersionReq::parse(range).is_err()) {
+            return Err(ManifestError::AppRange { app: app.clone(), range: range.clone() });
+        }
+        if let Some(permission) = self.reasons.keys().find(|permission| !self.permissions.contains(permission)) {
+            return Err(ManifestError::Reason(*permission));
+        }
+        let paths = self
+            .help
+            .iter()
+            .map(|path| ("help", path))
+            .chain(self.changes.iter().map(|path| ("changes", path)))
+            .chain(self.strings.values().map(|path| ("strings", path)));
+        match paths.into_iter().find(|(_, path)| !valid_bundle_path(path)) {
+            Some((field, path)) => Err(ManifestError::BundlePath { field, path: path.clone() }),
+            None => Ok(()),
+        }
+    }
+
+    /// The api this manifest was written for: 1 when the field is missing.
+    pub fn effective_api(&self) -> u32 {
+        self.api.max(1)
+    }
+
+    /// Whether this plugin says it runs in `app_id` at `app_version`. No `apps` means every app; an app not listed is
+    /// not supported, and neither is an app version that is not a semantic version.
+    pub fn supports(&self, app_id: &str, app_version: &str) -> bool {
+        if self.apps.is_empty() {
+            return true;
+        }
+        let Some(range) = self.apps.get(app_id) else { return false };
+        match (semver::VersionReq::parse(range), semver::Version::parse(app_version)) {
+            (Ok(range), Ok(version)) => range.matches(&version),
+            _ => false,
         }
     }
 
@@ -239,6 +324,10 @@ impl Contributes {
 
 fn valid_entry_path(path: &str) -> bool {
     !path.is_empty() && !path.starts_with('.') && path.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
+fn valid_bundle_path(path: &str) -> bool {
+    !path.is_empty() && path.split('/').all(|part| !part.is_empty() && valid_entry_path(part))
 }
 
 #[cfg(test)]
@@ -347,5 +436,102 @@ mod tests {
         assert!(matches!(with(r#"{"luts":["a.cube"],"extra":1}"#), Err(ManifestError::Json(_))));
         let asks = manifest(r#"{"id":"com.example.l","name":"L","version":"1","contributes":{"luts":["a.cube"]},"permissions":["files.read"]}"#);
         assert_eq!(asks, Err(ManifestError::DataOnlyPermissions));
+    }
+
+    #[test]
+    fn v1_manifests_from_the_reference_plugins_and_host_tests_still_parse() {
+        let cookbook = manifest(
+            r#"{
+  "id": "org.craftkit.cookbook",
+  "name": "Cookbook",
+  "version": "1.0.0",
+  "author": "Craft Plugin Kit",
+  "description": "Every recipe of docs/plugin-cookbook.md as one plugin, built and tested so the recipes keep working.",
+  "license": "MIT OR Apache-2.0",
+  "entry": { "wasm": "plugin.wasm" },
+  "permissions": ["document.read", "document.write"]
+}"#,
+        )
+        .unwrap();
+        assert_eq!(cookbook.api, 0);
+        assert_eq!(cookbook.effective_api(), 1);
+        assert_eq!(cookbook.license, "MIT OR Apache-2.0");
+        assert!(cookbook.apps.is_empty() && cookbook.strings.is_empty() && cookbook.help.is_none());
+        let lumen = manifest(
+            r#"{"id":"org.craftkit.lumen-glow","name":"Lumen Glow","version":"1.0.0","author":"Craft Kit",
+                "description":"Glow.","entry":{"wasm":"plugin.wasm"},"permissions":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(lumen.license, "");
+        let host_test = manifest(r#"{"id":"com.example.pack","name":"Pack","version":"1","entry":{"wasm":"plugin.wasm"}}"#).unwrap();
+        assert_eq!(host_test.version, "1");
+    }
+
+    #[test]
+    fn a_v2_manifest_keeps_every_new_field_through_a_round_trip() {
+        let m = manifest(
+            r#"{"id":"io.github.alice.glow","name":"Glow","version":"1.2.0","api":2,"entry":{"wasm":"glow.wasm"},
+                "permissions":["files.read"],"apps":{"effectcraft":">=0.9","photocraft":"^1.2"},
+                "reasons":{"files.read":"Loads your LUT files"},"license":"MIT","source":"https://github.com/alice/glow",
+                "help":"docs/help.md","changes":"CHANGES.md","strings":{"en":"strings/en.json","de":"strings/de.json"},
+                "settings":"glow.settings"}"#,
+        )
+        .unwrap();
+        assert_eq!(m.api, 2);
+        assert_eq!(m.reasons[&Permission::FilesRead], "Loads your LUT files");
+        assert_eq!(m.strings["de"], "strings/de.json");
+        assert_eq!(m.settings.as_deref(), Some("glow.settings"));
+        assert_eq!(m.help.as_deref(), Some("docs/help.md"));
+        let again = Manifest::parse(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(again, m);
+        let v1 = serde_json::to_string(&manifest(r#"{"id":"com.example.p","name":"P","version":"1","entry":{"wasm":"p.wasm"}}"#).unwrap()).unwrap();
+        assert!(!v1.contains("api") && !v1.contains("apps") && !v1.contains("strings"), "{v1}");
+    }
+
+    #[test]
+    fn supports_matches_the_app_and_its_version_range() {
+        let m = manifest(r#"{"id":"com.example.p","name":"P","version":"1.0.0","entry":{"wasm":"p.wasm"},"apps":{"effectcraft":">=0.9, <2"}}"#)
+            .unwrap();
+        assert!(m.supports("effectcraft", "0.9.0"));
+        assert!(m.supports("effectcraft", "1.4.2"));
+        assert!(!m.supports("effectcraft", "0.8.9"));
+        assert!(!m.supports("effectcraft", "2.0.0"));
+        assert!(!m.supports("effectcraft", "latest"));
+        assert!(!m.supports("photocraft", "1.0.0"));
+        let any = manifest(r#"{"id":"com.example.p","name":"P","version":"1.0.0","entry":{"wasm":"p.wasm"}}"#).unwrap();
+        assert!(any.supports("photocraft", "0.1.0"));
+    }
+
+    #[test]
+    fn v2_fields_are_validated_with_the_reason() {
+        let with = |extra: &str| {
+            manifest(&format!(
+                r#"{{"id":"com.example.p","name":"P","version":"1.0.0","entry":{{"wasm":"p.wasm"}},"permissions":["clipboard"]{extra}}}"#
+            ))
+        };
+        assert!(with("").is_ok());
+        assert_eq!(with(r#","api":3"#), Err(ManifestError::Api(3)));
+        assert!(with(r#","api":2"#).is_ok());
+        assert_eq!(
+            manifest(r#"{"id":"com.example.p","name":"P","version":"1","api":2,"entry":{"wasm":"p.wasm"}}"#),
+            Err(ManifestError::Version("1".into()))
+        );
+        assert_eq!(
+            with(r#","apps":{"effectcraft":"newest"}"#),
+            Err(ManifestError::AppRange { app: "effectcraft".into(), range: "newest".into() })
+        );
+        assert_eq!(with(r#","reasons":{"files.write":"Saves"}"#), Err(ManifestError::Reason(Permission::FilesWrite)));
+        assert!(with(r#","reasons":{"clipboard":"Copies the colour"}"#).is_ok());
+        for (field, value) in [("help", r#""../help.md""#), ("changes", r#""/etc/passwd""#), ("help", r#""docs//a.md""#)] {
+            assert!(matches!(with(&format!(r#","{field}":{value}"#)), Err(ManifestError::BundlePath { .. })), "{field} {value}");
+        }
+        assert_eq!(
+            with(r#","strings":{"de":"strings/../../de.json"}"#),
+            Err(ManifestError::BundlePath { field: "strings", path: "strings/../../de.json".into() })
+        );
+        assert_eq!(
+            with(r#","apps":{"effectcraft":"newest"}"#).unwrap_err().to_string(),
+            "plugin.json apps.effectcraft `newest` is not a version range such as \">=0.9\" or \"^1.2\""
+        );
     }
 }
