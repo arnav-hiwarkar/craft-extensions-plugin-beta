@@ -13,6 +13,7 @@ use craft_plugin_host::testing::probe_dir;
 use craft_plugin_host::{Access, AuxPlanes, Bundle, Host, Limits, Memo, Pixels, Plugin, PluginError, Rect, Refusal, Registry, Retained};
 use serde_json::{Value, json};
 
+mod caps;
 mod package;
 mod testing;
 

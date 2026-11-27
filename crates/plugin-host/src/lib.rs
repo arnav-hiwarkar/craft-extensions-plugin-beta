@@ -6,6 +6,7 @@ mod host;
 mod images;
 mod journal;
 pub mod kernels;
+mod locale;
 mod package;
 mod panel;
 mod plugin;
@@ -21,13 +22,15 @@ pub mod testing;
 pub use app::{EffectRegistry, ParamValues};
 pub use craft_plugin::{
     AudioRequest, Blend, Call, Camera, Channel, CommandSpec, ContributedPreset, Contributions, ControlsReply, Cull, Draw, EffectSpec, Entry, Focus,
-    Form, FrameDesc, FrameRequest, Gradient, LayerPlacement, Layout, Light, LightKind, Manifest, MaskPath, PanelReply, PanelSpec, Param, ParamKind,
-    ParamsAt, Permission, PickFile, Pixel, Place, Plan, PlanData, PlanImage, PlanPass, Rect, RenderCx, RunMode, Scene, TaskSpec, TaskState,
-    TaskStatus, UiEvent, UiEventKind, UiInput, Value, Widget, applied_padding, default_curves_text,
+    Form, FrameDesc, FrameRequest, Gradient, HookKind, HookReply, ItemKind, LayerPlacement, Layout, Light, LightKind, Manifest, MaskPath,
+    MissingPolicy, PanelReply, PanelSpec, Param, ParamKind, ParamsAt, Permission, PickFile, Pixel, Place, Plan, PlanData, PlanImage, PlanPass,
+    PluginRef, Rect, RenderCx, RunMode, Saved, Scene, TaskSpec, TaskState, TaskStatus, UiEvent, UiEventKind, UiInput, Value, Widget, applied_padding,
+    default_curves_text,
 };
 pub use host::{Access, AuxPlanes, Host, MAX_FRAME_SCALE, Origin, Pixels, Samples, check_frame};
 pub use images::{MAX_IMAGE_SIDE, PluginImage};
 pub use journal::{LogLine, LogPage};
+pub use locale::set_locale;
 pub use package::{
     EXTENSION as PACKAGE_EXTENSION, MAX_ENTRIES as PACKAGE_MAX_ENTRIES, MAX_UNPACKED_BYTES as PACKAGE_MAX_BYTES, PackageError, unpack,
 };

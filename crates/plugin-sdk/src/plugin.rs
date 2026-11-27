@@ -9,8 +9,8 @@ use crate::effect::{Cx, Effect, Frame, Pass, Rows};
 use crate::ui::{Panel, Ui};
 use crate::viewer::{Overlay, Space, Tool, ToolSpec};
 use crate::wire::{
-    Call, CommandSpec, Context, Contributions, ControlsReply, EffectSpec, HostCall, Outcome, PanelPlace, PanelReply, PanelSize, PanelSpec, Pixel,
-    TaskSpec, Window,
+    Call, CommandSpec, Context, Contributions, ControlsReply, EffectSpec, HookKind, HookReply, HostCall, Outcome, PanelPlace, PanelReply, PanelSize,
+    PanelSpec, Pixel, TaskSpec, Window,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -52,6 +52,7 @@ impl From<serde_json::Error> for Error {
 
 type CommandFn = Box<dyn Fn() -> Result<()> + Send + Sync>;
 type TaskFn = Box<dyn Fn(&Task) -> Result<serde_json::Value> + Send + Sync>;
+type HookFn = Box<dyn Fn(&str) -> Result<HookReply> + Send + Sync>;
 
 pub struct Task {
     args: serde_json::Value,
@@ -104,6 +105,7 @@ pub struct Plugin {
     commands: Vec<(CommandSpec, CommandFn)>,
     tasks: Vec<(TaskSpec, TaskFn)>,
     tools: Vec<(ToolSpec, Mutex<Box<dyn Tool>>)>,
+    hooks: Vec<(HookKind, HookFn)>,
     last: Last,
 }
 
@@ -154,6 +156,14 @@ impl Plugin {
         let spec = ToolSpec { id: id.into(), name: name.into(), icon: tool.icon(), cursor: tool.cursor(), named_icon: None, options: None };
         self.tools.push((spec, Mutex::new(Box::new(tool))));
         self.last = Last::Tool;
+        self
+    }
+
+    /// Asks the plugin before the app saves or exports to a path. Declaring the same kind twice keeps the last one.
+    pub fn hook(mut self, kind: HookKind, run: impl Fn(&str) -> Result<HookReply> + Send + Sync + 'static) -> Self {
+        self.hooks.retain(|(declared, _)| *declared != kind);
+        self.hooks.push((kind, Box::new(run)));
+        self.last = Last::Nothing;
         self
     }
 
@@ -241,6 +251,7 @@ impl Plugin {
             separate_input: true,
             bounded: true,
             ui_level: crate::wire::UI_LEVEL,
+            hooks: self.hooks.iter().map(|(kind, _)| *kind).collect(),
         }
     }
 
@@ -372,6 +383,10 @@ impl Plugin {
             Call::Migrate { effect, from, mut values } => {
                 self.find_effect(&effect)?.migrate(from, &mut values);
                 json(&values)
+            }
+            Call::Hook { kind, path } => {
+                let (_, run) = self.hooks.iter().find(|(declared, _)| *declared == kind).ok_or_else(|| Error(format!("no hook {kind:?}")))?;
+                json(&run(&path)?)
             }
             Call::Tool { tool, event } => {
                 let (_, state) = self.tools.iter().find(|(spec, _)| spec.id == tool).ok_or_else(|| Error(format!("no tool `{tool}`")))?;
@@ -703,5 +718,32 @@ mod tests {
         assert_eq!((input.views, input.instance, input.call), (vec![], None, 0));
         let scroll: Widget = serde_json::from_str(r#"{"w":"scroll","id":1,"height":80.0,"children":[]}"#).unwrap();
         assert_eq!(scroll, Widget::Scroll { id: 1, height: 80.0, rows: None, children: vec![] });
+    }
+
+    #[test]
+    fn a_hook_is_declared_in_contributions_and_answers_with_continue_or_veto() {
+        let plugin = Plugin::new().hook(HookKind::BeforeExport, |path| {
+            Ok(if path.ends_with(".gif") { HookReply::Veto { reason: "GIF drops the alpha this comp needs".into() } } else { HookReply::Continue })
+        });
+        assert_eq!(plugin.contributions().hooks, [HookKind::BeforeExport]);
+        let ask = |kind, path: &str| {
+            let call = Call::Hook { kind, path: path.into() };
+            String::from_utf8(plugin.dispatch(&serde_json::to_vec(&call).unwrap_or_default(), &mut [])).unwrap_or_default()
+        };
+        assert_eq!(ask(HookKind::BeforeExport, "/out/a.mov"), r#"{"ok":{"reply":"continue"}}"#);
+        assert_eq!(ask(HookKind::BeforeExport, "/out/a.gif"), r#"{"ok":{"reason":"GIF drops the alpha this comp needs","reply":"veto"}}"#);
+        assert_eq!(ask(HookKind::BeforeSave, "/p.ec"), r#"{"err":"no hook BeforeSave"}"#);
+        assert_eq!(
+            serde_json::to_string(&Call::Hook { kind: HookKind::BeforeSave, path: "/p.ec".into() }).unwrap_or_default(),
+            r#"{"call":"hook","kind":"before_save","path":"/p.ec"}"#
+        );
+    }
+
+    #[test]
+    fn contributions_without_hooks_read_and_write_as_before() {
+        let plain = Plugin::new().contributions();
+        assert!(!serde_json::to_string(&plain).unwrap_or_default().contains("hooks"));
+        let old: Contributions = serde_json::from_str(r#"{"effects":[],"ui_level":2}"#).unwrap_or_default();
+        assert!(old.hooks.is_empty());
     }
 }
