@@ -3,6 +3,8 @@ use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Output};
 
+const WASM: &[u8] = include_bytes!("../../../plugin-host/tests/it/fixtures/shared-before-levels.wasm");
+
 fn invoke(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_craft-ext")).current_dir(dir).args(args).output().unwrap()
 }
@@ -21,30 +23,32 @@ fn a_new_standalone_plugin_packs_only_manifest_files_in_sorted_order() {
     let cargo = fs::read_to_string(project.join("Cargo.toml")).unwrap();
     assert!(cargo.contains("craft-plugin = { git = \"https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta\", branch = \"kit\" }"));
     assert!(cargo.contains("[workspace]"));
-    assert!(fs::read_to_string(project.join("src/lib.rs")).unwrap().contains(
-        "params! {
-    struct Settings"
-    ));
-    let bytes = b"fixture supplied in place of Cargo output";
-    fs::write(project.join("plugin.wasm"), bytes).unwrap();
+    let lib = fs::read_to_string(project.join("src/lib.rs")).unwrap();
+    assert!(lib.contains("params! {") && lib.contains("Settings::read(cx)"));
+    let wasm = project.join("plugin.wasm");
+    fs::write(&wasm, WASM).unwrap();
     succeeds(temp.path(), &["pack", "soft-glow"]);
     let file = project.join("com.example.soft-glow-0.1.0.craftplugin");
     let first = fs::read(&file).unwrap();
     succeeds(&project, &["pack"]);
     assert_eq!(fs::read(&file).unwrap(), first);
 
+    fs::remove_file(&wasm).unwrap();
+    assert!(!invoke(&project, &["pack"]).status.success());
+    assert_eq!(fs::read(&file).unwrap(), first);
+
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(first)).unwrap();
-    assert_eq!(archive.file_names().collect::<Vec<_>>(), ["plugin.json", "plugin.wasm"]);
+    assert_eq!(archive.file_names_raw().collect::<Vec<_>>(), [b"plugin.json".as_slice(), b"plugin.wasm".as_slice()]);
     let mut entry = archive.by_name("plugin.wasm").unwrap();
     assert_eq!(entry.last_modified(), Some(zip::DateTime::default()));
     let mut packed = Vec::new();
     entry.read_to_end(&mut packed).unwrap();
-    assert_eq!(packed, bytes);
+    assert_eq!(packed, WASM);
 }
 
 fn fixture(dir: &Path, manifest: &str) {
     fs::write(dir.join("plugin.json"), manifest).unwrap();
-    fs::write(dir.join("shared.wasm"), include_bytes!("../../../plugin-host/tests/it/fixtures/shared-before-levels.wasm")).unwrap();
+    fs::write(dir.join("shared.wasm"), WASM).unwrap();
 }
 
 #[test]
