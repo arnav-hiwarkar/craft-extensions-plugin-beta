@@ -1,0 +1,326 @@
+//! The egui view of the manager. One function, `show`, draws everything and returns the host's effects.
+
+use crate::*;
+use egui::{Color32, RichText};
+
+/// Colours the view uses, so each app can match its own look.
+#[derive(Clone, Debug)]
+pub struct Theme {
+    pub text: Color32,
+    pub muted: Color32,
+    pub accent: Color32,
+    pub warn: Color32,
+    pub error: Color32,
+    pub official: Color32,
+    pub verified: Color32,
+    pub community: Color32,
+    pub local: Color32,
+}
+
+impl Theme {
+    pub fn dark() -> Self {
+        Self {
+            text: Color32::from_gray(230),
+            muted: Color32::from_gray(150),
+            accent: Color32::from_rgb(90, 150, 240),
+            warn: Color32::from_rgb(230, 170, 60),
+            error: Color32::from_rgb(235, 90, 90),
+            official: Color32::from_rgb(90, 150, 240),
+            verified: Color32::from_rgb(80, 190, 130),
+            community: Color32::from_gray(160),
+            local: Color32::from_rgb(190, 150, 220),
+        }
+    }
+
+    pub fn light() -> Self {
+        Self {
+            text: Color32::from_gray(25),
+            muted: Color32::from_gray(100),
+            accent: Color32::from_rgb(30, 90, 200),
+            warn: Color32::from_rgb(170, 110, 0),
+            error: Color32::from_rgb(190, 40, 40),
+            official: Color32::from_rgb(30, 90, 200),
+            verified: Color32::from_rgb(20, 130, 70),
+            community: Color32::from_gray(90),
+            local: Color32::from_rgb(120, 70, 160),
+        }
+    }
+
+    fn tier(&self, tier: Tier) -> (Color32, Word) {
+        match tier {
+            Tier::Official => (self.official, Word::TierOfficial),
+            Tier::Verified => (self.verified, Word::TierVerified),
+            Tier::Community => (self.community, Word::TierCommunity),
+            Tier::Local => (self.local, Word::TierLocal),
+        }
+    }
+}
+
+type Words<'a> = &'a dyn Fn(Word) -> String;
+
+fn tab_word(tab: Tab) -> Word {
+    match tab {
+        Tab::Discover => Word::TabDiscover,
+        Tab::Installed => Word::TabInstalled,
+        Tab::Updates => Word::TabUpdates,
+        Tab::Problems => Word::TabProblems,
+    }
+}
+
+fn fix_word(fix: Fix) -> Word {
+    match fix {
+        Fix::Update => Word::FixUpdate,
+        Fix::Reinstall => Word::FixReinstall,
+        Fix::Review => Word::FixReview,
+        Fix::Disable => Word::FixDisable,
+        Fix::Uninstall => Word::FixUninstall,
+        Fix::Restart => Word::FixRestart,
+    }
+}
+
+fn badge(ui: &mut egui::Ui, theme: &Theme, words: Words, tier: Tier) {
+    let (colour, word) = theme.tier(tier);
+    ui.label(RichText::new(words(word)).small().color(colour));
+}
+
+/// Draws the manager and returns the effects the host must carry out.
+pub fn show(model: &mut Model, ui: &mut egui::Ui, theme: &Theme, words: Words) -> Vec<Effect> {
+    let mut actions = Vec::new();
+    header(model, ui, words, &mut actions);
+    if let Some(n) = model.notice() {
+        ui.colored_label(theme.error, n);
+    }
+    if model.tab() == Tab::Discover {
+        let message = match model.catalogue() {
+            CatalogueState::Offline => Some(words(Word::CatalogueOffline)),
+            CatalogueState::Failed(m) => Some(format!("{}: {m}", words(Word::CatalogueFailed))),
+            _ => None,
+        };
+        if let Some(m) = message {
+            ui.colored_label(theme.warn, m);
+        }
+    }
+    ui.separator();
+    let detail = model.detail();
+    if let Some(detail) = detail {
+        ui.columns(2, |cols| {
+            list(model, &mut cols[0], theme, words, &mut actions);
+            details(model, &detail, &mut cols[1], theme, words, &mut actions);
+        });
+    } else {
+        list(model, ui, theme, words, &mut actions);
+    }
+    consent(model, ui.ctx(), theme, words, &mut actions);
+    actions.into_iter().flat_map(|a| model.apply(a)).collect()
+}
+
+fn header(model: &Model, ui: &mut egui::Ui, words: Words, actions: &mut Vec<Action>) {
+    ui.horizontal(|ui| {
+        for tab in Tab::ALL {
+            let label = format!("{} ({})", words(tab_word(tab)), model.count(tab));
+            if ui.selectable_label(model.tab() == tab, label).clicked() {
+                actions.push(Action::SetTab(tab));
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        let mut query = model.query().to_string();
+        if ui.add(egui::TextEdit::singleline(&mut query).hint_text(words(Word::SearchHint))).changed() {
+            actions.push(Action::SetQuery(query));
+        }
+        if ui.button(words(Word::InstallFromFile)).clicked() {
+            actions.push(Action::ChooseFile);
+        }
+        if ui.button(words(Word::Refresh)).clicked() {
+            actions.push(Action::Refresh);
+        }
+        if model.tab() == Tab::Updates && model.count(Tab::Updates) > 0 && ui.button(words(Word::UpdateAll)).clicked() {
+            actions.push(Action::UpdateAll);
+        }
+        if model.busy() {
+            ui.spinner();
+        }
+    });
+}
+
+fn list(model: &Model, ui: &mut egui::Ui, theme: &Theme, words: Words, actions: &mut Vec<Action>) {
+    egui::ScrollArea::vertical().id_salt("manager-list").show(ui, |ui| {
+        if model.tab() == Tab::Problems {
+            let problems = model.problems();
+            if problems.is_empty() {
+                ui.label(RichText::new(words(Word::EmptyProblems)).color(theme.muted));
+            }
+            for p in problems {
+                ui.group(|ui| {
+                    if ui.selectable_label(model.selected() == Some(p.plugin.as_str()), &p.name).clicked() {
+                        actions.push(Action::Select(Some(p.plugin.clone())));
+                    }
+                    ui.colored_label(theme.warn, &p.message);
+                    if ui.button(words(fix_word(p.fix))).clicked() {
+                        actions.push(Action::Fix { plugin: p.plugin.clone(), app: p.app.clone(), fix: p.fix });
+                    }
+                });
+            }
+            return;
+        }
+        let rows = model.rows(model.tab());
+        if rows.is_empty() && model.catalogue() != &CatalogueState::Offline || rows.is_empty() && model.tab() != Tab::Discover {
+            let word = match model.tab() {
+                Tab::Discover => Word::EmptyDiscover,
+                Tab::Installed => Word::EmptyInstalled,
+                _ => Word::EmptyUpdates,
+            };
+            ui.label(RichText::new(words(word)).color(theme.muted));
+        }
+        for row in rows {
+            card(model, &row, ui, theme, words, actions);
+        }
+    });
+}
+
+fn card(model: &Model, row: &Row, ui: &mut egui::Ui, theme: &Theme, words: Words, actions: &mut Vec<Action>) {
+    let id = row.card.id.clone();
+    ui.group(|ui| {
+        ui.horizontal(|ui| {
+            if ui.selectable_label(model.selected() == Some(id.as_str()), RichText::new(&row.card.name).strong()).clicked() {
+                actions.push(Action::Select(Some(id.clone())));
+            }
+            badge(ui, theme, words, row.card.tier);
+            ui.label(RichText::new(&row.card.version).small().color(theme.muted));
+        });
+        ui.label(RichText::new(&row.card.summary).color(theme.muted));
+        ui.horizontal(|ui| match model.tab() {
+            Tab::Discover if !row.installed => {
+                if ui.button(words(Word::Install)).clicked() {
+                    actions.push(Action::Install(id.clone()));
+                }
+            }
+            Tab::Discover => {
+                ui.label(words(Word::TabInstalled));
+            }
+            Tab::Updates => {
+                if ui.button(format!("{} {}", words(Word::Update), row.update.clone().unwrap_or_default())).clicked() {
+                    actions.push(Action::Update(id.clone()));
+                }
+            }
+            _ => {
+                if let Some(app) = model.scope().single_app() {
+                    if row.enabled_in.iter().any(|a| a == app) {
+                        if ui.button(words(Word::TurnOff)).clicked() {
+                            actions.push(Action::Disable { plugin: id.clone(), app: None });
+                        }
+                    } else if ui.button(words(Word::TurnOn)).clicked() {
+                        actions.push(Action::Enable { plugin: id.clone(), app: None });
+                    }
+                } else if !row.enabled_in.is_empty() {
+                    ui.label(format!("{}: {}", words(Word::EnabledIn), row.enabled_in.join(", ")));
+                }
+            }
+        });
+    });
+}
+
+fn details(model: &Model, d: &Detail, ui: &mut egui::Ui, theme: &Theme, words: Words, actions: &mut Vec<Action>) {
+    let id = d.card.id.clone();
+    egui::ScrollArea::vertical().id_salt("manager-detail").show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.heading(&d.card.name);
+            badge(ui, theme, words, d.card.tier);
+            if ui.button(words(Word::Close)).clicked() {
+                actions.push(Action::Select(None));
+            }
+        });
+        ui.label(format!("{}: {}   {}: {}", words(Word::Version), d.card.version, words(Word::By), d.card.author));
+        ui.label(&d.card.summary);
+        if let Some(r) = &d.card.revocation {
+            let word = match r.kind {
+                RevocationKind::Warn => Word::RevokedWarn,
+                RevocationKind::Block => Word::RevokedBlock,
+                RevocationKind::Disable => Word::RevokedDisable,
+            };
+            ui.colored_label(theme.error, format!("{}: {}", words(word), r.reason));
+        }
+        ui.separator();
+        ui.strong(words(Word::Permissions));
+        if d.card.permissions.is_empty() && !d.card.full_access {
+            ui.label(RichText::new(words(Word::NoPermissions)).color(theme.muted));
+        }
+        for p in &d.card.permissions {
+            ui.label(format!("{}: {}", p.id, p.reason));
+        }
+        if d.card.full_access {
+            ui.colored_label(theme.warn, words(Word::FullAccess));
+        }
+        if let Some(p) = &d.installed {
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                match model.scope() {
+                    Scope::App { .. } => {}
+                    Scope::Suite { apps } => {
+                        for app in apps {
+                            let on = p.enabled.iter().any(|e| e.app == app.id);
+                            let word = if on { Word::TurnOff } else { Word::TurnOn };
+                            if ui.button(format!("{} {}", words(word), app.name)).clicked() {
+                                let (plugin, app) = (id.clone(), Some(app.id.clone()));
+                                actions.push(if on { Action::Disable { plugin, app } } else { Action::Enable { plugin, app } });
+                            }
+                        }
+                        if p.enabled.is_empty() {
+                            ui.label(RichText::new(words(Word::NotEnabled)).color(theme.muted));
+                        }
+                    }
+                }
+                if p.settings_panel.is_some() && ui.button(words(Word::OpenSettings)).clicked() {
+                    actions.push(Action::OpenSettings(id.clone()));
+                }
+                if let Some(v) = &p.update
+                    && ui.button(format!("{} {v}", words(Word::Update))).clicked()
+                {
+                    actions.push(Action::Update(id.clone()));
+                }
+                if let Some(v) = &p.previous_version
+                    && ui.button(format!("{} ({v})", words(Word::Rollback))).clicked()
+                {
+                    actions.push(Action::Rollback(id.clone()));
+                }
+                if ui.button(words(Word::Uninstall)).clicked() {
+                    actions.push(Action::Uninstall(id.clone()));
+                }
+            });
+        } else if ui.button(words(Word::Install)).clicked() {
+            actions.push(Action::Install(id.clone()));
+        }
+        for (word, text) in [(Word::Help, &d.help), (Word::Changes, &d.changes)] {
+            if let Some(text) = text {
+                ui.separator();
+                ui.strong(words(word));
+                ui.label(text);
+            }
+        }
+    });
+}
+
+fn consent(model: &Model, ctx: &egui::Context, theme: &Theme, words: Words, actions: &mut Vec<Action>) {
+    let Some(c) = model.consent() else { return };
+    let title = words(if c.update { Word::ConsentUpdateTitle } else { Word::ConsentTitle });
+    egui::Window::new(title).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        ui.strong(format!("{} ({})", c.name, c.app));
+        if c.permissions.is_empty() && !c.full_access {
+            ui.label(words(Word::NoPermissions));
+        }
+        for p in &c.permissions {
+            ui.label(format!("{}: {}", p.id, p.reason));
+        }
+        if c.full_access {
+            ui.colored_label(theme.warn, words(Word::FullAccess));
+        }
+        ui.horizontal(|ui| {
+            if ui.button(words(Word::Allow)).clicked() {
+                actions.push(Action::Allow);
+            }
+            if ui.button(words(Word::Cancel)).clicked() {
+                actions.push(Action::Cancel);
+            }
+        });
+    });
+}

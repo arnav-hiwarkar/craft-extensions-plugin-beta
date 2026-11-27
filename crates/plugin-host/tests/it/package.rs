@@ -159,7 +159,7 @@ fn a_package_without_a_manifest_is_refused() {
 fn hybrid_source() -> tempfile::TempDir {
     let (wasm, _) = bundle(Kind::Wasm, &[]);
     let (native, _) = bundle(Kind::Native, &[]);
-    let native_file = libloading::library_filename("probe").into_string().unwrap();
+    let native_file = super::native_filename();
     std::fs::copy(native.path().join(&native_file), wasm.path().join(&native_file)).unwrap();
     let manifest = json!({
         "id": "test.probe", "name": "Probe", "version": "1.0.0",
@@ -186,7 +186,7 @@ fn a_plugin_with_both_builds_runs_sandboxed_until_the_user_picks_unsandboxed_for
     registry.set_unsandboxed(&manifest, true).unwrap();
     assert_eq!(registry.mode(&manifest), RunMode::Unsandboxed);
     assert_eq!(registry.grants(&installed), Ok(BTreeSet::new()));
-    let native_file = libloading::library_filename("probe").into_string().unwrap();
+    let native_file = super::native_filename();
     assert_eq!(registry.running(&installed).entry_path().unwrap(), installed.dir.join(native_file));
     assert_eq!(Registry::open(root.path()).mode(&manifest), RunMode::Unsandboxed, "the choice survives a restart");
 

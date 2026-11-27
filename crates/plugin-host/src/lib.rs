@@ -7,10 +7,9 @@ mod images;
 mod journal;
 pub mod kernels;
 mod locale;
-mod package;
 mod panel;
 mod plugin;
-mod registry;
+use craft_ext_store as registry;
 #[cfg(not(target_family = "wasm"))]
 mod runtime;
 #[cfg(target_family = "wasm")]
@@ -20,6 +19,11 @@ mod runtime;
 pub mod testing;
 
 pub use app::{EffectRegistry, ParamValues};
+pub use craft_ext_store::package::{
+    EXTENSION as PACKAGE_EXTENSION, MAX_ENTRIES as PACKAGE_MAX_ENTRIES, MAX_UNPACKED_BYTES as PACKAGE_MAX_BYTES, PackageError, unpack,
+};
+pub use craft_ext_store::presets::{Preset, PresetError, Presets};
+pub use craft_ext_store::{Approved, ApprovedBundle, Bundle, BundleError, Consent, Refusal, Registry, install_root};
 pub use craft_plugin::{
     AudioRequest, Blend, Call, Camera, Channel, CommandSpec, ContributedPreset, Contributions, ControlsReply, Cull, Draw, EffectSpec, Entry, Focus,
     Form, FrameDesc, FrameRequest, Gradient, HookKind, HookReply, ItemKind, LayerPlacement, Layout, Light, LightKind, Manifest, MaskPath,
@@ -31,14 +35,10 @@ pub use host::{Access, AuxPlanes, Host, MAX_FRAME_SCALE, Origin, Pixels, Samples
 pub use images::{MAX_IMAGE_SIDE, PluginImage};
 pub use journal::{LogLine, LogPage};
 pub use locale::set_locale;
-pub use package::{
-    EXTENSION as PACKAGE_EXTENSION, MAX_ENTRIES as PACKAGE_MAX_ENTRIES, MAX_UNPACKED_BYTES as PACKAGE_MAX_BYTES, PackageError, unpack,
-};
 pub use panel::{MAX_BACKLOG, Retained};
 #[doc(hidden)]
 pub use plugin::pooled_generator_buffers;
 pub use plugin::{Limits, Memo, Plugin, PluginError, validate};
-pub use registry::{Approved, ApprovedBundle, Bundle, BundleError, Consent, Refusal, Registry};
 
 pub mod ui {
     pub use craft_plugin::{
