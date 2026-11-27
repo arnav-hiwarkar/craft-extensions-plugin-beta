@@ -223,6 +223,7 @@ fn curl_is_asked_for_https_only_with_a_size_cap() {
         assert!(joined.contains(needed), "{needed} in {joined}");
     }
     assert_eq!(args.last().unwrap(), "https://x.test/a");
+    assert_eq!(args.first().map(String::as_str), Some("-q"), "curl only skips .curlrc when -q is the first argument");
     let refused = Curl::default().fetch("file:///etc/passwd", 10, Path::new("/tmp/x")).unwrap_err();
     assert!(refused.to_string().contains("only https"));
 }

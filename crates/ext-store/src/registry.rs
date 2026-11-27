@@ -23,6 +23,10 @@ use crate::package::{self, PackageError};
 pub const PLUGINS_DIR: &str = "plugins";
 pub const APPS_DIR: &str = "apps";
 pub const GENERATION_FILE: &str = "generation";
+/// `<suite>/downloads/`: every release archive the manager downloaded, kept for rollback.
+pub const DOWNLOADS_DIR: &str = "downloads";
+/// `<suite>/catalogue/`: the verified catalogue cache.
+pub const CATALOGUE_DIR: &str = "catalogue";
 const ORIGINS_DIR: &str = ".origins";
 const STATE_FILE: &str = "state.json";
 const STATE_LOCK: &str = "state.lock";
@@ -30,6 +34,9 @@ const RUNS_DIR: &str = ".runs";
 const UNCLEAN_EXIT: &str = "the app closed unexpectedly while it ran unsandboxed";
 const DATA_DIR: &str = ".data";
 const UNPACKING_DIR: &str = ".unpacking";
+const INSTALLING_DIR: &str = ".installing-";
+const REPLACED_DIR: &str = ".replaced-";
+const INSTALL_LOCK: &str = ".install.lock";
 
 /// The plugins folder that owns `data_folder` (the parent of `.data`).
 pub fn install_root(data_folder: &Path) -> Option<&Path> {
@@ -80,6 +87,8 @@ pub enum Refusal {
     Changed(String),
     #[error("{}", revoked_text(*.0))]
     Revoked(Severity),
+    #[error("its id `{0}` cannot be checked against the store's withdrawals")]
+    Unchecked(String),
 }
 
 fn revoked_text(severity: Severity) -> &'static str {
@@ -291,28 +300,26 @@ impl Registry {
         Ok(())
     }
 
-    /// Files and folders a plugin with this id must never read or write: the consents of every app,
-    /// the generation counter, origin records, staging folders, every bundle (its own included) and
-    /// every other plugin's data folder. Its own data folder is the only writable place in the store.
-    pub fn protected_paths(&self, id: &str) -> Vec<PathBuf> {
+    /// Files and folders a plugin must never reach as user files: the consents of every app, the
+    /// suite's downloads and catalogue cache, the generation counter and the whole plugins folder, which holds every bundle, origin record,
+    /// staging folder and data folder, including ones created later. A plugin reaches its own data
+    /// folder only through its data root, and a sandbox lets it through by skipping the protected
+    /// folders that contain that data folder.
+    pub fn protected_paths(&self, _id: &str) -> Vec<PathBuf> {
         let mut paths = match &self.apps {
-            Some(apps) => vec![apps.clone()],
+            Some(apps) => {
+                let suite = apps.parent().unwrap_or(apps);
+                vec![apps.clone(), suite.join(DOWNLOADS_DIR), suite.join(CATALOGUE_DIR)]
+            }
             None => [STATE_FILE, STATE_LOCK, RUNS_DIR].iter().map(|name| self.state.join(name)).collect(),
         };
         paths.push(self.generation.clone());
         paths.push(self.generation.with_extension("lock"));
         paths.push(self.generation.with_extension("new"));
-        paths.push(self.root.join(ORIGINS_DIR));
         if self.apps.is_none() {
             paths.push(self.state.join(format!("{STATE_FILE}.new")));
         }
-        let children = |dir: &Path| -> Vec<PathBuf> {
-            std::fs::read_dir(dir).map(|entries| entries.filter_map(|e| Some(e.ok()?.path())).collect()).unwrap_or_default()
-        };
-        let data = self.root.join(DATA_DIR);
-        paths.extend(children(&self.root).into_iter().filter(|path| path != &data));
-        paths.extend(children(&data).into_iter().filter(|path| path.file_name().is_none_or(|name| name != id)));
-        paths.push(data.join(".compiled"));
+        paths.push(self.root.clone());
         paths.sort();
         paths.dedup();
         paths
@@ -333,13 +340,24 @@ impl Registry {
         self.revocation_with(manifest, &self.origin(&manifest.id).unwrap_or_else(Origin::file))
     }
 
+    /// A version that does not parse matches every version range.
     fn revocation_with(&self, manifest: &Manifest, origin: &Origin) -> Option<&Revocation> {
         let id = ExtensionId::new(&manifest.id).ok()?;
-        let version = Version::parse(&manifest.version).ok()?;
-        strongest(&self.revocations, &id, version, origin.archive_sha256.as_deref(), origin.vendor.as_deref())
+        let (sha, vendor) = (origin.archive_sha256.as_deref(), origin.vendor.as_deref());
+        match Version::parse(&manifest.version) {
+            Ok(version) => strongest(&self.revocations, &id, version, sha, vendor),
+            Err(_) => self
+                .revocations
+                .iter()
+                .filter(|r| Revocation { versions: None, ..(*r).clone() }.matches(&id, Version::new(0, 0, 0), sha, vendor))
+                .max_by_key(|r| r.severity),
+        }
     }
 
     fn refuse_revoked(&self, manifest: &Manifest, origin: &Origin, from: Severity) -> Result<(), Refusal> {
+        if ExtensionId::new(&manifest.id).is_err() {
+            return Err(Refusal::Unchecked(manifest.id.clone()));
+        }
         match self.revocation_with(manifest, origin) {
             Some(r) if r.severity >= from => Err(Refusal::Revoked(r.severity)),
             _ => Ok(()),
@@ -430,16 +448,33 @@ impl Registry {
         self.install_from(archive, origin, |_| Ok(()))
     }
 
+    /// Holds the store's install lock, so one install or uninstall runs at a time across apps, and
+    /// removes staging folders an interrupted install left behind.
+    fn lock_installs(&self) -> Result<File, BundleError> {
+        let lock = self.root.join(INSTALL_LOCK);
+        let held = std::fs::create_dir_all(&self.root)
+            .and_then(|()| File::create(&lock))
+            .and_then(|held| held.lock().map(|()| held))
+            .map_err(|e| BundleError::Io(lock, e))?;
+        let entries = std::fs::read_dir(&self.root).map_err(|e| BundleError::Io(self.root.clone(), e))?;
+        for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
+            let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            if [UNPACKING_DIR, INSTALLING_DIR, REPLACED_DIR].iter().any(|prefix| name.starts_with(prefix)) && path.is_dir() {
+                std::fs::remove_dir_all(&path).map_err(|e| BundleError::Io(path, e))?;
+            }
+        }
+        Ok(held)
+    }
+
     fn install_from(&mut self, source: &Path, origin: Origin, check: impl FnOnce(&Bundle) -> Result<(), String>) -> Result<Bundle, BundleError> {
+        static STAGED: AtomicU64 = AtomicU64::new(0);
         let io = |path: &Path| {
             let path = path.to_path_buf();
             move |e| BundleError::Io(path, e)
         };
-        std::fs::create_dir_all(&self.root).map_err(io(&self.root))?;
-        let unpacking = self.root.join(UNPACKING_DIR);
-        if unpacking.exists() {
-            std::fs::remove_dir_all(&unpacking).map_err(io(&unpacking))?;
-        }
+        let held = self.lock_installs()?;
+        let unique = format!("{}-{}", std::process::id(), STAGED.fetch_add(1, Ordering::Relaxed));
+        let unpacking = self.root.join(format!("{UNPACKING_DIR}-{unique}"));
         let from_file = source.is_file();
         let unpacked = if from_file {
             package::unpack(source, &unpacking).map_err(BundleError::from).and_then(|()| Bundle::open(&unpacking))
@@ -483,36 +518,39 @@ impl Registry {
             }
         };
         let target = self.root.join(&incoming.manifest.id);
-        let staging = self.root.join(format!(".installing-{}", incoming.manifest.id));
-        let retired = self.root.join(format!(".replaced-{}", incoming.manifest.id));
-        for leftover in [&staging, &retired] {
-            if leftover.exists() {
-                std::fs::remove_dir_all(leftover).map_err(io(leftover))?;
-            }
-        }
+        let staging = self.root.join(format!("{INSTALLING_DIR}{}-{unique}", incoming.manifest.id));
+        let retired = self.root.join(format!("{REPLACED_DIR}{}-{unique}", incoming.manifest.id));
         if from_file {
             std::fs::rename(&unpacking, &staging).map_err(io(&staging))?;
         } else {
             copy_dir(source, &staging).map_err(io(&staging))?;
         }
+        let origins = self.root.join(ORIGINS_DIR);
+        let record = origins.join(format!("{}.json", incoming.manifest.id));
+        let previous = std::fs::read(&record).ok();
+        std::fs::create_dir_all(&origins)
+            .and_then(|()| write_atomically(&record, &serde_json::to_vec(&origin).unwrap_or_default()))
+            .map_err(io(&record))?;
+        let restore_origin = || match &previous {
+            Some(bytes) => write_atomically(&record, bytes),
+            None => std::fs::remove_file(&record),
+        };
         let replaces = target.exists();
-        if replaces {
-            std::fs::rename(&target, &retired).map_err(io(&target))?;
+        if replaces && let Err(error) = std::fs::rename(&target, &retired) {
+            restore_origin().map_err(io(&record))?;
+            return Err(BundleError::Io(target, error));
         }
         if let Err(error) = std::fs::rename(&staging, &target) {
             if replaces {
                 std::fs::rename(&retired, &target).map_err(io(&target))?;
             }
+            restore_origin().map_err(io(&record))?;
             return Err(BundleError::Io(target, error));
         }
         if replaces {
             std::fs::remove_dir_all(&retired).map_err(io(&retired))?;
         }
-        let origins = self.root.join(ORIGINS_DIR);
-        let record = origins.join(format!("{}.json", incoming.manifest.id));
-        std::fs::create_dir_all(&origins)
-            .and_then(|()| std::fs::write(&record, serde_json::to_vec(&origin).unwrap_or_default()))
-            .map_err(io(&record))?;
+        drop(held);
         self.bump_generation()?;
         Bundle::open(&target)
     }
@@ -533,19 +571,39 @@ impl Registry {
     }
 
     pub fn uninstall(&mut self, id: &str) -> Result<(), BundleError> {
+        let held = self.lock_installs()?;
         let target = self.installed_dir(id)?;
         self.update(|consents| Ok(consents.remove(id)))?;
         let _ = std::fs::remove_file(self.root.join(ORIGINS_DIR).join(format!("{id}.json")));
         std::fs::remove_dir_all(&target).map_err(|e| BundleError::Io(target, e))?;
+        drop(held);
         self.bump_generation()
     }
 
     /// Enables `bundle` in this app with exactly the permissions it asks for, bound to its files.
     pub fn approve(&mut self, bundle: &Bundle) -> Result<(), BundleError> {
+        self.approve_expecting(bundle, None)
+    }
+
+    /// Like [`Registry::approve`], refused with [`Refusal::Changed`] unless the files on disk have
+    /// `expected`, the bundle digest the person was shown.
+    pub fn approve_digest(&mut self, bundle: &Bundle, expected: &str) -> Result<(), BundleError> {
+        self.approve_expecting(bundle, Some(expected))
+    }
+
+    fn approve_expecting(&mut self, bundle: &Bundle, expected: Option<&str>) -> Result<(), BundleError> {
+        let (bundle, digest) = match expected {
+            Some(_) => Bundle::read(&bundle.dir)?,
+            None => (bundle.clone(), bundle.digest()?),
+        };
         let manifest = &bundle.manifest;
+        if let Some(expected) = expected.filter(|expected| *expected != digest) {
+            let why = format!("shown {expected:.12}, found {digest:.12}");
+            return Err(BundleError::Refused(manifest.id.clone(), Refusal::Changed(why)));
+        }
         let origin = self.origin(&manifest.id).unwrap_or_else(Origin::file);
         self.refuse_revoked(manifest, &origin, Severity::BlockNew).map_err(|r| BundleError::Refused(manifest.id.clone(), r))?;
-        let approved = Some(Approved { version: manifest.version.clone(), digest: bundle.digest()? });
+        let approved = Some(Approved { version: manifest.version.clone(), digest });
         self.update(|consents| {
             let chosen = consents.get(&manifest.id).and_then(|consent| consent.unsandboxed.clone()).filter(|version| version == &manifest.version);
             let unsandboxed = if manifest.has_wasm() || manifest.is_data_only() { chosen } else { Some(manifest.version.clone()) };
@@ -645,6 +703,11 @@ impl Registry {
         self.bump_generation()?;
         Ok(changed)
     }
+}
+
+fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let staging = path.with_extension("new");
+    std::fs::write(&staging, bytes).and_then(|()| std::fs::rename(&staging, path))
 }
 
 fn read_state(root: &Path) -> BTreeMap<String, Consent> {

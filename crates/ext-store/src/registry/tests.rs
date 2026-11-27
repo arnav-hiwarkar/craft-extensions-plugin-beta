@@ -140,21 +140,66 @@ fn a_store_install_records_its_archive_digest_and_cannot_be_replaced_by_a_file()
 }
 
 #[test]
-fn protected_paths_cover_consents_generation_and_every_bundle_but_not_the_plugins_own_data() {
+fn protected_paths_cover_consents_generation_and_every_bundle_including_later_ones() {
     let suite = TempDir::new().unwrap();
     let (mut ec, _) = apps(suite.path());
     let installed = ec.install(bundle("1.0.0", &[]).path()).unwrap();
     ec.approve(&installed).unwrap();
-    std::fs::create_dir_all(ec.data_dir(GLOW)).unwrap();
-    std::fs::create_dir_all(ec.data_dir("io.github.bob.other")).unwrap();
     let protected = ec.protected_paths(GLOW);
-    for must in [suite.path().join("apps"), suite.path().join("generation"), installed.dir.clone(), ec.data_dir("io.github.bob.other")] {
-        assert!(protected.contains(&must), "{must:?} in {protected:?}");
+    let later = ec.root().join(".installing-io.github.bob.other");
+    let kept = suite.path().join("downloads").join(GLOW).join("0.9.0.craftplugin");
+    let cache = suite.path().join("catalogue").join("index.signed");
+    for must in
+        [suite.path().join("apps"), suite.path().join("generation"), installed.dir.clone(), ec.data_dir("io.github.bob.other"), later, kept, cache]
+    {
+        assert!(protected.iter().any(|p| must.starts_with(p)), "{must:?} under {protected:?}");
     }
-    assert!(!protected.iter().any(|p| ec.data_dir(GLOW).starts_with(p)), "{protected:?}");
 
     let legacy = TempDir::new().unwrap();
     let single = Registry::open(legacy.path());
     let protected = single.protected_paths(GLOW);
     assert!(protected.contains(&legacy.path().join("state.json")));
+}
+
+#[test]
+fn revocations_fail_closed_when_the_id_or_version_cannot_be_read() {
+    let suite = TempDir::new().unwrap();
+    let (mut ec, _) = apps(suite.path());
+    ec.set_revocations(vec![revocation(Severity::BlockNew)]);
+    let loose = bundle("build-7", &[]);
+    assert!(matches!(ec.install(loose.path()), Err(BundleError::Refused(_, Refusal::Revoked(Severity::BlockNew)))));
+
+    ec.set_revocations(Vec::new());
+    let odd = bundle("1.0.0", &[]);
+    let manifest = serde_json::json!({"id": "io.github.alice.glow-", "name": "Glow", "version": "1.0.0", "entry": {"wasm": "glow.wasm"}});
+    std::fs::write(odd.path().join(MANIFEST_FILE), manifest.to_string()).unwrap();
+    assert!(Manifest::parse(&manifest.to_string()).is_ok());
+    assert!(matches!(ec.install(odd.path()), Err(BundleError::Refused(_, Refusal::Unchecked(_)))));
+}
+
+#[test]
+fn installs_from_two_apps_at_once_both_finish_and_leave_no_staging_behind() {
+    let suite = TempDir::new().unwrap();
+    let source = bundle("1.0.0", &[]);
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = ["effectcraft", "photocraft"]
+            .map(|app| {
+                let (suite, source) = (suite.path(), source.path());
+                scope.spawn(move || (0..8).map(|_| Registry::for_app(suite, app).install(source).map(|_| ())).collect::<Result<Vec<_>, _>>())
+            })
+            .into_iter()
+            .collect();
+        for run in runs {
+            run.join().unwrap().unwrap();
+        }
+    });
+    let registry = Registry::for_app(suite.path(), "effectcraft");
+    assert_eq!(registry.bundles().len(), 1);
+    assert_eq!(registry.origin(GLOW), Some(Origin::file()));
+    let leftovers: Vec<_> = std::fs::read_dir(registry.root())
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|name| [UNPACKING_DIR, INSTALLING_DIR, REPLACED_DIR].iter().any(|prefix| name.starts_with(prefix)))
+        .collect();
+    assert_eq!(leftovers, Vec::<String>::new());
 }

@@ -3,7 +3,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
@@ -24,6 +24,7 @@ const CANCELLATION_POLL: Duration = Duration::from_millis(50);
 pub(super) struct Helper {
     bundle: Bundle,
     digest: String,
+    verified: OnceLock<()>,
     data: PathBuf,
     protected: Vec<PathBuf>,
     state: Mutex<State>,
@@ -43,6 +44,7 @@ impl Helper {
         Self {
             bundle: bundle.clone(),
             digest: digest.to_string(),
+            verified: OnceLock::new(),
             data: data.to_path_buf(),
             protected: protected.to_vec(),
             state: Mutex::default(),
@@ -62,7 +64,7 @@ impl Helper {
         budget: Duration,
         cancelled: Option<&dyn Fn() -> bool>,
     ) -> Result<Vec<u8>, PluginError> {
-        let mut lease = self.acquire(cancelled)?;
+        let mut lease = self.acquire(cancelled, budget)?;
         let deadline = || Instant::now().checked_add(budget).ok_or_else(|| PluginError::Protocol("invalid helper deadline".into()));
         let result = (|| {
             if lease.process.is_none() {
@@ -83,8 +85,8 @@ impl Helper {
         result
     }
 
-    fn acquire(&self, cancelled: Option<&dyn Fn() -> bool>) -> Result<Lease<'_>, PluginError> {
-        let owner = thread::current().id();
+    fn acquire(&self, cancelled: Option<&dyn Fn() -> bool>, budget: Duration) -> Result<Lease<'_>, PluginError> {
+        let (owner, started) = (thread::current().id(), Instant::now());
         let mut state = self.state.lock().map_err(|_| stopped())?;
         loop {
             if cancelled.is_some_and(|check| check()) {
@@ -103,13 +105,22 @@ impl Helper {
                 Some(_) if cancelled.is_some() => {
                     state = self.available.wait_timeout(state, CANCELLATION_POLL).map_err(|_| stopped())?.0;
                 }
-                Some(_) => state = self.available.wait(state).map_err(|_| stopped())?,
+                Some(_) => {
+                    let left = budget.saturating_sub(started.elapsed());
+                    if left.is_zero() {
+                        return Err(PluginError::Failed("the native plugin is busy".into()));
+                    }
+                    state = self.available.wait_timeout(state, left).map_err(|_| stopped())?.0;
+                }
             }
         }
     }
 
     fn spawn(&self) -> Result<Process, PluginError> {
-        self.bundle.entry_if_unchanged(&self.digest).map_err(PluginError::Load)?;
+        if self.verified.get().is_none() {
+            self.bundle.entry_if_unchanged(&self.digest).map_err(PluginError::Load)?;
+            let _ = self.verified.set(());
+        }
         let entry = self.bundle.entry_path().map_err(|error| PluginError::Load(error.to_string()))?;
         let (entry, bundle, data) = paths(&entry, &self.bundle.dir, &self.data, &self.protected).map_err(load_error)?;
         let helper = executable()?;
@@ -145,6 +156,9 @@ fn paths(entry: &Path, bundle: &Path, data: &Path, protected: &[PathBuf]) -> io:
     }
     for protected in protected {
         let protected = serve::canonical_target(protected)?;
+        if data != protected && data.starts_with(&protected) {
+            continue;
+        }
         let overlaps = |path: &Path| path.starts_with(&protected) || protected.starts_with(path);
         if overlaps(&data) || (protected != bundle && overlaps(&bundle)) {
             return Err(wire::invalid("the native helper's folders overlap a protected app path"));

@@ -1,20 +1,20 @@
 //! A `Backend` over the real suite store and the signed catalogue.
 
 use crate::backend::*;
-use craft_ext_core::catalogue::{Index, PackageFile, PackageSummary, Release, Severity};
+use craft_ext_core::catalogue::{Asset, CatalogueError as IndexError, Index, PackageFile, PackageSummary, Release, Severity};
 use craft_ext_core::id::ExtensionId;
 use craft_ext_core::signature::{PublicKey, trusted_keys};
 use craft_ext_core::tier::Tier as CoreTier;
 use craft_ext_core::version::Version;
 use craft_ext_market::{Catalogue, Curl, DEFAULT_INDEX, MarketError, sha256_reader};
-use craft_ext_store::{Bundle, Origin, Refusal, Registry, Source as OriginSource, location, package};
+use craft_ext_store::{Bundle, CATALOGUE_DIR, DOWNLOADS_DIR, Origin, Refusal, Registry, Source as OriginSource, location, package};
 use craft_plugin::{Manifest, native_target};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const DOWNLOADS: &str = "downloads";
-const CATALOGUE: &str = "catalogue";
+const DOWNLOADS: &str = DOWNLOADS_DIR;
+const CATALOGUE: &str = CATALOGUE_DIR;
 const ARCHIVE: &str = "craftplugin";
 const REFRESH_EVERY: Duration = Duration::from_secs(30);
 const MAX_TEXT_BYTES: u64 = 256 * 1024;
@@ -136,6 +136,15 @@ impl StoreBackend {
         Ok(snapshot.index)
     }
 
+    /// The index an install relies on: fetched just now, or a cached copy that has not expired.
+    fn install_index(&mut self) -> Result<Index, String> {
+        let index = self.index().map_err(|e| e.to_string())?;
+        if index.is_expired(now()) {
+            return Err(IndexError::Expired.to_string());
+        }
+        Ok(index)
+    }
+
     fn registry(&mut self, app: &str) -> Result<&mut Registry, String> {
         self.registries.iter_mut().find(|(id, _)| id == app).map(|(_, r)| r).ok_or_else(|| format!("{app} does not use this plugin store"))
     }
@@ -199,7 +208,7 @@ impl StoreBackend {
 
     fn fetch_release(&mut self, id: &str) -> Result<PathBuf, String> {
         let eid = eid(id)?;
-        let index = self.index().map_err(|e| e.to_string())?;
+        let index = self.install_index()?;
         let row = index.package(&eid).cloned().ok_or_else(|| format!("{id} is not in the catalogue"))?;
         let file = self.package_file(&row).ok_or_else(|| format!("could not read the catalogue entry for {id}"))?;
         let release = self.newest(&file, &index).cloned().ok_or_else(|| format!("{id} has no release for these apps on this computer"))?;
@@ -214,6 +223,24 @@ impl StoreBackend {
         let origin = Origin::store(&download.archive_sha256, &row.vendor);
         self.shared().install_from_store(&kept, origin).map_err(|e| e.to_string())?;
         Ok(kept)
+    }
+
+    /// The archive sha256 of a kept download, after checking its size and sha256 against `asset` and its
+    /// manifest against `id` and `version`.
+    fn check_kept(archive: &Path, asset: &Asset, id: &str, version: &str) -> Result<String, String> {
+        let size = std::fs::metadata(archive).map_err(|e| e.to_string())?.len();
+        if size != asset.size {
+            return Err(format!("the kept download is {size} bytes but the catalogue says {}", asset.size));
+        }
+        let sha = std::fs::File::open(archive).and_then(|mut f| sha256_reader(&mut f)).map_err(|e| e.to_string())?;
+        if !sha.eq_ignore_ascii_case(&asset.sha256) {
+            return Err("the kept download does not match the catalogue".to_string());
+        }
+        let manifest = package::manifest_text(archive).map_err(|e| e.to_string()).and_then(|t| Manifest::parse(&t).map_err(|e| e.to_string()))?;
+        if manifest.id != id || manifest.version != version {
+            return Err(format!("the kept download is {} {}, not {id} {version}", manifest.id, manifest.version));
+        }
+        Ok(sha)
     }
 
     fn rebind(&mut self, id: &str) {
@@ -289,7 +316,8 @@ impl StoreBackend {
                 problems.push(PluginProblem { app: Some(app.clone()), message, fix });
             }
         }
-        Plugin { card, previous_version, update, settings_panel: manifest.settings.clone(), enabled, problems }
+        let digest = bundle.digest().ok();
+        Plugin { card, previous_version, update, settings_panel: manifest.settings.clone(), digest, enabled, problems }
     }
 }
 
@@ -345,6 +373,10 @@ impl Backend for StoreBackend {
     }
 
     fn enable(&mut self, id: &str, app: &str, grants: &[String], full_access: bool) -> Result<(), String> {
+        self.enable_seen(id, app, grants, full_access, None)
+    }
+
+    fn enable_seen(&mut self, id: &str, app: &str, grants: &[String], full_access: bool, digest: Option<&str>) -> Result<(), String> {
         self.reload();
         let bundle = self.bundle(id)?;
         let manifest = &bundle.manifest;
@@ -355,7 +387,11 @@ impl Backend for StoreBackend {
             return Err("This plugin needs full access to run".to_string());
         }
         let registry = self.registry(app)?;
-        registry.approve(&bundle).map_err(|e| e.to_string())?;
+        match digest {
+            Some(digest) => registry.approve_digest(&bundle, digest),
+            None => registry.approve(&bundle),
+        }
+        .map_err(|e| e.to_string())?;
         if manifest.has_wasm() {
             let native = full_access && manifest.can_choose_unsandboxed();
             registry.set_unsandboxed(manifest, native).map_err(|e| e.to_string())?;
@@ -377,14 +413,20 @@ impl Backend for StoreBackend {
 
     fn rollback(&mut self, id: &str) -> Result<(), String> {
         self.reload();
-        eid(id)?;
+        let eid = eid(id)?;
         let bundle = self.bundle(id)?;
         let have = Version::parse(&bundle.manifest.version).map_err(|e| e.to_string())?;
-        let (_, archive) =
+        let (version, archive) =
             self.cached_versions(id).into_iter().rfind(|(v, _)| *v < have).ok_or_else(|| "No earlier version downloaded".to_string())?;
-        let sha = std::fs::File::open(&archive).and_then(|mut f| sha256_reader(&mut f)).map_err(|e| e.to_string())?;
-        let vendor = self.shared().origin(id).and_then(|o| o.vendor).unwrap_or_default();
-        self.shared().install_from_store(&archive, Origin::store(&sha, &vendor)).map_err(|e| e.to_string())?;
+        let index = self.install_index()?;
+        let row = index.package(&eid).cloned().ok_or_else(|| format!("{id} is not in the catalogue"))?;
+        let file = self.package_file(&row).ok_or_else(|| format!("could not read the catalogue entry for {id}"))?;
+        let release = file.releases.iter().find(|r| r.version == version).ok_or_else(|| format!("{id} {version} is no longer in the catalogue"))?;
+        let asset = release.asset_for(&native_target()).ok_or_else(|| format!("{id} {version} has no file for this computer"))?;
+        let sha = Self::check_kept(&archive, asset, id, &version.to_string()).inspect_err(|_| {
+            let _ = std::fs::remove_file(&archive);
+        })?;
+        self.shared().install_from_store(&archive, Origin::store(&sha, &row.vendor)).map_err(|e| e.to_string())?;
         self.rebind(id);
         Ok(())
     }

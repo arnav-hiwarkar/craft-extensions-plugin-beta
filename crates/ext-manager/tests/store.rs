@@ -34,6 +34,10 @@ impl World {
     }
 
     fn publish(&self, serial: u64, versions: &[&str], revocations: &str) {
+        self.publish_until(serial, versions, revocations, FAR);
+    }
+
+    fn publish_until(&self, serial: u64, versions: &[&str], revocations: &str, expires: u64) {
         let dist = self.dist.path();
         std::fs::create_dir_all(dist.join("packages")).unwrap();
         std::fs::create_dir_all(dist.join("assets")).unwrap();
@@ -53,7 +57,7 @@ impl World {
         std::fs::write(dist.join(format!("packages/{ID}.json")), &package).unwrap();
         let latest = versions.last().unwrap();
         let index = format!(
-            r#"{{"schema":1,"serial":{serial},"issued":1,"expires":{FAR},
+            r#"{{"schema":1,"serial":{serial},"issued":1,"expires":{expires},
 "vendors":[{{"login":"alice","github_id":42,"name":"Alice","tier":"community"}}],
 "packages":[{{"id":"{ID}","name":"Glow","summary":"Soft glow","vendor":"alice","repo":"https://github.com/alice/glow",
  "kinds":["effect"],"apps":["effectcraft","photocraft"],"native":false,"license":"MIT","latest":"{latest}","updated":"2026-11-20",
@@ -130,4 +134,57 @@ fn update_then_rollback_returns_to_the_cached_version() {
     assert!(Path::new(world.suite.path()).join("downloads").join(ID).join("1.0.0.craftplugin").is_file());
     later.rollback(ID).unwrap();
     assert_eq!(later.installed()[0].card.version, "1.0.0");
+}
+
+#[test]
+fn a_kept_download_that_no_longer_matches_the_catalogue_is_deleted_not_rolled_back_to() {
+    let world = World::new();
+    world.publish(1, &["1.0.0"], "");
+    let mut store = world.open();
+    store.install(Source::Catalogue(ID.to_string())).unwrap();
+    world.publish(2, &["1.0.0", "2.0.0"], "");
+    let mut later = world.open();
+    later.update(ID).unwrap();
+    let kept = world.suite.path().join("downloads").join(ID).join("1.0.0.craftplugin");
+    let mut swapped = archive("1.0.0");
+    swapped.extend_from_slice(b"tampered");
+    std::fs::write(&kept, swapped).unwrap();
+    assert!(later.rollback(ID).is_err());
+    assert!(!kept.exists());
+    assert_eq!(later.installed()[0].card.version, "2.0.0");
+}
+
+#[test]
+fn enabling_files_that_changed_after_the_sheet_was_shown_is_refused() {
+    let world = World::new();
+    world.publish(1, &["1.0.0"], "");
+    let mut store = world.open();
+    store.install(Source::Catalogue(ID.to_string())).unwrap();
+    let shown = store.installed()[0].digest.clone().unwrap();
+    std::fs::write(world.suite.path().join("plugins").join(ID).join("p.wasm"), b"swapped").unwrap();
+    let grants = ["document.read".to_string()];
+    assert!(store.enable_seen(ID, "effectcraft", &grants, false, Some(&shown)).is_err());
+    assert_eq!(enabled_apps(&mut store), Vec::<String>::new());
+    let current = store.installed()[0].digest.clone().unwrap();
+    assert_ne!(current, shown);
+    store.enable_seen(ID, "effectcraft", &grants, false, Some(&current)).unwrap();
+    assert_eq!(enabled_apps(&mut store), vec!["effectcraft"]);
+}
+
+#[test]
+fn an_expired_cached_catalogue_does_not_authorise_an_install() {
+    let world = World::new();
+    world.publish_until(1, &["1.0.0"], "", 1_000);
+    let dist = world.dist.path();
+    let mut cached = std::fs::read(dist.join("index.json.sig")).unwrap();
+    cached.push(b'\n');
+    cached.extend(std::fs::read(dist.join("index.json")).unwrap());
+    std::fs::create_dir_all(world.suite.path().join("catalogue")).unwrap();
+    std::fs::write(world.suite.path().join("catalogue").join("index.signed"), cached).unwrap();
+    std::fs::remove_file(dist.join("index.json")).unwrap();
+    let mut store = world.open();
+    assert!(store.catalogue().is_ok(), "the expired copy still shows offline");
+    let refused = store.install(Source::Catalogue(ID.to_string())).unwrap_err();
+    assert!(refused.contains("out of date"), "{refused}");
+    assert!(store.installed().is_empty());
 }

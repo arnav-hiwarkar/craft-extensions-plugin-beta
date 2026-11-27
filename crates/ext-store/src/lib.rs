@@ -9,5 +9,6 @@ pub mod presets;
 mod registry;
 
 pub use registry::{
-    APPS_DIR, Approved, ApprovedBundle, Bundle, BundleError, Consent, GENERATION_FILE, Origin, PLUGINS_DIR, Refusal, Registry, Source, install_root,
+    APPS_DIR, Approved, ApprovedBundle, Bundle, BundleError, CATALOGUE_DIR, Consent, DOWNLOADS_DIR, GENERATION_FILE, Origin, PLUGINS_DIR, Refusal,
+    Registry, Source, install_root,
 };

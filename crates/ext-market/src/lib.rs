@@ -46,23 +46,27 @@ impl fmt::Display for FetchError {
 
 impl std::error::Error for FetchError {}
 
-/// Fetches over https with the system `curl`.
+/// Fetches over https with the system `curl`: `/usr/bin/curl` when it exists, otherwise the one on `PATH`.
 #[derive(Clone, Debug)]
 pub struct Curl {
     pub program: PathBuf,
 }
 
+const SYSTEM_CURL: &str = "/usr/bin/curl";
+
 impl Default for Curl {
     fn default() -> Self {
-        Self { program: PathBuf::from("curl") }
+        let program = if Path::new(SYSTEM_CURL).is_file() { SYSTEM_CURL } else { "curl" };
+        Self { program: PathBuf::from(program) }
     }
 }
 
 impl Curl {
-    /// The arguments passed to `curl` for one fetch.
+    /// The arguments passed to `curl` for one fetch. `-q` comes first so no `.curlrc` is read.
     pub fn args(url: &str, max_bytes: u64, dest: &Path) -> Vec<std::ffi::OsString> {
         let max = max_bytes.to_string();
         let fixed = [
+            "-q",
             "--fail",
             "--location",
             "--silent",

@@ -6,7 +6,7 @@
 //! archive sha256) and size.
 //!
 //! Invariants: sizes are capped before parsing; lists are bounded; a lower serial than the last
-//! accepted one, an index issued after `now` and an expired index are refused (the clock and the last
+//! accepted one, an index issued more than [`CLOCK_SKEW`] after `now` and an expired index are refused (the clock and the last
 //! serial are passed in, this crate has neither).
 
 use crate::id::{AppId, ExtensionId};
@@ -18,6 +18,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 pub const SCHEMA: u32 = 1;
+/// How far the computer's clock may run behind the catalogue's `issued` time.
+pub const CLOCK_SKEW: u64 = 60 * 60;
 pub const MAX_INDEX_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_PACKAGES: usize = 20_000;
 pub const MAX_PACKAGE_FILE_BYTES: usize = 4 * 1024 * 1024;
@@ -230,7 +232,7 @@ impl Index {
         if now >= i.expires {
             return Err(CatalogueError::Expired);
         }
-        if now < i.issued {
+        if now.saturating_add(CLOCK_SKEW) < i.issued {
             return Err(CatalogueError::FromTheFuture);
         }
         Ok(i)

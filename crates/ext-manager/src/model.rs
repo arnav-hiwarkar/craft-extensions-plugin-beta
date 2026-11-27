@@ -53,11 +53,24 @@ pub enum Job {
     Load,
     Install(Source),
     Uninstall(String),
-    Enable { id: String, app: String, grants: Vec<String>, full_access: bool },
-    Disable { id: String, app: String },
+    /// `digest` is the bundle digest the person saw; the enable is refused when the files no longer have it.
+    Enable {
+        id: String,
+        app: String,
+        grants: Vec<String>,
+        full_access: bool,
+        digest: Option<String>,
+    },
+    Disable {
+        id: String,
+        app: String,
+    },
     Update(String),
     Rollback(String),
-    ReadText { id: String, kind: TextKind },
+    ReadText {
+        id: String,
+        kind: TextKind,
+    },
 }
 
 /// What a finished job produced.
@@ -82,7 +95,9 @@ impl Job {
             Job::Load => JobResult::Loaded { installed: backend.installed(), catalogue: backend.catalogue() },
             Job::Install(source) => JobResult::Done(backend.install(source.clone()).map(Some)),
             Job::Uninstall(id) => JobResult::Done(backend.uninstall(id).map(|_| None)),
-            Job::Enable { id, app, grants, full_access } => JobResult::Done(backend.enable(id, app, grants, *full_access).map(|_| None)),
+            Job::Enable { id, app, grants, full_access, digest } => {
+                JobResult::Done(backend.enable_seen(id, app, grants, *full_access, digest.as_deref()).map(|_| None))
+            }
             Job::Disable { id, app } => JobResult::Done(backend.disable(id, app).map(|_| None)),
             Job::Update(id) => JobResult::Done(backend.update(id).map(|_| None)),
             Job::Rollback(id) => JobResult::Done(backend.rollback(id).map(|_| None)),
@@ -143,6 +158,8 @@ pub struct Consent {
     pub permissions: Vec<Permission>,
     pub full_access: bool,
     pub update: bool,
+    /// The bundle digest of the files this sheet describes.
+    pub digest: Option<String>,
 }
 
 /// One line of a tab's list.
@@ -351,6 +368,7 @@ impl Model {
             app: app.to_string(),
             grants: plugin.card.permissions.iter().map(|p| p.id.clone()).collect(),
             full_access: plugin.card.full_access,
+            digest: plugin.digest.clone(),
         }
     }
 
@@ -373,6 +391,7 @@ impl Model {
                 permissions: plugin.card.permissions.clone(),
                 full_access: plugin.card.full_access,
                 update,
+                digest: plugin.digest.clone(),
             });
             return Vec::new();
         }
@@ -434,10 +453,8 @@ impl Model {
                 let Some(c) = self.consent.take() else {
                     return Vec::new();
                 };
-                let Some(plugin) = self.plugin(&c.plugin).cloned() else {
-                    return Vec::new();
-                };
-                let job = Self::enable_job(&plugin, &c.app);
+                let grants = c.permissions.iter().map(|p| p.id.clone()).collect();
+                let job = Job::Enable { id: c.plugin, app: c.app, grants, full_access: c.full_access, digest: c.digest };
                 vec![self.work(job)]
             }
             Action::Cancel => {
