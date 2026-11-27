@@ -161,7 +161,8 @@ impl Plugin {
     }
 
     pub fn open(bundle: &Bundle, digest: &str, grants: BTreeSet<Permission>, data_dir: PathBuf, limits: Limits) -> Result<Plugin, PluginError> {
-        Self::open_with_protected_paths(bundle, digest, grants, data_dir, limits, Vec::new())
+        let engine = Engine::open(bundle, digest, grants, data_dir, None, limits)?;
+        Plugin::described(bundle.manifest.clone(), engine, limits)
     }
 
     pub fn open_with_protected_paths(
@@ -172,7 +173,7 @@ impl Plugin {
         limits: Limits,
         protected_paths: Vec<PathBuf>,
     ) -> Result<Plugin, PluginError> {
-        let engine = Engine::open(bundle, digest, grants, data_dir, protected_paths, limits)?;
+        let engine = Engine::open(bundle, digest, grants, data_dir, Some(protected_paths), limits)?;
         Plugin::described(bundle.manifest.clone(), engine, limits)
     }
 

@@ -113,7 +113,7 @@ impl Helper {
         let (entry, bundle, data) = paths(&entry, &self.bundle.dir, &self.data, &self.protected).map_err(load_error)?;
         let helper = executable().map_err(load_error)?;
         let (socket, child_socket) = UnixStream::pair().map_err(load_error)?;
-        let mut command = sandboxed_command(&helper, &bundle, &data).map_err(load_error)?;
+        let mut command = sandboxed_command(&helper, &bundle, &data);
         let child = command
             .arg("--craft-plugin-helper")
             .args([&entry, &bundle, &data])
@@ -159,8 +159,8 @@ fn executable() -> io::Result<PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
-fn sandboxed_command(helper: &Path, _: &Path, _: &Path) -> io::Result<Command> {
-    Ok(Command::new(helper))
+fn sandboxed_command(helper: &Path, _: &Path, _: &Path) -> Command {
+    Command::new(helper)
 }
 
 #[cfg(target_os = "macos")]
@@ -175,7 +175,7 @@ const PROFILE: &str = r#"
 "#;
 
 #[cfg(target_os = "macos")]
-fn sandboxed_command(helper: &Path, bundle: &Path, data: &Path) -> io::Result<Command> {
+fn sandboxed_command(helper: &Path, bundle: &Path, data: &Path) -> Command {
     use std::ffi::OsString;
     let mut command = Command::new("/usr/bin/sandbox-exec");
     command.args(["-p", PROFILE]);
@@ -185,7 +185,7 @@ fn sandboxed_command(helper: &Path, bundle: &Path, data: &Path) -> io::Result<Co
         command.arg("-D").arg(param);
     }
     command.arg(helper);
-    Ok(command)
+    command
 }
 
 struct Lease<'a> {

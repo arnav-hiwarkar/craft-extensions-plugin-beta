@@ -27,9 +27,9 @@ wasmtime = { version = "51", default-features = false, features = ["cranelift", 
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1", features = ["fs", "process"], optional = true }
+libc = { version = "0.2", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-libc = { version = "0.2", optional = true }
 landlock = { version = "0.4.8", optional = true }
 seccompiler = { version = "0.5", optional = true }
 

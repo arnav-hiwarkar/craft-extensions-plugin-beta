@@ -15,7 +15,7 @@ pub(crate) struct Staged;
 pub(crate) enum Engine {}
 
 impl Engine {
-    pub fn open(_: &Bundle, _: &str, _: BTreeSet<Permission>, _: PathBuf, _: Vec<PathBuf>, _: Limits) -> Result<Arc<Engine>, PluginError> {
+    pub fn open(_: &Bundle, _: &str, _: BTreeSet<Permission>, _: PathBuf, _: Option<Vec<PathBuf>>, _: Limits) -> Result<Arc<Engine>, PluginError> {
         Err(PluginError::Load("plugins run in the desktop app only".into()))
     }
 

@@ -21,7 +21,7 @@ pub(crate) struct Identity {
     pub id: String,
     pub dir: PathBuf,
     pub data_dir: PathBuf,
-    pub protected_paths: Vec<PathBuf>,
+    pub protected_paths: Option<Vec<PathBuf>>,
     pub grants: BTreeSet<Permission>,
     pub cache: Arc<Cache>,
     pub tasks: Tasks,
@@ -405,6 +405,7 @@ fn image(pixels: Option<Pixels>) -> Result<(Value, Bulk), String> {
 }
 
 fn user_path(plugin: &Identity, path: &Path) -> Result<PathBuf, String> {
+    let protected = plugin.protected_paths.as_ref().ok_or("the app must supply its protected paths before the plugin can access user files")?;
     if !path.is_absolute() {
         return Err("a user file needs an absolute path; for the plugin's own files use Root::Data or Root::Bundle".into());
     }
@@ -414,8 +415,7 @@ fn user_path(plugin: &Identity, path: &Path) -> Result<PathBuf, String> {
     let existing = path.ancestors().find(|ancestor| ancestor.symlink_metadata().is_ok()).ok_or("no part of that path exists")?;
     let real = existing.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
     let real = real.join(path.strip_prefix(existing).map_err(|e| e.to_string())?);
-    let owned =
-        plugin.protected_paths.iter().any(|folder| path.starts_with(folder) || real.starts_with(folder.canonicalize().as_deref().unwrap_or(folder)));
+    let owned = protected.iter().any(|folder| path.starts_with(folder) || real.starts_with(folder.canonicalize().as_deref().unwrap_or(folder)));
     if owned {
         return Err("that folder belongs to the app".into());
     }
@@ -549,7 +549,7 @@ mod tests {
             id: "test.serve".into(),
             dir: dir.to_path_buf(),
             data_dir: dir.join("data"),
-            protected_paths: vec![dir.join("app")],
+            protected_paths: Some(vec![dir.join("app")]),
             grants: Default::default(),
             cache: Arc::new(Cache::new(BUDGET)),
             tasks: Default::default(),

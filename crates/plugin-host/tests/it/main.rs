@@ -113,7 +113,8 @@ fn open(dir: tempfile::TempDir, bundle: Bundle) -> Loaded {
     let data = tempfile::tempdir().unwrap();
     let grants = bundle.manifest.permissions.clone();
     let limits = Limits { interactive: Duration::from_millis(400), work: Duration::from_millis(400) };
-    let plugin = Plugin::load(&bundle, grants, data.path().join("data"), limits).unwrap();
+    let digest = bundle.digest().unwrap();
+    let plugin = Plugin::open_with_protected_paths(&bundle, &digest, grants, data.path().join("data"), limits, Vec::new()).unwrap();
     Loaded { _dir: dir, data, plugin }
 }
 

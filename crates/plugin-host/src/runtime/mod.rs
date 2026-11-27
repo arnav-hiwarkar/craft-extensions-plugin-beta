@@ -98,7 +98,7 @@ impl Engine {
         digest: &str,
         grants: BTreeSet<Permission>,
         data_dir: PathBuf,
-        protected_paths: Vec<PathBuf>,
+        protected_paths: Option<Vec<PathBuf>>,
         limits: Limits,
     ) -> Result<Arc<Engine>, PluginError> {
         let kind = if bundle.mode == RunMode::Sandboxed {
@@ -109,7 +109,7 @@ impl Engine {
         } else {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             {
-                Kind::Helper(Box::new(Helper::new(bundle, digest, &data_dir, &protected_paths)))
+                Kind::Helper(Box::new(Helper::new(bundle, digest, &data_dir, protected_paths.as_deref().unwrap_or_default())))
             }
             #[cfg(not(any(target_os = "linux", target_os = "macos")))]
             return Err(PluginError::Load("native helpers are available on Linux and macOS".into()));
@@ -126,7 +126,7 @@ impl Engine {
         data_dir: PathBuf,
         limits: Limits,
     ) -> Arc<Engine> {
-        Engine::with(Kind::Static(Box::new(plugin)), id, dir, grants, data_dir, Vec::new(), limits.work)
+        Engine::with(Kind::Static(Box::new(plugin)), id, dir, grants, data_dir, Some(Vec::new()), limits.work)
     }
 
     fn with(
@@ -135,10 +135,12 @@ impl Engine {
         dir: PathBuf,
         grants: BTreeSet<Permission>,
         data_dir: PathBuf,
-        mut protected_paths: Vec<PathBuf>,
+        mut protected_paths: Option<Vec<PathBuf>>,
         work_budget: Duration,
     ) -> Arc<Engine> {
-        protected_paths.extend([dir.clone(), data_dir.clone(), compile_cache(&data_dir)]);
+        if let Some(paths) = &mut protected_paths {
+            paths.extend([dir.clone(), data_dir.clone(), compile_cache(&data_dir)]);
+        }
         let identity = Identity {
             id: id.into(),
             dir,
