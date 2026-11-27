@@ -307,7 +307,8 @@ impl StoreBackend {
                 problems.push(PluginProblem { app: Some(app.clone()), message, fix });
             }
         }
-        Plugin { card, previous_version, update, settings_panel: manifest.settings.clone(), enabled, problems }
+        let digest = bundle.digest().ok();
+        Plugin { card, previous_version, update, settings_panel: manifest.settings.clone(), digest, enabled, problems }
     }
 }
 
@@ -363,6 +364,10 @@ impl Backend for StoreBackend {
     }
 
     fn enable(&mut self, id: &str, app: &str, grants: &[String], full_access: bool) -> Result<(), String> {
+        self.enable_seen(id, app, grants, full_access, None)
+    }
+
+    fn enable_seen(&mut self, id: &str, app: &str, grants: &[String], full_access: bool, digest: Option<&str>) -> Result<(), String> {
         self.reload();
         let bundle = self.bundle(id)?;
         let manifest = &bundle.manifest;
@@ -373,7 +378,11 @@ impl Backend for StoreBackend {
             return Err("This plugin needs full access to run".to_string());
         }
         let registry = self.registry(app)?;
-        registry.approve(&bundle).map_err(|e| e.to_string())?;
+        match digest {
+            Some(digest) => registry.approve_digest(&bundle, digest),
+            None => registry.approve(&bundle),
+        }
+        .map_err(|e| e.to_string())?;
         if manifest.has_wasm() {
             let native = full_access && manifest.can_choose_unsandboxed();
             registry.set_unsandboxed(manifest, native).map_err(|e| e.to_string())?;

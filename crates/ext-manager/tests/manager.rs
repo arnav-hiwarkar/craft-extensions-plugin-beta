@@ -247,3 +247,23 @@ fn settings_and_restart_are_effects_for_the_host() {
     );
     assert_eq!(model.apply_sync(&mut store, Action::ChooseFile), vec![Effect::PickFile]);
 }
+
+#[test]
+fn allow_enables_what_the_sheet_showed_even_after_the_plugin_changed() {
+    let mut store = store_with_grain();
+    let mut model = app_model();
+    model.apply_sync(&mut store, Action::Refresh);
+    model.apply_sync(&mut store, Action::Install("acme.grain".to_string()));
+    store.plugins[0].digest = Some("shown".to_string());
+    model.apply_sync(&mut store, Action::Refresh);
+    model.apply_sync(&mut store, Action::Enable { plugin: "acme.grain".to_string(), app: None });
+    let sheet = model.consent().unwrap().clone();
+    store.plugins[0].card.permissions.push(perm("clipboard", "Copies"));
+    store.plugins[0].digest = Some("changed".to_string());
+    model.apply_sync(&mut store, Action::Refresh);
+    let effects = model.apply(Action::Allow);
+    let [Effect::Work(Job::Enable { grants, full_access, digest, .. })] = effects.as_slice() else { panic!("{effects:?}") };
+    assert_eq!(grants, &sheet.permissions.iter().map(|p| p.id.clone()).collect::<Vec<_>>());
+    assert_eq!(*full_access, sheet.full_access);
+    assert_eq!(digest.as_deref(), Some("shown"));
+}

@@ -149,3 +149,20 @@ fn a_kept_download_that_no_longer_matches_the_catalogue_is_deleted_not_rolled_ba
     assert!(!kept.exists());
     assert_eq!(later.installed()[0].card.version, "2.0.0");
 }
+
+#[test]
+fn enabling_files_that_changed_after_the_sheet_was_shown_is_refused() {
+    let world = World::new();
+    world.publish(1, &["1.0.0"], "");
+    let mut store = world.open();
+    store.install(Source::Catalogue(ID.to_string())).unwrap();
+    let shown = store.installed()[0].digest.clone().unwrap();
+    std::fs::write(world.suite.path().join("plugins").join(ID).join("p.wasm"), b"swapped").unwrap();
+    let grants = ["document.read".to_string()];
+    assert!(store.enable_seen(ID, "effectcraft", &grants, false, Some(&shown)).is_err());
+    assert_eq!(enabled_apps(&mut store), Vec::<String>::new());
+    let current = store.installed()[0].digest.clone().unwrap();
+    assert_ne!(current, shown);
+    store.enable_seen(ID, "effectcraft", &grants, false, Some(&current)).unwrap();
+    assert_eq!(enabled_apps(&mut store), vec!["effectcraft"]);
+}

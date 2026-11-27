@@ -557,10 +557,28 @@ impl Registry {
 
     /// Enables `bundle` in this app with exactly the permissions it asks for, bound to its files.
     pub fn approve(&mut self, bundle: &Bundle) -> Result<(), BundleError> {
+        self.approve_expecting(bundle, None)
+    }
+
+    /// Like [`Registry::approve`], refused with [`Refusal::Changed`] unless the files on disk have
+    /// `expected`, the bundle digest the person was shown.
+    pub fn approve_digest(&mut self, bundle: &Bundle, expected: &str) -> Result<(), BundleError> {
+        self.approve_expecting(bundle, Some(expected))
+    }
+
+    fn approve_expecting(&mut self, bundle: &Bundle, expected: Option<&str>) -> Result<(), BundleError> {
+        let (bundle, digest) = match expected {
+            Some(_) => Bundle::read(&bundle.dir)?,
+            None => (bundle.clone(), bundle.digest()?),
+        };
         let manifest = &bundle.manifest;
+        if let Some(expected) = expected.filter(|expected| *expected != digest) {
+            let why = format!("shown {expected:.12}, found {digest:.12}");
+            return Err(BundleError::Refused(manifest.id.clone(), Refusal::Changed(why)));
+        }
         let origin = self.origin(&manifest.id).unwrap_or_else(Origin::file);
         self.refuse_revoked(manifest, &origin, Severity::BlockNew).map_err(|r| BundleError::Refused(manifest.id.clone(), r))?;
-        let approved = Some(Approved { version: manifest.version.clone(), digest: bundle.digest()? });
+        let approved = Some(Approved { version: manifest.version.clone(), digest });
         self.update(|consents| {
             let chosen = consents.get(&manifest.id).and_then(|consent| consent.unsandboxed.clone()).filter(|version| version == &manifest.version);
             let unsandboxed = if manifest.has_wasm() || manifest.is_data_only() { chosen } else { Some(manifest.version.clone()) };

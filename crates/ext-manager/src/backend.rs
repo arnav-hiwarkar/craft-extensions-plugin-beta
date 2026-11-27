@@ -81,6 +81,9 @@ pub struct Plugin {
     pub previous_version: Option<String>,
     pub update: Option<String>,
     pub settings_panel: Option<String>,
+    /// The bundle digest of the installed files, when the backend knows it. Turning the plugin on with it
+    /// refuses files that changed after the person saw the permission sheet.
+    pub digest: Option<String>,
     pub enabled: Vec<AppEnable>,
     pub problems: Vec<PluginProblem>,
 }
@@ -118,6 +121,12 @@ pub trait Backend {
     fn uninstall(&mut self, id: &str) -> Result<(), String>;
     /// Enables for one app with the granted permission ids; the plugin's newest version becomes that app's version.
     fn enable(&mut self, id: &str, app: &str, grants: &[String], full_access: bool) -> Result<(), String>;
+    /// Like [`Backend::enable`], refusing when the plugin's files no longer have `digest`, the bundle digest
+    /// shown when the person agreed. A backend without digests ignores it.
+    fn enable_seen(&mut self, id: &str, app: &str, grants: &[String], full_access: bool, digest: Option<&str>) -> Result<(), String> {
+        let _ = digest;
+        self.enable(id, app, grants, full_access)
+    }
     fn disable(&mut self, id: &str, app: &str) -> Result<(), String>;
     /// Installs the newest release. Apps whose consent covers it move along; wider ones stay on their old version.
     fn update(&mut self, id: &str) -> Result<(), String>;
