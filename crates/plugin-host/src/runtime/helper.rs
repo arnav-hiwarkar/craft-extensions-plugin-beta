@@ -3,7 +3,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
@@ -24,6 +24,7 @@ const CANCELLATION_POLL: Duration = Duration::from_millis(50);
 pub(super) struct Helper {
     bundle: Bundle,
     digest: String,
+    verified: OnceLock<()>,
     data: PathBuf,
     protected: Vec<PathBuf>,
     state: Mutex<State>,
@@ -43,6 +44,7 @@ impl Helper {
         Self {
             bundle: bundle.clone(),
             digest: digest.to_string(),
+            verified: OnceLock::new(),
             data: data.to_path_buf(),
             protected: protected.to_vec(),
             state: Mutex::default(),
@@ -115,7 +117,10 @@ impl Helper {
     }
 
     fn spawn(&self) -> Result<Process, PluginError> {
-        self.bundle.entry_if_unchanged(&self.digest).map_err(PluginError::Load)?;
+        if self.verified.get().is_none() {
+            self.bundle.entry_if_unchanged(&self.digest).map_err(PluginError::Load)?;
+            let _ = self.verified.set(());
+        }
         let entry = self.bundle.entry_path().map_err(|error| PluginError::Load(error.to_string()))?;
         let (entry, bundle, data) = paths(&entry, &self.bundle.dir, &self.data, &self.protected).map_err(load_error)?;
         let helper = executable()?;
