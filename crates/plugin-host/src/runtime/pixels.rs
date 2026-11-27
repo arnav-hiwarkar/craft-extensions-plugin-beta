@@ -41,7 +41,8 @@ impl<'a> Pixels<'a> {
     pub fn parts(&self, keep_target: bool) -> ([&[Pixel]; 3], usize) {
         let (target, reserved): (&[Pixel], usize) = match self.target {
             Target::InInput => (&[], 0),
-            Target::Draw | Target::Blank if !keep_target => (&[], size_of_val(self.output)),
+            Target::Blank => (&[], size_of_val(self.output)),
+            Target::Draw if !keep_target => (&[], size_of_val(self.output)),
             _ => (self.output, 0),
         };
         crate::measure::pixels_to_plugin(self.input[0].len() + self.input[1].len() + target.len());

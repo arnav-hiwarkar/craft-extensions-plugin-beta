@@ -24,40 +24,47 @@ const MIN_BAND_ROWS: usize = 64;
 const STAGED_BYTES: usize = 1 << 30;
 const SEPARATE_INSTANCES_LEVEL: u32 = 2;
 
-mod zeroed_pool {
+mod frames {
     use super::Pixel;
     use std::sync::Mutex;
 
     const KEPT: usize = 2;
-    static POOL: Mutex<Vec<Vec<Pixel>>> = Mutex::new(Vec::new());
 
-    pub(super) fn take(len: usize) -> Vec<Pixel> {
-        let Ok(mut kept) = POOL.lock() else { return vec![[0.0; 4]; len] };
-        match kept.iter().position(|buffer| buffer.len() == len) {
-            Some(at) => kept.swap_remove(at),
-            None => {
-                kept.clear();
-                vec![[0.0; 4]; len]
+    pub(super) struct Pool(Mutex<Vec<Vec<Pixel>>>);
+
+    pub(super) static ZEROED: Pool = Pool(Mutex::new(Vec::new()));
+    pub(super) static SPARE: Pool = Pool(Mutex::new(Vec::new()));
+
+    impl Pool {
+        pub(super) fn take(&self, len: usize) -> Vec<Pixel> {
+            let Ok(mut kept) = self.0.lock() else { return vec![[0.0; 4]; len] };
+            match kept.iter().position(|buffer| buffer.len() == len) {
+                Some(at) => kept.swap_remove(at),
+                None => {
+                    kept.clear();
+                    vec![[0.0; 4]; len]
+                }
             }
         }
-    }
 
-    pub(super) fn give(buffer: Vec<Pixel>) {
-        if let Ok(mut kept) = POOL.lock()
-            && kept.len() < KEPT
-        {
-            kept.push(buffer);
+        pub(super) fn give(&self, buffer: Vec<Pixel>) {
+            if let Ok(mut kept) = self.0.lock()
+                && kept.len() < KEPT
+                && !buffer.is_empty()
+            {
+                kept.push(buffer);
+            }
         }
-    }
 
-    pub fn held() -> usize {
-        POOL.lock().map_or(0, |kept| kept.len())
+        pub(super) fn held(&self) -> usize {
+            self.0.lock().map_or(0, |kept| kept.len())
+        }
     }
 }
 
 #[doc(hidden)]
 pub fn pooled_generator_buffers() -> usize {
-    zeroed_pool::held()
+    frames::ZEROED.held()
 }
 
 fn plain_id(id: &str) -> bool {
@@ -388,17 +395,12 @@ impl Plugin {
             _ => rows,
         };
         let input: &[Pixel] = pixels;
-        let mut output = if pointwise && !ignores {
-            let mut shown = Vec::with_capacity(out_width * rows);
-            for row in input.chunks_exact(width).skip(area.top as usize).take(rows) {
-                shown.extend_from_slice(&row[area.left as usize..area.right as usize]);
+        let mut output = if ignores { frames::ZEROED.take(out_width * rows) } else { frames::SPARE.take(out_width * rows) };
+        if pointwise && !ignores {
+            for (shown, row) in output.chunks_exact_mut(out_width).zip(input.chunks_exact(width).skip(area.top as usize)) {
+                shown.copy_from_slice(&row[area.left as usize..area.right as usize]);
             }
-            shown
-        } else if ignores {
-            zeroed_pool::take(out_width * rows)
-        } else {
-            vec![[0.0; 4]; out_width * rows]
-        };
+        }
         let drawn = output.par_chunks_mut(band_rows * out_width).enumerate().map(|(band, written)| {
             let top = area.top + (band * band_rows) as i32;
             let out = Rect { top, bottom: top + (written.len() / out_width) as i32, ..area };
@@ -440,19 +442,19 @@ impl Plugin {
         let drawn = drawn.collect::<Result<Vec<Rect>, PluginError>>()?;
         self.commit(memo, &make_host())?;
         if !ignores {
-            *pixels = output;
+            frames::SPARE.give(std::mem::replace(pixels, output));
             return Ok(cropped(pixels, area, &drawn));
         }
         let (rect, kept) = cropped_from(&output, area, &drawn);
         let Some(kept) = kept else {
-            *pixels = output;
+            frames::SPARE.give(std::mem::replace(pixels, output));
             return Ok(rect);
         };
         for row in output.chunks_exact_mut(out_width).skip((rect.top - area.top) as usize).take(rect.height() as usize) {
             row[(rect.left - area.left) as usize..(rect.right - area.left) as usize].fill([0.0; 4]);
         }
-        zeroed_pool::give(output);
-        *pixels = kept;
+        frames::ZEROED.give(output);
+        frames::SPARE.give(std::mem::replace(pixels, kept));
         Ok(rect)
     }
 
@@ -543,10 +545,9 @@ impl Plugin {
                     written[index] = vec![[0.0; 4]; area(sizes[index])];
                 }
             }
-            let writes_every_pixel = !matches!(&step, Step::Single(index) if plan.passes[*index].host.is_none());
             let mut out = if inputs.contains(&out_image) || written[target].is_empty() {
                 let size = area(sizes[target]);
-                match spare.iter().position(|buffer| writes_every_pixel && buffer.len() == size) {
+                match spare.iter().position(|buffer| buffer.len() == size) {
                     Some(at) => spare.swap_remove(at),
                     None => vec![[0.0; 4]; size],
                 }
@@ -730,7 +731,7 @@ pub(crate) fn drawn_in(reply: Option<Rendered>, band: Rect) -> Rect {
 fn cropped(pixels: &mut Vec<Pixel>, area: Rect, bands: &[Rect]) -> Rect {
     let (rect, kept) = cropped_from(pixels, area, bands);
     if let Some(kept) = kept {
-        *pixels = kept;
+        frames::SPARE.give(std::mem::replace(pixels, kept));
     }
     rect
 }
@@ -809,19 +810,19 @@ mod tests {
 
     #[test]
     fn the_pool_hands_back_the_same_buffer_keeps_at_most_two_and_drops_one_of_the_wrong_size() {
-        let first = zeroed_pool::take(7);
-        let second = zeroed_pool::take(7);
+        let first = frames::ZEROED.take(7);
+        let second = frames::ZEROED.take(7);
         let (first_at, second_at) = (first.as_ptr(), second.as_ptr());
-        zeroed_pool::give(first);
-        zeroed_pool::give(second);
-        zeroed_pool::give(vec![[0.0; 4]; 7]);
-        assert_eq!(zeroed_pool::held(), 2);
-        let again = zeroed_pool::take(7);
+        frames::ZEROED.give(first);
+        frames::ZEROED.give(second);
+        frames::ZEROED.give(vec![[0.0; 4]; 7]);
+        assert_eq!(frames::ZEROED.held(), 2);
+        let again = frames::ZEROED.take(7);
         assert!(again.as_ptr() == first_at || again.as_ptr() == second_at);
-        assert_eq!(zeroed_pool::held(), 1);
-        zeroed_pool::give(again);
-        assert_eq!(zeroed_pool::take(9), vec![[0.0; 4]; 9]);
-        assert_eq!(zeroed_pool::held(), 0);
+        assert_eq!(frames::ZEROED.held(), 1);
+        frames::ZEROED.give(again);
+        assert_eq!(frames::ZEROED.take(9), vec![[0.0; 4]; 9]);
+        assert_eq!(frames::ZEROED.held(), 0);
     }
 
     #[test]
