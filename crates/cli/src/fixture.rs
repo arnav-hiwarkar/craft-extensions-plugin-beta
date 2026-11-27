@@ -39,6 +39,15 @@ impl Fixture {
 
 pub(crate) fn compare(dir: &Path, actual: &Picture, tolerance: u8, bless: bool) -> Result<()> {
     let expected_path = dir.join("expected.png");
+    match expected_path.symlink_metadata() {
+        Ok(metadata) if metadata.is_symlink() => {
+            return Err(format!("{} is a symlink; expected.png must be a plain file", expected_path.display()).into());
+        }
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("{}: {error}", expected_path.display()).into());
+        }
+        _ => {}
+    }
     let actual_path = dir.join("actual.png");
     let diff_path = dir.join("diff.png");
     if bless {

@@ -32,6 +32,9 @@ pub(crate) fn run(directory: &Path, bless: bool) -> Result<()> {
     craft_plugin_host::validate(&bundle.manifest, contributions).map_err(|error| context.describe(&error, &error))?;
 
     let fixtures = fixture_dirs(&dir).map_err(|error| context.error("fixture compare", error))?;
+    if bless && fixtures.is_empty() {
+        return Err(context.error("fixture compare", "no fixtures to bless"));
+    }
     let mut tested = BTreeSet::new();
     for folder in &fixtures {
         let name = folder.file_name().unwrap_or_default().to_string_lossy();
@@ -59,8 +62,12 @@ pub(crate) fn run(directory: &Path, bless: bool) -> Result<()> {
         let source = render.source();
         render_effect(Context { contribution: &contribution, ..context }, effect, render, source)?;
     }
-    if !fixtures.is_empty() {
-        println!("{} {} fixture(s).", if bless { "Blessed" } else { "Compared" }, fixtures.len());
+    match (fixtures.len(), bless) {
+        (0, _) => println!("no fixtures: smoke render only"),
+        (1, false) => println!("1 fixture passed"),
+        (count, false) => println!("{count} fixtures passed"),
+        (1, true) => println!("1 fixture blessed"),
+        (count, true) => println!("{count} fixtures blessed"),
     }
     println!("Checked {} and rendered {} effect(s).", manifest.id, contributions.effects.len());
     Ok(())
@@ -112,7 +119,11 @@ fn fixture_dirs(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut fixtures = Vec::new();
     for entry in root.read_dir()? {
         let entry = entry?;
-        if entry.file_type()?.is_dir() {
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            return Err(format!("{} is a symlink; fixture entries must not be symlinks", entry.path().display()).into());
+        }
+        if kind.is_dir() {
             fixtures.push(entry.path());
         }
     }

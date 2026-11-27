@@ -69,7 +69,11 @@ fn fixture(dir: &Path, manifest: &str) {
 fn check_describes_wasm_and_renders_a_frame_from_the_host_fixture() {
     let dir = tempfile::tempdir().unwrap();
     fixture(dir.path(), r#"{"id":"test.shared","name":"Shared","version":"1.0.0","entry":{"wasm":"shared.wasm"}}"#);
-    assert_eq!(succeeds(dir.path(), &["check"]), "Checked test.shared and rendered 1 effect(s).\n");
+    assert_eq!(succeeds(dir.path(), &["check"]), "no fixtures: smoke render only\nChecked test.shared and rendered 1 effect(s).\n");
+    let output = invoke(dir.path(), &["check", "--bless"]);
+    assert!(!output.status.success());
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("fixture compare: no fixtures to bless"), "{error}");
     fs::write(dir.path().join("shared.wasm"), b"broken wasm").unwrap();
     let output = invoke(dir.path(), &["check"]);
     assert!(!output.status.success());
@@ -149,7 +153,7 @@ fn check_compares_named_fixtures_and_bless_replaces_the_expected_image() {
     let expected = folder.join("expected.png");
     let slightly_darker = Picture { pixels: vec![[254.0 / 255.0, 1.0, 1.0, 1.0]], ..input.clone() };
     slightly_darker.save(&expected).unwrap();
-    succeeds(dir.path(), &["check"]);
+    assert!(succeeds(dir.path(), &["check"]).contains("1 fixture passed\n"));
 
     fs::write(&config, r#"{"effect":"peek"}"#).unwrap();
     let output = invoke(dir.path(), &["check"]);
@@ -174,4 +178,39 @@ fn check_compares_named_fixtures_and_bless_replaces_the_expected_image() {
     let error = String::from_utf8(output.stderr).unwrap();
     assert!(error.contains("plugin `test.shared`, effect `peek` fixture `white`, layout:"), "{error}");
     assert!(error.contains("no parameter `missing`"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn check_rejects_symlinked_fixture_directories_and_baselines() {
+    use std::os::unix::fs::symlink;
+
+    use craft_plugin_host::testing::Picture;
+
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path(), r#"{"id":"test.shared","name":"Shared","version":"1.0.0","entry":{"wasm":"shared.wasm"}}"#);
+    let root = dir.path().join("fixtures");
+    fs::create_dir(&root).unwrap();
+    let folder = root.join("white");
+    symlink(dir.path(), &folder).unwrap();
+    for args in [&["check"][..], &["check", "--bless"]] {
+        let output = invoke(dir.path(), args);
+        assert!(!output.status.success());
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.contains("fixture compare:") && error.contains("white is a symlink"), "{error}");
+    }
+    fs::remove_file(&folder).unwrap();
+    let input = Picture { width: 1, height: 1, pixels: vec![[1.0; 4]] };
+    input.save(&folder.join("input.png")).unwrap();
+    fs::write(folder.join("params.json"), r#"{"effect":"peek"}"#).unwrap();
+    input.save(&folder.join("golden.png")).unwrap();
+    let expected = folder.join("expected.png");
+    symlink("golden.png", &expected).unwrap();
+    for args in [&["check"][..], &["check", "--bless"]] {
+        let output = invoke(dir.path(), args);
+        assert!(!output.status.success());
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.contains("fixture compare:") && error.contains("expected.png is a symlink"), "{error}");
+        assert_eq!(fs::read_link(&expected).unwrap(), Path::new("golden.png"));
+    }
 }
