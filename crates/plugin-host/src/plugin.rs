@@ -545,9 +545,10 @@ impl Plugin {
                     written[index] = vec![[0.0; 4]; area(sizes[index])];
                 }
             }
+            let writes_every_pixel = !matches!(&step, Step::Single(index) if plan.passes[*index].host.is_none());
             let mut out = if inputs.contains(&out_image) || written[target].is_empty() {
                 let size = area(sizes[target]);
-                match spare.iter().position(|buffer| buffer.len() == size) {
+                match spare.iter().position(|buffer| writes_every_pixel && buffer.len() == size) {
                     Some(at) => spare.swap_remove(at),
                     None => vec![[0.0; 4]; size],
                 }
