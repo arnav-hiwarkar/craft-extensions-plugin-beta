@@ -14,11 +14,22 @@ workspace = true
 default = []
 ui = ["dep:egui"]
 testing = []
+store = ["dep:craft-ext-store", "dep:craft-ext-market", "dep:craft-ext-core", "dep:craft-plugin"]
 
 [dependencies]
 egui = { workspace = true, optional = true }
+craft-ext-core = { workspace = true, optional = true }
+craft-ext-store = { workspace = true, optional = true }
+craft-ext-market = { path = "../ext-market", optional = true }
+craft-plugin = { workspace = true, optional = true }
 
 [dev-dependencies]
 egui = { workspace = true, features = ["default_fonts"] }
 egui_kittest = "0.37"
-craft-ext-manager = { path = ".", features = ["ui", "testing"] }
+craft-ext-manager = { path = ".", features = ["ui", "testing", "store"] }
+tempfile = "3.27"
+zip = { version = "9.1.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[[test]]
+name = "store"
+required-features = ["store"]

@@ -274,9 +274,15 @@ dependencies = [
 name = "craft-ext-manager"
 version = "0.1.0"
 dependencies = [
+ "craft-ext-core",
  "craft-ext-manager",
+ "craft-ext-market",
+ "craft-ext-store",
+ "craft-plugin",
  "egui",
  "egui_kittest",
+ "tempfile",
+ "zip",
 ]
 
 [[package]]

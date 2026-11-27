@@ -1,0 +1,404 @@
+//! A `Backend` over the real suite store and the signed catalogue.
+
+use crate::backend::*;
+use craft_ext_core::catalogue::{Index, PackageFile, PackageSummary, Release, Severity};
+use craft_ext_core::id::ExtensionId;
+use craft_ext_core::signature::{PublicKey, trusted_keys};
+use craft_ext_core::tier::Tier as CoreTier;
+use craft_ext_core::version::Version;
+use craft_ext_market::{Catalogue, Curl, DEFAULT_INDEX, MarketError, sha256_reader};
+use craft_ext_store::{Bundle, Origin, Refusal, Registry, Source as OriginSource, location, package};
+use craft_plugin::{Manifest, native_target};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const DOWNLOADS: &str = "downloads";
+const CATALOGUE: &str = "catalogue";
+const ARCHIVE: &str = "craftplugin";
+const REFRESH_EVERY: Duration = Duration::from_secs(30);
+const MAX_TEXT_BYTES: u64 = 256 * 1024;
+
+/// The suite store as the manager sees it: one `Registry` per app over the shared plugin folder, and the signed
+/// catalogue cached under `<suite>/catalogue/`. Every release downloaded is kept at
+/// `<suite>/downloads/<id>/<version>.craftplugin` so a rollback needs no network.
+pub struct StoreBackend {
+    suite: PathBuf,
+    apps: Vec<String>,
+    registries: Vec<(String, Registry)>,
+    catalogue: Catalogue<Curl>,
+    revocations: Vec<craft_ext_core::catalogue::Revocation>,
+    index: Option<(Instant, Index)>,
+    packages: BTreeMap<String, (String, PackageFile)>,
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn eid(id: &str) -> Result<ExtensionId, String> {
+    ExtensionId::new(id).map_err(|e| format!("{id} is not a plugin id: {e}"))
+}
+
+fn tier(tier: CoreTier) -> Tier {
+    match tier {
+        CoreTier::Official => Tier::Official,
+        CoreTier::Verified => Tier::Verified,
+        CoreTier::Community => Tier::Community,
+        CoreTier::Local | CoreTier::Dev => Tier::Local,
+    }
+}
+
+fn revocation(r: &craft_ext_core::catalogue::Revocation) -> Revocation {
+    let kind = match r.severity {
+        Severity::Advisory => RevocationKind::Warn,
+        Severity::BlockNew => RevocationKind::Block,
+        Severity::Disable => RevocationKind::Disable,
+    };
+    Revocation { kind, reason: r.reason.clone() }
+}
+
+fn permissions(manifest: &Manifest) -> Vec<Permission> {
+    manifest
+        .permissions
+        .iter()
+        .map(|p| Permission { id: p.name().to_string(), reason: manifest.reasons.get(p).cloned().unwrap_or_default() })
+        .collect()
+}
+
+fn needs_full_access(manifest: &Manifest) -> bool {
+    !manifest.has_wasm() && !manifest.is_data_only()
+}
+
+fn catalogue_error(e: MarketError) -> CatalogueError {
+    match e {
+        MarketError::NoCache => CatalogueError::Offline,
+        other => CatalogueError::Failed(other.to_string()),
+    }
+}
+
+impl StoreBackend {
+    /// The store under `suite_root` for these apps, with the published catalogue and the pinned keys.
+    pub fn open(suite_root: PathBuf, apps: Vec<String>) -> Result<Self, String> {
+        Self::open_with(suite_root, apps, DEFAULT_INDEX, trusted_keys())
+    }
+
+    /// The store in this machine's default suite folder.
+    pub fn open_default(apps: Vec<String>) -> Result<Self, String> {
+        let root = location::default_root().map_err(|e| e.to_string())?;
+        Self::open(root, apps)
+    }
+
+    /// Like [`StoreBackend::open`] with another catalogue address and keys, for tests and local catalogues.
+    pub fn open_with(suite_root: PathBuf, apps: Vec<String>, index_url: &str, keys: Vec<PublicKey>) -> Result<Self, String> {
+        if apps.is_empty() {
+            return Err("the store needs at least one app".to_string());
+        }
+        std::fs::create_dir_all(&suite_root).map_err(|e| format!("could not open the plugin store: {e}"))?;
+        let catalogue = Catalogue::new(Curl::default(), index_url, keys, suite_root.join(CATALOGUE));
+        let revocations = catalogue.cached().map(|index| index.revocations).unwrap_or_default();
+        let mut backend = Self { suite: suite_root, apps, registries: Vec::new(), catalogue, revocations, index: None, packages: BTreeMap::new() };
+        backend.reload();
+        Ok(backend)
+    }
+
+    /// Grows whenever any app or the launcher installs, removes or changes consent; poll it and reload on change.
+    pub fn generation(&self) -> u64 {
+        self.registries.first().map_or(0, |(_, r)| r.generation())
+    }
+
+    fn reload(&mut self) {
+        self.registries = self
+            .apps
+            .iter()
+            .map(|app| {
+                let mut registry = Registry::for_app(&self.suite, app);
+                registry.set_revocations(self.revocations.clone());
+                (app.clone(), registry)
+            })
+            .collect();
+    }
+
+    fn index(&mut self) -> Result<Index, MarketError> {
+        if let Some((at, index)) = &self.index
+            && at.elapsed() < REFRESH_EVERY
+        {
+            return Ok(index.clone());
+        }
+        let snapshot = self.catalogue.snapshot(now())?;
+        self.revocations = snapshot.index.revocations.clone();
+        for (_, registry) in &mut self.registries {
+            registry.set_revocations(self.revocations.clone());
+        }
+        if snapshot.fresh {
+            self.index = Some((Instant::now(), snapshot.index.clone()));
+        }
+        Ok(snapshot.index)
+    }
+
+    fn registry(&mut self, app: &str) -> Result<&mut Registry, String> {
+        self.registries.iter_mut().find(|(id, _)| id == app).map(|(_, r)| r).ok_or_else(|| format!("{app} does not use this plugin store"))
+    }
+
+    fn shared(&mut self) -> &mut Registry {
+        &mut self.registries[0].1
+    }
+
+    fn bundle(&self, id: &str) -> Result<Bundle, String> {
+        self.registries[0].1.bundles().into_iter().flatten().find(|b| b.manifest.id == id).ok_or_else(|| format!("{id} is not installed"))
+    }
+
+    fn package_file(&mut self, row: &PackageSummary) -> Option<PackageFile> {
+        let key = row.id.as_str().to_string();
+        if let Some((sha, file)) = self.packages.get(&key)
+            && sha == &row.file_sha256
+        {
+            return Some(file.clone());
+        }
+        let file = self.catalogue.package_file(row).ok()?;
+        self.packages.insert(key, (row.file_sha256.clone(), file.clone()));
+        Some(file)
+    }
+
+    fn newest<'a>(&self, file: &'a PackageFile, index: &Index) -> Option<&'a Release> {
+        let platform = native_target();
+        file.releases
+            .iter()
+            .filter(|r| r.apps.is_empty() || self.apps.iter().any(|app| r.apps.keys().any(|k| k.as_str() == app)))
+            .filter(|r| r.asset_for(&platform).is_some())
+            .filter(|r| {
+                let sha = r.asset_for(&platform).map(|a| a.sha256.as_str());
+                index.revocation(&file.id, r.version, sha).is_none_or(|v| v.severity < Severity::BlockNew)
+            })
+            .max_by_key(|r| r.version)
+    }
+
+    fn archive_path(&self, id: &str, version: &str) -> PathBuf {
+        self.suite.join(DOWNLOADS).join(id).join(format!("{version}.{ARCHIVE}"))
+    }
+
+    fn cached_versions(&self, id: &str) -> Vec<(Version, PathBuf)> {
+        let Ok(entries) = std::fs::read_dir(self.suite.join(DOWNLOADS).join(id)) else { return Vec::new() };
+        let mut found: Vec<(Version, PathBuf)> = entries
+            .filter_map(|e| Some(e.ok()?.path()))
+            .filter(|p| p.extension().is_some_and(|e| e == ARCHIVE))
+            .filter_map(|p| Some((Version::parse(p.file_stem()?.to_str()?).ok()?, p)))
+            .collect();
+        found.sort();
+        found
+    }
+
+    fn keep(&self, id: &str, version: &str, from: &Path) -> Result<PathBuf, String> {
+        let dest = self.archive_path(id, version);
+        let dir = dest.parent().ok_or("no downloads folder")?;
+        std::fs::create_dir_all(dir).map_err(|e| format!("could not keep the download: {e}"))?;
+        let staging = dest.with_extension("part");
+        std::fs::copy(from, &staging).and_then(|_| std::fs::rename(&staging, &dest)).map_err(|e| format!("could not keep the download: {e}"))?;
+        Ok(dest)
+    }
+
+    fn fetch_release(&mut self, id: &str) -> Result<PathBuf, String> {
+        let eid = eid(id)?;
+        let index = self.index().map_err(|e| e.to_string())?;
+        let row = index.package(&eid).cloned().ok_or_else(|| format!("{id} is not in the catalogue"))?;
+        let file = self.package_file(&row).ok_or_else(|| format!("could not read the catalogue entry for {id}"))?;
+        let release = self.newest(&file, &index).cloned().ok_or_else(|| format!("{id} has no release for these apps on this computer"))?;
+        let asset = release.asset_for(&native_target()).ok_or_else(|| format!("{id} has no file for this computer"))?;
+        let download = self.catalogue.download(asset, &row.repo, &self.suite.join(DOWNLOADS)).map_err(|e| e.to_string())?;
+        let manifest =
+            package::manifest_text(download.path()).map_err(|e| e.to_string()).and_then(|t| Manifest::parse(&t).map_err(|e| e.to_string()))?;
+        if manifest.id != id || manifest.version != release.version.to_string() {
+            return Err(format!("the download is {} {}, not {id} {}", manifest.id, manifest.version, release.version));
+        }
+        let kept = self.keep(id, &manifest.version, download.path())?;
+        let origin = Origin::store(&download.archive_sha256, &row.vendor);
+        self.shared().install_from_store(&kept, origin).map_err(|e| e.to_string())?;
+        Ok(kept)
+    }
+
+    fn rebind(&mut self, id: &str) {
+        let Ok(bundle) = self.bundle(id) else { return };
+        for (_, registry) in &mut self.registries {
+            let covered =
+                registry.consent(id).is_some_and(|c| c.enabled && c.quarantined.is_none() && bundle.manifest.permissions.is_subset(&c.granted))
+                    && !(needs_full_access(&bundle.manifest) && registry.consent(id).is_some_and(|c| c.unsandboxed.is_none()));
+            if covered {
+                let _ = registry.approve(&bundle);
+            }
+        }
+    }
+
+    fn card(&self, bundle: &Bundle, index: Option<&Index>, origin: &Origin) -> Card {
+        let manifest = &bundle.manifest;
+        let id = ExtensionId::new(&manifest.id).ok();
+        let listed = id.as_ref().zip(index);
+        let tier_of = match origin.source {
+            OriginSource::File => Tier::Local,
+            OriginSource::Store => listed.map_or(Tier::Community, |(id, index)| tier(index.tier_of(id))),
+        };
+        Card {
+            id: manifest.id.clone(),
+            name: manifest.name.clone(),
+            version: manifest.version.clone(),
+            author: manifest.author.clone(),
+            tier: tier_of,
+            summary: manifest.description.clone(),
+            permissions: permissions(manifest),
+            full_access: needs_full_access(manifest),
+            apps: manifest.apps.keys().cloned().collect(),
+            revocation: self.registries[0].1.revocation(manifest).map(revocation),
+        }
+    }
+
+    fn plugin(&mut self, bundle: &Bundle, index: Option<&Index>) -> Plugin {
+        let manifest = &bundle.manifest;
+        let origin = self.registries[0].1.origin(&manifest.id).unwrap_or_else(Origin::file);
+        let card = self.card(bundle, index, &origin);
+        let installed = Version::parse(&manifest.version).ok();
+        let previous_version = installed
+            .and_then(|have| self.cached_versions(&manifest.id).into_iter().map(|(v, _)| v).filter(|v| *v < have).max())
+            .map(|v| v.to_string());
+        let update = match (index, installed, ExtensionId::new(&manifest.id)) {
+            (Some(index), Some(have), Ok(id)) if origin.source == OriginSource::Store => {
+                let row = index.package(&id).cloned();
+                row.and_then(|row| self.package_file(&row)).and_then(|file| self.newest(&file, index).map(|r| r.version)).filter(|v| *v > have)
+            }
+            _ => None,
+        }
+        .map(|v| v.to_string());
+        let mut enabled = Vec::new();
+        let mut problems = Vec::new();
+        for (app, registry) in &self.registries {
+            let Some(consent) = registry.consent(&manifest.id) else { continue };
+            if !consent.enabled {
+                continue;
+            }
+            let Some(approved) = &consent.approved else { continue };
+            enabled.push(AppEnable {
+                app: app.clone(),
+                version: approved.version.clone(),
+                granted: consent.granted.iter().map(|p| p.name().to_string()).collect(),
+                full_access: consent.unsandboxed.is_some(),
+            });
+            let message = match registry.approved(bundle) {
+                Err(Refusal::Changed(why)) => Some((format!("Its files changed since you approved them ({why})"), Fix::Reinstall)),
+                Err(Refusal::Quarantined(why)) => Some((format!("Turned off because {why}"), Fix::Disable)),
+                _ => None,
+            };
+            if let Some((message, fix)) = message {
+                problems.push(PluginProblem { app: Some(app.clone()), message, fix });
+            }
+        }
+        Plugin { card, previous_version, update, settings_panel: manifest.settings.clone(), enabled, problems }
+    }
+}
+
+impl Backend for StoreBackend {
+    fn installed(&mut self) -> Vec<Plugin> {
+        self.reload();
+        let index = self.index().ok();
+        let bundles: Vec<Bundle> = self.registries[0].1.bundles().into_iter().flatten().collect();
+        bundles.iter().map(|bundle| self.plugin(bundle, index.as_ref())).collect()
+    }
+
+    fn catalogue(&mut self) -> Result<Vec<Card>, CatalogueError> {
+        let index = self.index().map_err(catalogue_error)?;
+        Ok(index
+            .packages
+            .iter()
+            .map(|row| Card {
+                id: row.id.as_str().to_string(),
+                name: row.name.clone(),
+                version: row.latest.to_string(),
+                author: index.vendor(&row.vendor).map_or_else(|| row.vendor.clone(), |v| v.name.clone()),
+                tier: tier(index.tier_of(&row.id)),
+                summary: row.summary.clone(),
+                permissions: Vec::new(),
+                full_access: row.native,
+                apps: row.apps.iter().map(|a| a.as_str().to_string()).collect(),
+                revocation: index.revocation(&row.id, row.latest, None).map(revocation),
+            })
+            .collect())
+    }
+
+    fn install(&mut self, source: Source) -> Result<String, String> {
+        self.reload();
+        match source {
+            Source::Catalogue(id) => {
+                self.fetch_release(&id)?;
+                Ok(id)
+            }
+            Source::File(path) => self.shared().install(&path).map(|b| b.manifest.id).map_err(|e| e.to_string()),
+        }
+    }
+
+    fn uninstall(&mut self, id: &str) -> Result<(), String> {
+        self.reload();
+        eid(id)?;
+        self.bundle(id)?;
+        for (_, registry) in &mut self.registries {
+            let _ = registry.disable(id);
+        }
+        self.shared().uninstall(id).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_dir_all(self.suite.join(DOWNLOADS).join(id));
+        Ok(())
+    }
+
+    fn enable(&mut self, id: &str, app: &str, grants: &[String], full_access: bool) -> Result<(), String> {
+        self.reload();
+        let bundle = self.bundle(id)?;
+        let manifest = &bundle.manifest;
+        if !manifest.permissions.iter().all(|p| grants.iter().any(|g| g == p.name())) {
+            return Err("A plugin is turned on with every permission it asks for, or not at all".to_string());
+        }
+        if needs_full_access(manifest) && !full_access {
+            return Err("This plugin needs full access to run".to_string());
+        }
+        let registry = self.registry(app)?;
+        registry.approve(&bundle).map_err(|e| e.to_string())?;
+        if manifest.has_wasm() {
+            let native = full_access && manifest.can_choose_unsandboxed();
+            registry.set_unsandboxed(manifest, native).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    fn disable(&mut self, id: &str, app: &str) -> Result<(), String> {
+        self.reload();
+        self.registry(app)?.disable(id).map_err(|e| e.to_string())
+    }
+
+    fn update(&mut self, id: &str) -> Result<(), String> {
+        self.reload();
+        self.fetch_release(id)?;
+        self.rebind(id);
+        Ok(())
+    }
+
+    fn rollback(&mut self, id: &str) -> Result<(), String> {
+        self.reload();
+        eid(id)?;
+        let bundle = self.bundle(id)?;
+        let have = Version::parse(&bundle.manifest.version).map_err(|e| e.to_string())?;
+        let (_, archive) =
+            self.cached_versions(id).into_iter().rfind(|(v, _)| *v < have).ok_or_else(|| "No earlier version downloaded".to_string())?;
+        let sha = std::fs::File::open(&archive).and_then(|mut f| sha256_reader(&mut f)).map_err(|e| e.to_string())?;
+        let vendor = self.shared().origin(id).and_then(|o| o.vendor).unwrap_or_default();
+        self.shared().install_from_store(&archive, Origin::store(&sha, &vendor)).map_err(|e| e.to_string())?;
+        self.rebind(id);
+        Ok(())
+    }
+
+    fn text(&mut self, id: &str, kind: TextKind) -> Option<String> {
+        let bundle = self.bundle(id).ok()?;
+        let path = match kind {
+            TextKind::Help => bundle.manifest.help.as_ref()?,
+            TextKind::Changes => bundle.manifest.changes.as_ref()?,
+        };
+        let file = bundle.dir.join(path);
+        if std::fs::metadata(&file).ok()?.len() > MAX_TEXT_BYTES {
+            return None;
+        }
+        std::fs::read_to_string(file).ok()
+    }
+}
