@@ -793,15 +793,11 @@ fn what(call: &Call) -> String {
 fn origin(call: &Call, level: u32) -> (Origin, Instance) {
     match call {
         Call::Tool { .. } | Call::Overlay { .. } | Call::Drag { .. } if level < SEPARATE_INSTANCES_LEVEL => (Origin::Interactive, Instance::Main),
-        Call::Describe
-        | Call::Panel { .. }
-        | Call::Controls { .. }
-        | Call::Command { .. }
-        | Call::Button { .. }
-        | Call::Migrate { .. }
-        | Call::Hook { .. } => (Origin::Interactive, Instance::Main),
+        Call::Panel { .. } | Call::Controls { .. } | Call::Command { .. } | Call::Button { .. } | Call::Migrate { .. } | Call::Hook { .. } => {
+            (Origin::Interactive, Instance::Main)
+        }
         Call::Tool { .. } => (Origin::Interactive, Instance::Tool),
-        Call::Overlay { .. } | Call::Drag { .. } => (Origin::Interactive, Instance::Pooled),
+        Call::Describe | Call::Overlay { .. } | Call::Drag { .. } => (Origin::Interactive, Instance::Pooled),
         Call::Layout { .. } | Call::Input { .. } | Call::Render { .. } | Call::Pass { .. } => (Origin::Render, Instance::Pooled),
         Call::Task { .. } => (Origin::Task, Instance::Pooled),
     }
