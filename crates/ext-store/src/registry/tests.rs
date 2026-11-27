@@ -203,3 +203,38 @@ fn installs_from_two_apps_at_once_both_finish_and_leave_no_staging_behind() {
         .collect();
     assert_eq!(leftovers, Vec::<String>::new());
 }
+
+#[test]
+fn an_interrupted_swap_leaves_one_whole_bundle_with_its_own_origin() {
+    let (old, new) = ("ab".repeat(32), "cd".repeat(32));
+    for (crash, version, sha) in [("staged", "1.0.0", &old), ("retired", "1.0.0", &old), ("published", "1.1.0", &new)] {
+        let suite = TempDir::new().unwrap();
+        let mut ec = Registry::for_app(suite.path(), "effectcraft");
+        let source = bundle("1.0.0", &[]);
+        let installed = ec.install_from_store(source.path(), Origin::store(&old, "alice")).unwrap();
+        assert_eq!(installed.digest().unwrap(), Bundle::open(source.path()).unwrap().digest().unwrap(), "the origin is outside the digest");
+        let live = ec.root().join(GLOW);
+        let staged = ec.root().join(format!("{INSTALLING_DIR}{GLOW}-1-0"));
+        let retired = ec.root().join(format!("{REPLACED_DIR}{GLOW}-1-0"));
+        copy_dir(bundle("1.1.0", &[]).path(), &staged).unwrap();
+        write_origin(&staged.join(ORIGIN_FILE), &Origin::store(&new, "alice")).unwrap();
+        if crash != "staged" {
+            std::fs::rename(&live, &retired).unwrap();
+        }
+        if crash == "published" {
+            std::fs::rename(&staged, &live).unwrap();
+        }
+        let reopened = Registry::for_app(suite.path(), "photocraft");
+        let versions: Vec<String> = reopened.bundles().into_iter().flatten().map(|b| b.manifest.version).collect();
+        assert_eq!(versions, [version], "{crash}");
+        assert_eq!(reopened.origin(GLOW), Some(Origin::store(sha, "alice")), "{crash}");
+        assert!(!retired.exists(), "{crash}");
+        drop(reopened.lock_installs().unwrap());
+        let leftovers: Vec<_> = std::fs::read_dir(reopened.root())
+            .unwrap()
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|name| [UNPACKING_DIR, INSTALLING_DIR, REPLACED_DIR].iter().any(|prefix| name.starts_with(prefix)))
+            .collect();
+        assert_eq!(leftovers, Vec::<String>::new(), "{crash}");
+    }
+}
