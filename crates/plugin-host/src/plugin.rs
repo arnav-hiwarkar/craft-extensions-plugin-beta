@@ -436,8 +436,14 @@ impl Plugin {
                     self.exchange(&call, Io::Render { input: held, out: written, at: out, blank: !pointwise }, &mut host, Some(&memo))?
                 }
             };
+            let drawn = drawn_in(reply, out);
+            if separate && !ignores && !pointwise {
+                let copied = if drawn.is_empty() { 0..0 } else { (drawn.top - top) as usize..(drawn.bottom - top) as usize };
+                written[..copied.start * out_width].fill([0.0; 4]);
+                written[copied.end * out_width..].fill([0.0; 4]);
+            }
             host.finish(written);
-            Ok(drawn_in(reply, out))
+            Ok(drawn)
         });
         let drawn = drawn.collect::<Result<Vec<Rect>, PluginError>>()?;
         self.commit(memo, &make_host())?;
