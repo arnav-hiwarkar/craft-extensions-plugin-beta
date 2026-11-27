@@ -113,7 +113,10 @@ impl Identity {
             Some(held) if *held != found => {
                 Err(FileError::other(format!("`{path}` is no longer the file the user picked; ask the user to pick it again")))
             }
-            Some(_) => Ok(file),
+            Some(_) => {
+                regular(&file).map_err(|error| FileError::of(path, &error))?;
+                Ok(file)
+            }
             None => {
                 let mut picked = self.picked.lock().map_err(|_| FileError::other("the picked files are unavailable"))?;
                 if let Some(chosen) = picked.iter_mut().find(|chosen| chosen.matches(Path::new(path), write)) {
@@ -313,7 +316,7 @@ fn answer(cx: &mut HostCx, call: HostCall, bulk: &[u8]) -> Result<(Value, Bulk),
         HostCall::WriteFile { root, path } => {
             let at = resolve(cx.plugin, root, &path)?;
             let mut file = open_file(&at, FileAccess::Create).map_err(|e| format!("{path}: {e}"))?;
-            file.set_len(0).and_then(|()| file.write_all(bulk)).map_err(|e| format!("{path}: {e}"))?;
+            regular(&file).and_then(|()| file.set_len(0)).and_then(|()| file.write_all(bulk)).map_err(|e| format!("{path}: {e}"))?;
             plain(Value::Null)
         }
         HostCall::ListFiles { root, path } => {
@@ -414,14 +417,19 @@ fn user_path(plugin: &Identity, path: &Path) -> Result<PathBuf, String> {
     if path.components().any(|c| c == Component::ParentDir) {
         return Err(format!("`{}` must not contain `..`", path.display()));
     }
-    let existing = path.ancestors().find(|ancestor| ancestor.symlink_metadata().is_ok()).ok_or("no part of that path exists")?;
-    let real = existing.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
-    let real = real.join(path.strip_prefix(existing).map_err(|e| e.to_string())?);
-    let owned = protected.iter().any(|folder| path.starts_with(folder) || real.starts_with(folder.canonicalize().as_deref().unwrap_or(folder)));
+    let real = canonical_target(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let owned = protected.iter().any(|folder| path.starts_with(folder) || real.starts_with(canonical_target(folder).as_deref().unwrap_or(folder)));
     if owned {
         return Err("that folder belongs to the app".into());
     }
     Ok(real)
+}
+
+pub(super) fn canonical_target(path: &Path) -> std::io::Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    let existing = path.ancestors().find(|ancestor| ancestor.symlink_metadata().is_ok()).ok_or(std::io::ErrorKind::NotFound)?;
+    let remainder = path.strip_prefix(existing).map_err(std::io::Error::other)?;
+    Ok(existing.canonicalize()?.join(remainder))
 }
 
 fn resolve(plugin: &Identity, root: Root, path: &str) -> Result<PathBuf, FileError> {
@@ -479,20 +487,16 @@ fn open_file(path: &Path, mode: FileAccess) -> std::io::Result<File> {
         FileAccess::Write => (OFlags::WRONLY, Mode::empty()),
         FileAccess::Create => (OFlags::WRONLY | OFlags::CREATE, Mode::from_raw_mode(0o666)),
     };
-    let file = open_path(path, access | OFlags::NONBLOCK, mode)?;
-    regular(&file)?;
-    Ok(file)
+    open_path(path, access | OFlags::NONBLOCK, mode)
 }
 
 #[cfg(not(unix))]
 fn open_file(path: &Path, mode: FileAccess) -> std::io::Result<File> {
-    let file = OpenOptions::new()
+    OpenOptions::new()
         .read(matches!(mode, FileAccess::Read))
         .write(matches!(mode, FileAccess::Write | FileAccess::Create))
         .create(matches!(mode, FileAccess::Create))
-        .open(path)?;
-    regular(&file)?;
-    Ok(file)
+        .open(path)
 }
 
 fn regular(file: &File) -> std::io::Result<()> {
@@ -503,6 +507,7 @@ fn regular(file: &File) -> std::io::Result<()> {
 }
 
 fn read_file(file: File, from_helper: bool) -> std::io::Result<Vec<u8>> {
+    regular(&file)?;
     let mut bytes = Vec::new();
     if from_helper {
         const LIMIT: u64 = 64 << 20;
@@ -565,7 +570,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stalled_open_of_a_picked_file_does_not_hold_up_other_permission_checks() {
+    fn a_picked_file_replaced_by_a_fifo_is_refused_without_waiting_for_a_writer() {
         let dir = tempfile::tempdir().unwrap();
         let picked = dir.path().join("picked.txt");
         std::fs::write(&picked, "chosen").unwrap();
@@ -575,19 +580,28 @@ mod tests {
         assert!(std::process::Command::new("mkfifo").arg(&picked).status().unwrap().success());
         let path = picked.to_str().unwrap();
         std::thread::scope(|scope| {
-            let opener = scope.spawn(|| identity.open_picked(path, false).map(drop));
-            std::thread::sleep(Duration::from_millis(100));
             let (send, answered) = channel();
             let identity = &identity;
-            scope.spawn(move || send.send(identity.picked(path, false)));
+            scope.spawn(move || send.send(identity.open_picked(path, false).map(drop).map_err(String::from)));
             let answer = answered.recv_timeout(Duration::from_secs(5));
-            drop(std::fs::OpenOptions::new().write(true).open(&picked));
-            assert_eq!(answer, Ok(true));
-            assert_eq!(
-                opener.join().unwrap().map_err(String::from),
-                Err(format!("`{path}` is no longer the file the user picked; ask the user to pick it again"))
-            );
+            if matches!(answer, Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
+                drop(std::fs::OpenOptions::new().write(true).open(&picked));
+            }
+            assert_eq!(answer, Ok(Err(format!("`{path}` is no longer the file the user picked; ask the user to pick it again"))));
+            assert!(identity.picked(path, false));
         });
+    }
+
+    #[test]
+    fn a_missing_protected_file_is_refused_through_its_canonical_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        let alias = dir.path().join("alias");
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        let mut plugin = identity(dir.path());
+        plugin.protected_paths = Some(vec![alias.join("state.json")]);
+        assert_eq!(super::user_path(&plugin, &real.join("state.json")), Err("that folder belongs to the app".into()));
     }
 
     #[test]
