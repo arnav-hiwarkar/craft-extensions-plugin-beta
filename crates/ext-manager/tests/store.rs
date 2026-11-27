@@ -16,8 +16,9 @@ struct World {
 }
 
 fn archive(version: &str) -> Vec<u8> {
+    let permissions = if version.starts_with("3.") { r#""document.read","clipboard""# } else { r#""document.read""# };
     let manifest = format!(
-        r#"{{"id":"{ID}","name":"Glow","version":"{version}","entry":{{"wasm":"p.wasm"}},"permissions":["document.read"],"reasons":{{"document.read":"Reads the layer"}}}}"#
+        r#"{{"id":"{ID}","name":"Glow","version":"{version}","entry":{{"wasm":"p.wasm"}},"permissions":[{permissions}],"reasons":{{"document.read":"Reads the layer"}}}}"#
     );
     let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default();
@@ -209,4 +210,43 @@ fn every_change_rereads_the_cached_revocations_and_a_damaged_cache_refuses_it() 
     std::fs::remove_file(&cache).unwrap();
     store.enable(ID, "effectcraft", &grants, false).unwrap();
     assert_eq!(enabled_apps(&mut store), vec!["effectcraft"]);
+}
+
+fn running_version(world: &World, app: &str) -> Option<String> {
+    let registry = craft_ext_store::Registry::for_app(world.suite.path(), app);
+    let bundle = registry.bundle(ID)?;
+    registry.approved(&bundle).ok().map(|approved| approved.bundle.manifest.version)
+}
+
+#[test]
+fn a_wider_update_waits_for_each_apps_approval_while_every_app_keeps_running_its_version() {
+    let world = World::new();
+    world.publish(1, &["1.0.0"], "");
+    let mut store = world.open();
+    store.install(Source::Catalogue(ID.to_string())).unwrap();
+    let read = ["document.read".to_string()];
+    store.enable(ID, "effectcraft", &read, false).unwrap();
+    store.enable(ID, "photocraft", &read, false).unwrap();
+    world.publish(2, &["1.0.0", "3.0.0"], "");
+    let mut later = world.open();
+    later.update(ID).unwrap();
+    let waiting = later.installed().remove(0);
+    assert_eq!(waiting.card.version, "3.0.0", "the manager shows the update waiting for approval");
+    assert_eq!(waiting.enabled.iter().map(|e| e.version.as_str()).collect::<Vec<_>>(), ["1.0.0", "1.0.0"]);
+    assert_eq!(running_version(&world, "effectcraft").as_deref(), Some("1.0.0"));
+    assert_eq!(running_version(&world, "photocraft").as_deref(), Some("1.0.0"));
+
+    let both = ["document.read".to_string(), "clipboard".to_string()];
+    later.enable_seen(ID, "effectcraft", &both, false, waiting.digest.as_deref()).unwrap();
+    assert_eq!(running_version(&world, "effectcraft").as_deref(), Some("3.0.0"));
+    assert_eq!(running_version(&world, "photocraft").as_deref(), Some("1.0.0"), "an app without consent stays on the old version");
+    let manifest = std::fs::read_to_string(world.suite.path().join("plugins").join(ID).join("plugin.json")).unwrap();
+    assert!(manifest.contains("1.0.0"), "the live folder keeps the version an app still runs");
+
+    later.disable(ID, "photocraft").unwrap();
+    let manifest = std::fs::read_to_string(world.suite.path().join("plugins").join(ID).join("plugin.json")).unwrap();
+    assert!(manifest.contains("3.0.0"), "the update goes live once no app runs the old version");
+    assert_eq!(running_version(&world, "effectcraft").as_deref(), Some("3.0.0"));
+    later.uninstall(ID).unwrap();
+    assert!(later.installed().is_empty());
 }

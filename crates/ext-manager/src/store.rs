@@ -168,8 +168,10 @@ impl StoreBackend {
         &mut self.registries[0].1
     }
 
+    /// The newest installed files of `id`: a staged update waiting for approval, otherwise the live bundle.
     fn bundle(&self, id: &str) -> Result<Bundle, String> {
-        self.registries[0].1.bundles().into_iter().flatten().find(|b| b.manifest.id == id).ok_or_else(|| format!("{id} is not installed"))
+        let shared = &self.registries[0].1;
+        shared.pending(id).or_else(|| shared.live(id)).ok_or_else(|| format!("{id} is not installed"))
     }
 
     fn package_file(&mut self, row: &PackageSummary) -> Option<PackageFile> {
@@ -279,13 +281,13 @@ impl StoreBackend {
         Ok(sha)
     }
 
+    /// Moves every app whose consent already allows the newest files onto them; the others keep the version
+    /// they approved.
     fn rebind(&mut self, id: &str) {
-        let Ok((bundle, digest)) = self.bundle(id).and_then(|b| Bundle::read(&b.dir).map_err(|e| e.to_string())) else { return };
         for (_, registry) in &mut self.registries {
-            let covered =
-                registry.consent(id).is_some_and(|c| c.enabled && c.quarantined.is_none() && bundle.manifest.permissions.is_subset(&c.granted))
-                    && !(needs_full_access(&bundle.manifest) && registry.consent(id).is_some_and(|c| c.unsandboxed.is_none()));
-            if covered {
+            let Some(consent) = registry.consent(id).filter(|c| c.enabled && c.quarantined.is_none()).cloned() else { continue };
+            let newest = [registry.pending(id), registry.live(id)].into_iter().flatten().find(|b| consent.covers(&b.manifest));
+            if let Some(Ok((bundle, digest))) = newest.map(|b| Bundle::read(&b.dir)) {
                 let _ = registry.approve_digest(&bundle, &digest);
             }
         }
@@ -344,7 +346,8 @@ impl StoreBackend {
                 granted: consent.granted.iter().map(|p| p.name().to_string()).collect(),
                 full_access: consent.unsandboxed.is_some(),
             });
-            let message = match registry.approved(bundle) {
+            let Some(loaded) = registry.bundle(&manifest.id) else { continue };
+            let message = match registry.approved(&loaded) {
                 Err(Refusal::Changed(why)) => Some((format!("Its files changed since you approved them ({why})"), Fix::Reinstall)),
                 Err(Refusal::Quarantined(why)) => Some((format!("Turned off because {why}"), Fix::Disable)),
                 _ => None,
@@ -366,6 +369,7 @@ impl Backend for StoreBackend {
             .bundles()
             .into_iter()
             .flatten()
+            .map(|opened| self.registries[0].1.pending(&opened.manifest.id).unwrap_or(opened))
             .map(|opened| match Bundle::read(&opened.dir) {
                 Ok((bundle, digest)) => (bundle, Some(digest)),
                 Err(_) => (opened, None),
