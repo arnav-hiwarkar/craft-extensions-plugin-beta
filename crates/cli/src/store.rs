@@ -184,7 +184,7 @@ fn build_index(a: &Args<'_>) -> Outcome {
             .map_err(|e| format!("{}: {e}", folder.display()))?;
         let bytes = std::fs::read(&archive).map_err(|e| e.to_string())?;
         let sha256 = sha256_hex(&bytes);
-        let url = format!("file://{}", archive.display());
+        let url = format!("packages/{}/{}.craftplugin", manifest.id, manifest.version);
         let assets: Vec<serde_json::Value> = if manifest.entry.native.is_empty() {
             vec![serde_json::json!({ "platform": null, "url": url, "sha256": sha256, "size": bytes.len() })]
         } else {
@@ -371,6 +371,8 @@ mod tests {
         ])
         .unwrap();
         assert!(out.join("packages/io.github.alice.glow/1.0.0.craftplugin").is_file());
+        let package: serde_json::Value = serde_json::from_slice(&std::fs::read(out.join("packages/io.github.alice.glow.json")).unwrap()).unwrap();
+        assert_eq!(package["releases"][0]["assets"][0]["url"], "packages/io.github.alice.glow/1.0.0.craftplugin");
         assert!(call(&["index", "verify", "--pub", &public, "--dir", out.to_str().unwrap()]).unwrap().starts_with("signature ok"));
         let suite = dir.path().join("suite");
         let url = format!("file://{}/index.json", out.canonicalize().unwrap().display());
