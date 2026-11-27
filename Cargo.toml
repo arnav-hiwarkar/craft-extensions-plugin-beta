@@ -11,8 +11,16 @@ repository = "https://github.com/storytold/craft-extensions"
 
 [workspace.dependencies]
 craft-ext-core = { path = "crates/ext-core" }
+craft-plugin = { path = "crates/plugin-sdk" }
+craft-plugin-host = { path = "crates/plugin-host" }
+craft-plugin-ui = { path = "crates/plugin-ui" }
+bytemuck = "1"
+egui = { version = "0.37", default-features = false }
+log = "0.4"
+rayon = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+thiserror = "2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -20,3 +28,11 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 dbg_macro = "warn"
 todo = "warn"
+
+[patch.crates-io]
+ecolor = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
+emath = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
+epaint = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
+epaint_default_fonts = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
+egui = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
+egui_kittest = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
