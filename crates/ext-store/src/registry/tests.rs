@@ -176,3 +176,30 @@ fn revocations_fail_closed_when_the_id_or_version_cannot_be_read() {
     assert!(Manifest::parse(&manifest.to_string()).is_ok());
     assert!(matches!(ec.install(odd.path()), Err(BundleError::Refused(_, Refusal::Unchecked(_)))));
 }
+
+#[test]
+fn installs_from_two_apps_at_once_both_finish_and_leave_no_staging_behind() {
+    let suite = TempDir::new().unwrap();
+    let source = bundle("1.0.0", &[]);
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = ["effectcraft", "photocraft"]
+            .map(|app| {
+                let (suite, source) = (suite.path(), source.path());
+                scope.spawn(move || (0..8).map(|_| Registry::for_app(suite, app).install(source).map(|_| ())).collect::<Result<Vec<_>, _>>())
+            })
+            .into_iter()
+            .collect();
+        for run in runs {
+            run.join().unwrap().unwrap();
+        }
+    });
+    let registry = Registry::for_app(suite.path(), "effectcraft");
+    assert_eq!(registry.bundles().len(), 1);
+    assert_eq!(registry.origin(GLOW), Some(Origin::file()));
+    let leftovers: Vec<_> = std::fs::read_dir(registry.root())
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|name| [UNPACKING_DIR, INSTALLING_DIR, REPLACED_DIR].iter().any(|prefix| name.starts_with(prefix)))
+        .collect();
+    assert_eq!(leftovers, Vec::<String>::new());
+}

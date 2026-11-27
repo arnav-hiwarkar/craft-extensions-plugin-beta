@@ -34,6 +34,9 @@ const RUNS_DIR: &str = ".runs";
 const UNCLEAN_EXIT: &str = "the app closed unexpectedly while it ran unsandboxed";
 const DATA_DIR: &str = ".data";
 const UNPACKING_DIR: &str = ".unpacking";
+const INSTALLING_DIR: &str = ".installing-";
+const REPLACED_DIR: &str = ".replaced-";
+const INSTALL_LOCK: &str = ".install.lock";
 
 /// The plugins folder that owns `data_folder` (the parent of `.data`).
 pub fn install_root(data_folder: &Path) -> Option<&Path> {
@@ -445,16 +448,33 @@ impl Registry {
         self.install_from(archive, origin, |_| Ok(()))
     }
 
+    /// Holds the store's install lock, so one install or uninstall runs at a time across apps, and
+    /// removes staging folders an interrupted install left behind.
+    fn lock_installs(&self) -> Result<File, BundleError> {
+        let lock = self.root.join(INSTALL_LOCK);
+        let held = std::fs::create_dir_all(&self.root)
+            .and_then(|()| File::create(&lock))
+            .and_then(|held| held.lock().map(|()| held))
+            .map_err(|e| BundleError::Io(lock, e))?;
+        let entries = std::fs::read_dir(&self.root).map_err(|e| BundleError::Io(self.root.clone(), e))?;
+        for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
+            let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            if [UNPACKING_DIR, INSTALLING_DIR, REPLACED_DIR].iter().any(|prefix| name.starts_with(prefix)) && path.is_dir() {
+                std::fs::remove_dir_all(&path).map_err(|e| BundleError::Io(path, e))?;
+            }
+        }
+        Ok(held)
+    }
+
     fn install_from(&mut self, source: &Path, origin: Origin, check: impl FnOnce(&Bundle) -> Result<(), String>) -> Result<Bundle, BundleError> {
+        static STAGED: AtomicU64 = AtomicU64::new(0);
         let io = |path: &Path| {
             let path = path.to_path_buf();
             move |e| BundleError::Io(path, e)
         };
-        std::fs::create_dir_all(&self.root).map_err(io(&self.root))?;
-        let unpacking = self.root.join(UNPACKING_DIR);
-        if unpacking.exists() {
-            std::fs::remove_dir_all(&unpacking).map_err(io(&unpacking))?;
-        }
+        let held = self.lock_installs()?;
+        let unique = format!("{}-{}", std::process::id(), STAGED.fetch_add(1, Ordering::Relaxed));
+        let unpacking = self.root.join(format!("{UNPACKING_DIR}-{unique}"));
         let from_file = source.is_file();
         let unpacked = if from_file {
             package::unpack(source, &unpacking).map_err(BundleError::from).and_then(|()| Bundle::open(&unpacking))
@@ -498,36 +518,39 @@ impl Registry {
             }
         };
         let target = self.root.join(&incoming.manifest.id);
-        let staging = self.root.join(format!(".installing-{}", incoming.manifest.id));
-        let retired = self.root.join(format!(".replaced-{}", incoming.manifest.id));
-        for leftover in [&staging, &retired] {
-            if leftover.exists() {
-                std::fs::remove_dir_all(leftover).map_err(io(leftover))?;
-            }
-        }
+        let staging = self.root.join(format!("{INSTALLING_DIR}{}-{unique}", incoming.manifest.id));
+        let retired = self.root.join(format!("{REPLACED_DIR}{}-{unique}", incoming.manifest.id));
         if from_file {
             std::fs::rename(&unpacking, &staging).map_err(io(&staging))?;
         } else {
             copy_dir(source, &staging).map_err(io(&staging))?;
         }
+        let origins = self.root.join(ORIGINS_DIR);
+        let record = origins.join(format!("{}.json", incoming.manifest.id));
+        let previous = std::fs::read(&record).ok();
+        std::fs::create_dir_all(&origins)
+            .and_then(|()| write_atomically(&record, &serde_json::to_vec(&origin).unwrap_or_default()))
+            .map_err(io(&record))?;
+        let restore_origin = || match &previous {
+            Some(bytes) => write_atomically(&record, bytes),
+            None => std::fs::remove_file(&record),
+        };
         let replaces = target.exists();
-        if replaces {
-            std::fs::rename(&target, &retired).map_err(io(&target))?;
+        if replaces && let Err(error) = std::fs::rename(&target, &retired) {
+            restore_origin().map_err(io(&record))?;
+            return Err(BundleError::Io(target, error));
         }
         if let Err(error) = std::fs::rename(&staging, &target) {
             if replaces {
                 std::fs::rename(&retired, &target).map_err(io(&target))?;
             }
+            restore_origin().map_err(io(&record))?;
             return Err(BundleError::Io(target, error));
         }
         if replaces {
             std::fs::remove_dir_all(&retired).map_err(io(&retired))?;
         }
-        let origins = self.root.join(ORIGINS_DIR);
-        let record = origins.join(format!("{}.json", incoming.manifest.id));
-        std::fs::create_dir_all(&origins)
-            .and_then(|()| std::fs::write(&record, serde_json::to_vec(&origin).unwrap_or_default()))
-            .map_err(io(&record))?;
+        drop(held);
         self.bump_generation()?;
         Bundle::open(&target)
     }
@@ -548,10 +571,12 @@ impl Registry {
     }
 
     pub fn uninstall(&mut self, id: &str) -> Result<(), BundleError> {
+        let held = self.lock_installs()?;
         let target = self.installed_dir(id)?;
         self.update(|consents| Ok(consents.remove(id)))?;
         let _ = std::fs::remove_file(self.root.join(ORIGINS_DIR).join(format!("{id}.json")));
         std::fs::remove_dir_all(&target).map_err(|e| BundleError::Io(target, e))?;
+        drop(held);
         self.bump_generation()
     }
 
@@ -678,6 +703,11 @@ impl Registry {
         self.bump_generation()?;
         Ok(changed)
     }
+}
+
+fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let staging = path.with_extension("new");
+    std::fs::write(&staging, bytes).and_then(|()| std::fs::rename(&staging, path))
 }
 
 fn read_state(root: &Path) -> BTreeMap<String, Consent> {
