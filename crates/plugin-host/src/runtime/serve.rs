@@ -501,13 +501,16 @@ fn regular(file: &File) -> std::io::Result<()> {
 }
 
 fn read_file(file: File, from_helper: bool) -> std::io::Result<Vec<u8>> {
-    regular(&file)?;
     let mut bytes = Vec::new();
     if from_helper {
         const LIMIT: u64 = 64 << 20;
+        let oversized = || std::io::Error::other("the helper can read at most 64 MiB per file");
+        if file.metadata()?.len() > LIMIT {
+            return Err(oversized());
+        }
         file.take(LIMIT + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > LIMIT {
-            return Err(std::io::Error::other("the helper can read at most 64 MiB per file"));
+            return Err(oversized());
         }
     } else {
         (&file).read_to_end(&mut bytes)?;

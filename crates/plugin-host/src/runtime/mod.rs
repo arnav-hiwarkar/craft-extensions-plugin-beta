@@ -183,7 +183,8 @@ impl Engine {
             Kind::Wasm { module, .. } => module.module.get()?.as_ref().err().map(ToString::to_string),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             Kind::Helper(helper) => helper.failure(),
-            _ => None,
+            #[cfg(feature = "testing")]
+            Kind::Static(_) => None,
         }
     }
 
