@@ -94,3 +94,42 @@ jobs:
           name: bench-out
           path: bench-out.json
           if-no-files-found: warn
+
+  author:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: step-security/dtolnay-rust-toolchain@8dd607977d06adf4ed49b190381e74c17a9dd25f # v1.0.0
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+      - uses: step-security/rust-cache@8871c8ba063416da7c32246932ea6ae08700453e # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/kit' }}
+      - run: cargo build --locked -p craft-ext-cli
+      - name: Scaffold, build, pack, and check a plugin
+        shell: bash
+        run: |
+          cli="$GITHUB_WORKSPACE/target/debug/craft-ext"
+          cd "$(mktemp -d "${RUNNER_TEMP}/craft-author.XXXXXX")"
+          "$cli" new demo
+          cat >> demo/Cargo.toml <<PATCH
+
+          [patch."https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta"]
+          craft-plugin = { path = "$GITHUB_WORKSPACE/crates/plugin-sdk" }
+          PATCH
+          "$cli" build demo
+          test -s demo/com.example.demo-0.1.0.craftplugin
+          "$cli" check demo
+          cp demo/fixtures/tint-white/{input,expected}.png
+          if "$cli" check demo >check.log 2>&1; then
+            echo "check unexpectedly accepted the changed fixture"
+            exit 1
+          fi
+          cat check.log
+          grep -F 'plugin `com.example.demo`, effect `demo` fixture `tint-white`, fixture compare:' check.log
+          test -s demo/fixtures/tint-white/actual.png
+          test -s demo/fixtures/tint-white/diff.png
+          "$cli" check --bless demo
+          "$cli" check demo
