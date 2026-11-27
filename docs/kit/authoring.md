@@ -25,6 +25,8 @@ Create a directory such as `demo/fixtures/full-strength/` with an `input.png` an
 
 For a generator, supply `"size": [320, 180]` in `params.json` in place of `input.png`. Omit `params` to use effect defaults. Omit `tolerance` for an exact comparison of the testing host's 8-bit RGBA output. Set a tolerance from 0 to 255 to allow that much difference in each channel.
 
+Supply an `expected.png` in the fixture directory or run `craft-ext check --bless demo` to create it before comparing.
+
 ## Record the expected image
 
 ```sh
