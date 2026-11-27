@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "serial": 2,
+  "issued": 1794543950,
+  "expires": 1797135950,
+  "vendors": [
+    {
+      "login": "arnav-hiwarkar",
+      "github_id": 127113054,
+      "name": "Arnav Hiwarkar",
+      "tier": "official",
+      "url": "https://getartcraft.com"
+    }
+  ],
+  "packages": [
+    {
+      "id": "io.github.arnav-hiwarkar.film-looks",
+      "name": "Film looks",
+      "summary": "A warm film LUT and halftone print presets (data only, no code)",
+      "vendor": "arnav-hiwarkar",
+      "repo": "https://github.com/arnav-hiwarkar/film-looks",
+      "stars": 0,
+      "tags": [
+        "film",
+        "lut",
+        "presets"
+      ],
+      "kinds": [
+        "preset",
+        "lut"
+      ],
+      "apps": [
+        "effectcraft",
+        "photocraft"
+      ],
+      "native": false,
+      "license": "MIT OR Apache-2.0",
+      "latest": "1.1.0",
+      "updated": "2026-11-13",
+      "file_sha256": "2770aad52358e5a1f253f9a0f3a6eac45e1891f7e8a0c6c3baea57a20dad3db6",
+      "file_size": 4146,
+      "stars_date": ""
+    }
+  ],
+  "revocations": []
+}
