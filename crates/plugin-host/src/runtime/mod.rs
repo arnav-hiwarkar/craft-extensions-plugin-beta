@@ -105,6 +105,7 @@ impl Engine {
             (Some(registry_paths), extra) => Some(registry_paths.iter().cloned().chain(extra.into_iter().flatten()).collect()),
             (None, extra) => extra,
         };
+        let mut dir = bundle.dir.clone();
         let kind = if bundle.mode == RunMode::Sandboxed {
             let (record, cache) = (wasm::name_of(digest.as_bytes())?, compile_cache(&data_dir));
             let kept = wasm::described(&cache, &record);
@@ -113,12 +114,14 @@ impl Engine {
         } else {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             {
-                Kind::Helper(Box::new(Helper::new(bundle, digest, &data_dir, protected_paths.as_deref().unwrap_or_default())))
+                let helper = Helper::new(bundle, digest, &data_dir, protected_paths.as_deref().unwrap_or_default())?;
+                dir = helper.dir().to_path_buf();
+                Kind::Helper(Box::new(helper))
             }
             #[cfg(not(any(target_os = "linux", target_os = "macos")))]
             return Err(PluginError::Load("native helpers are available on Linux and macOS".into()));
         };
-        Ok(Engine::with(kind, &bundle.manifest.id, bundle.dir.clone(), grants, data_dir, protected_paths, limits.work))
+        Ok(Engine::with(kind, &bundle.manifest.id, dir, grants, data_dir, protected_paths, limits.work))
     }
 
     #[cfg(feature = "testing")]

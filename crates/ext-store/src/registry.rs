@@ -32,6 +32,7 @@ const ORIGIN_FILE: &str = ".origin.json";
 const STATE_FILE: &str = "state.json";
 const STATE_LOCK: &str = "state.lock";
 const RUNS_DIR: &str = ".runs";
+const SNAPSHOTS_DIR: &str = ".snapshots";
 const UNCLEAN_EXIT: &str = "the app closed unexpectedly while it ran unsandboxed";
 const DATA_DIR: &str = ".data";
 const UNPACKING_DIR: &str = ".unpacking";
@@ -146,6 +147,8 @@ pub struct Bundle {
 pub struct Roots {
     /// The plugins folder: the one protected folder a plugin's data folder may sit inside.
     pub plugins: PathBuf,
+    /// This app's private, protected folder of verified copies that native helpers run from.
+    pub snapshots: PathBuf,
 }
 
 impl Bundle {
@@ -206,6 +209,26 @@ impl Bundle {
         let manifest = Manifest::parse(&text)?;
         let mode = manifest.mode(false);
         Ok((Bundle { dir: dir.to_path_buf(), manifest, mode, protected_paths: None, roots: None, quarantine: None }, digest))
+    }
+
+    /// Copies the bundle into the new private folder `into` and returns the copy, only if the copy has
+    /// `digest`; otherwise the copy is removed.
+    pub fn snapshot(&self, into: &Path, digest: &str) -> Result<Bundle, BundleError> {
+        let io = |e| BundleError::Io(into.to_path_buf(), e);
+        into.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| private_dir(into)).map_err(io)?;
+        let copied = copy_dir(&self.dir, into).map_err(io).and_then(|()| Bundle::read(into));
+        match copied {
+            Ok((copy, found)) if found == digest => Ok(copy.with_mode(self.mode)),
+            Ok((copy, found)) => {
+                let _ = std::fs::remove_dir_all(into);
+                let why = format!("approved {digest:.12}, found {} {found:.12}", copy.manifest.version);
+                Err(BundleError::Refused(self.manifest.id.clone(), Refusal::Changed(why)))
+            }
+            Err(error) => {
+                let _ = std::fs::remove_dir_all(into);
+                Err(error)
+            }
+        }
     }
 
     /// The entry file's bytes, only if the bundle still has the digest it was started with.
@@ -457,7 +480,7 @@ impl Registry {
     pub fn running(&self, bundle: &Bundle) -> Bundle {
         let mut running = bundle.clone().with_mode(self.mode(&bundle.manifest));
         running.protected_paths = Some(self.protected_paths(&bundle.manifest.id));
-        running.roots = Some(Roots { plugins: self.root.clone() });
+        running.roots = Some(Roots { plugins: self.root.clone(), snapshots: self.state.join(SNAPSHOTS_DIR) });
         running
     }
 
@@ -801,6 +824,13 @@ fn list_files(dir: &Path, prefix: &str, files: &mut Vec<String>) -> std::io::Res
         }
     }
     Ok(())
+}
+
+fn private_dir(path: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(path)
 }
 
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
