@@ -129,7 +129,7 @@
     "neighbourhood-bands-1080p": {
       "counters": {
         "bytes_from_plugin": 33177746,
-        "bytes_to_plugin": 66541137,
+        "bytes_to_plugin": 33363537,
         "fused_passes": 0,
         "gpu_steps": 0,
         "helper_spawns": 0,
@@ -139,7 +139,7 @@
         "module_compiles": 0,
         "module_loads": 0,
         "pixels_from_plugin": 2073600,
-        "pixels_to_plugin": 4158720,
+        "pixels_to_plugin": 2085120,
         "plan_steps": 0,
         "plugin_calls": {
           "layout": 1,

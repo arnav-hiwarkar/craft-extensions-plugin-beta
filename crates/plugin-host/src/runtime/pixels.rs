@@ -15,7 +15,7 @@ enum Target {
     InInput,
     Copy,
     Draw,
-    Pass,
+    Blank,
 }
 
 impl<'a> From<Io<'a>> for Pixels<'a> {
@@ -24,9 +24,11 @@ impl<'a> From<Io<'a>> for Pixels<'a> {
             Io::None => Self::new([&[], &[]], &mut [], None, 0, Target::InInput),
             Io::InPlace(output) => Self::new([&[], &[]], output, None, 0, Target::Copy),
             Io::Region { input, output, skip } => Self::new([input, &[]], output, None, skip, Target::InInput),
-            Io::Render { input, out, at } => Self::new([input, &[]], out, Some(at), input.len(), Target::Copy),
+            Io::Render { input, out, at, blank } => {
+                Self::new([input, &[]], out, Some(at), input.len(), if blank { Target::Blank } else { Target::Copy })
+            }
             Io::Draw { out, at } => Self::new([&[], &[]], out, Some(at), 0, Target::Draw),
-            Io::Pass { src, aux, out } => Self::new([src, aux], out, None, src.len() + aux.len(), Target::Pass),
+            Io::Pass { src, aux, out } => Self::new([src, aux], out, None, src.len() + aux.len(), Target::Blank),
         }
     }
 }
@@ -39,7 +41,7 @@ impl<'a> Pixels<'a> {
     pub fn parts(&self, keep_target: bool) -> ([&[Pixel]; 3], usize) {
         let (target, reserved): (&[Pixel], usize) = match self.target {
             Target::InInput => (&[], 0),
-            Target::Draw | Target::Pass if !keep_target => (&[], size_of_val(self.output)),
+            Target::Draw | Target::Blank if !keep_target => (&[], size_of_val(self.output)),
             _ => (self.output, 0),
         };
         crate::measure::pixels_to_plugin(self.input[0].len() + self.input[1].len() + target.len());
@@ -47,7 +49,7 @@ impl<'a> Pixels<'a> {
     }
 
     pub fn clear_target(&self) -> bool {
-        self.target == Target::Pass
+        self.target == Target::Blank
     }
 
     pub fn written(&mut self, reply: &[u8]) -> Option<(usize, &mut [Pixel])> {

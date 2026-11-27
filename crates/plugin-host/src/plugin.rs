@@ -111,7 +111,7 @@ pub(crate) enum Io<'a> {
     None,
     InPlace(&'a mut [Pixel]),
     Region { input: &'a [Pixel], output: &'a mut [Pixel], skip: usize },
-    Render { input: &'a [Pixel], out: &'a mut [Pixel], at: Rect },
+    Render { input: &'a [Pixel], out: &'a mut [Pixel], at: Rect, blank: bool },
     Draw { out: &'a mut [Pixel], at: Rect },
     Pass { src: &'a [Pixel], aux: &'a [Pixel], out: &'a mut [Pixel] },
 }
@@ -431,7 +431,7 @@ impl Plugin {
                 if ignores {
                     self.exchange(&call, Io::Draw { out: written, at: out }, &mut host, Some(&memo))?
                 } else {
-                    self.exchange(&call, Io::Render { input: held, out: written, at: out }, &mut host, Some(&memo))?
+                    self.exchange(&call, Io::Render { input: held, out: written, at: out, blank: !pointwise }, &mut host, Some(&memo))?
                 }
             };
             host.finish(written);
