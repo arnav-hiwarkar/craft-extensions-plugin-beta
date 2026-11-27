@@ -1,0 +1,28 @@
+{
+  "cases": {
+    "pointwise-1080p": {
+      "pending": true
+    },
+    "neighbourhood-bands-1080p": {
+      "pending": true
+    },
+    "host-blur-1080p": {
+      "pending": true
+    },
+    "fused-plan-1080p": {
+      "pending": true
+    },
+    "sparse-generator-4k": {
+      "pending": true
+    },
+    "host-calls-1000": {
+      "pending": true
+    },
+    "instantiate-cold": {
+      "pending": true
+    },
+    "instantiate-warm": {
+      "pending": true
+    }
+  }
+}
