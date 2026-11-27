@@ -53,6 +53,7 @@ fn a_plugin_installs_once_and_each_app_enables_it_on_its_own() {
     assert!(!suite.path().join("apps/photocraft/state.json").exists());
 
     pc.approve(&installed).unwrap();
+    assert_eq!(pc.app_ids(), ["effectcraft", "photocraft"]);
     ec.disable(GLOW).unwrap();
     assert_eq!(Registry::for_app(suite.path(), "effectcraft").grants(&installed), Err(Refusal::Disabled));
     assert_eq!(Registry::for_app(suite.path(), "photocraft").grants(&installed), Ok(BTreeSet::from([Permission::Clipboard])));
