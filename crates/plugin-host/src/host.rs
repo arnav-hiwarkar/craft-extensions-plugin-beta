@@ -137,6 +137,11 @@ pub trait Host {
 
     fn finish(&mut self, _written: &mut [Pixel]) {}
 
+    /// Whether `finish` may change pixels outside the rows a band reported drawing; a host whose `finish` does nothing returns false.
+    fn finish_writes(&self) -> bool {
+        true
+    }
+
     fn clipboard(&mut self) -> Result<String, String> {
         Err("the clipboard is not available here".into())
     }

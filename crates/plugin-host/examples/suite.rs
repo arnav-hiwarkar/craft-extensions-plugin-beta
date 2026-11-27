@@ -9,7 +9,11 @@ use craft_plugin_host::{Bundle, Counters, Host, Limits, Plugin, kernels};
 use serde_json::{Map, json};
 
 struct NoHost;
-impl Host for NoHost {}
+impl Host for NoHost {
+    fn finish_writes(&self) -> bool {
+        false
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Run {
