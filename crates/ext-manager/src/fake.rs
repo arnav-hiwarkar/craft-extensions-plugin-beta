@@ -32,14 +32,7 @@ impl FakeBackend {
 
     /// An installed plugin that is turned on nowhere.
     pub fn plugin(card: Card) -> Plugin {
-        Plugin {
-            card,
-            previous_version: None,
-            update: None,
-            settings_panel: None,
-            enabled: Vec::new(),
-            problems: Vec::new(),
-        }
+        Plugin { card, previous_version: None, update: None, settings_panel: None, enabled: Vec::new(), problems: Vec::new() }
     }
 
     fn find(&mut self, id: &str) -> Result<&mut Plugin, String> {
@@ -62,11 +55,9 @@ impl Backend for FakeBackend {
 
     fn install(&mut self, source: Source) -> Result<String, String> {
         let card = match source {
-            Source::Catalogue(id) => self
-                .catalogue
-                .as_ref()
-                .and_then(|c| c.iter().find(|c| c.id == id).cloned())
-                .ok_or_else(|| format!("{id} is not in the catalogue"))?,
+            Source::Catalogue(id) => {
+                self.catalogue.as_ref().and_then(|c| c.iter().find(|c| c.id == id).cloned()).ok_or_else(|| format!("{id} is not in the catalogue"))?
+            }
             Source::File(path) => {
                 let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("local").to_string();
                 Card { tier: Tier::Local, ..Self::card(&id, &id, "1.0.0") }
@@ -86,12 +77,7 @@ impl Backend for FakeBackend {
 
     fn enable(&mut self, id: &str, app: &str, grants: &[String], full_access: bool) -> Result<(), String> {
         let plugin = self.find(id)?;
-        let entry = AppEnable {
-            app: app.to_string(),
-            version: plugin.card.version.clone(),
-            granted: grants.to_vec(),
-            full_access,
-        };
+        let entry = AppEnable { app: app.to_string(), version: plugin.card.version.clone(), granted: grants.to_vec(), full_access };
         plugin.enabled.retain(|e| e.app != app);
         plugin.enabled.push(entry);
         Ok(())

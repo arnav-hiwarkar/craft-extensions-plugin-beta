@@ -82,9 +82,7 @@ impl Job {
             Job::Load => JobResult::Loaded { installed: backend.installed(), catalogue: backend.catalogue() },
             Job::Install(source) => JobResult::Done(backend.install(source.clone()).map(Some)),
             Job::Uninstall(id) => JobResult::Done(backend.uninstall(id).map(|_| None)),
-            Job::Enable { id, app, grants, full_access } => {
-                JobResult::Done(backend.enable(id, app, grants, *full_access).map(|_| None))
-            }
+            Job::Enable { id, app, grants, full_access } => JobResult::Done(backend.enable(id, app, grants, *full_access).map(|_| None)),
             Job::Disable { id, app } => JobResult::Done(backend.disable(id, app).map(|_| None)),
             Job::Update(id) => JobResult::Done(backend.update(id).map(|_| None)),
             Job::Rollback(id) => JobResult::Done(backend.rollback(id).map(|_| None)),
@@ -259,8 +257,7 @@ impl Model {
 
     fn matches(&self, card: &Card) -> bool {
         let q = self.query.trim().to_lowercase();
-        q.is_empty()
-            || [&card.name, &card.id, &card.summary, &card.author].iter().any(|s| s.to_lowercase().contains(&q))
+        q.is_empty() || [&card.name, &card.id, &card.summary, &card.author].iter().any(|s| s.to_lowercase().contains(&q))
     }
 
     fn row(&self, card: &Card) -> Row {
@@ -268,9 +265,7 @@ impl Model {
         Row {
             card: plugin.map_or_else(|| card.clone(), |p| p.card.clone()),
             installed: plugin.is_some(),
-            enabled_in: plugin
-                .map(|p| p.enabled.iter().filter(|e| self.scope_has(&e.app)).map(|e| e.app.clone()).collect())
-                .unwrap_or_default(),
+            enabled_in: plugin.map(|p| p.enabled.iter().filter(|e| self.scope_has(&e.app)).map(|e| e.app.clone()).collect()).unwrap_or_default(),
             update: plugin.and_then(|p| p.update.clone()),
         }
     }
@@ -287,13 +282,11 @@ impl Model {
                 _ => Vec::new(),
             },
             Tab::Installed => self.installed.iter().map(|p| self.row(&p.card)).collect(),
-            Tab::Updates => {
-                self.installed.iter().filter(|p| p.update.is_some()).map(|p| self.row(&p.card)).collect()
-            }
+            Tab::Updates => self.installed.iter().filter(|p| p.update.is_some()).map(|p| self.row(&p.card)).collect(),
             Tab::Problems => Vec::new(),
         };
         rows.retain(|r| self.matches(&r.card));
-        rows.sort_by(|a, b| a.card.name.to_lowercase().cmp(&b.card.name.to_lowercase()));
+        rows.sort_by_key(|r| r.card.name.to_lowercase());
         rows
     }
 
@@ -301,13 +294,8 @@ impl Model {
     pub fn problems(&self) -> Vec<Problem> {
         let mut out = Vec::new();
         for p in &self.installed {
-            let mk = |app: Option<String>, message: String, fix: Fix| Problem {
-                plugin: p.card.id.clone(),
-                name: p.card.name.clone(),
-                app,
-                message,
-                fix,
-            };
+            let mk =
+                |app: Option<String>, message: String, fix: Fix| Problem { plugin: p.card.id.clone(), name: p.card.name.clone(), app, message, fix };
             if let Some(r) = &p.card.revocation {
                 let fix = if p.update.is_some() { Fix::Update } else { Fix::Uninstall };
                 out.push(mk(None, r.reason.clone(), fix));
@@ -326,7 +314,6 @@ impl Model {
     pub fn count(&self, tab: Tab) -> usize {
         match tab {
             Tab::Problems => self.problems().len(),
-            Tab::Discover => self.rows(tab).len(),
             _ => self.rows(tab).len(),
         }
     }
@@ -462,8 +449,7 @@ impl Model {
             }
             Action::Update(id) => vec![self.work(Job::Update(id))],
             Action::UpdateAll => {
-                let ids: Vec<String> =
-                    self.installed.iter().filter(|p| p.update.is_some()).map(|p| p.card.id.clone()).collect();
+                let ids: Vec<String> = self.installed.iter().filter(|p| p.update.is_some()).map(|p| p.card.id.clone()).collect();
                 ids.into_iter().map(|id| self.work(Job::Update(id))).collect()
             }
             Action::Rollback(id) => vec![self.work(Job::Rollback(id))],
@@ -478,10 +464,7 @@ impl Model {
                 Fix::Disable => match app {
                     Some(app) => vec![self.work(Job::Disable { id: plugin, app })],
                     None => {
-                        let apps: Vec<String> = self
-                            .plugin(&plugin)
-                            .map(|p| p.enabled.iter().map(|e| e.app.clone()).collect())
-                            .unwrap_or_default();
+                        let apps: Vec<String> = self.plugin(&plugin).map(|p| p.enabled.iter().map(|e| e.app.clone()).collect()).unwrap_or_default();
                         apps.into_iter().map(|app| self.work(Job::Disable { id: plugin.clone(), app })).collect()
                     }
                 },

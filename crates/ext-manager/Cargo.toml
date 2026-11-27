@@ -19,5 +19,6 @@ testing = []
 egui = { workspace = true, optional = true }
 
 [dev-dependencies]
+egui = { workspace = true, features = ["default_fonts"] }
 egui_kittest = "0.37"
 craft-ext-manager = { path = ".", features = ["ui", "testing"] }
