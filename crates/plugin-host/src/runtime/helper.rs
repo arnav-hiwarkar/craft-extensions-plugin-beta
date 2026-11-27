@@ -121,7 +121,8 @@ impl Helper {
             let _ = self.verified.set(());
         }
         let entry = self.bundle.entry_path().map_err(|error| PluginError::Load(error.to_string()))?;
-        let (entry, bundle, data) = paths(&entry, &self.bundle.dir, &self.data, &self.protected).map_err(load_error)?;
+        let plugins = self.bundle.roots().map(|roots| roots.plugins.as_path());
+        let (entry, bundle, data) = paths(&entry, &self.bundle.dir, &self.data, &self.protected, plugins).map_err(load_error)?;
         let helper = executable()?;
         let (socket, child_socket) = UnixStream::pair().map_err(load_error)?;
         let mut command = sandboxed_command(&helper, &bundle, &data);
@@ -147,19 +148,19 @@ impl Helper {
     }
 }
 
-fn paths(entry: &Path, bundle: &Path, data: &Path, protected: &[PathBuf]) -> io::Result<(PathBuf, PathBuf, PathBuf)> {
+fn paths(entry: &Path, bundle: &Path, data: &Path, protected: &[PathBuf], plugins: Option<&Path>) -> io::Result<(PathBuf, PathBuf, PathBuf)> {
     std::fs::create_dir_all(data)?;
     let (entry, bundle, data) = (entry.canonicalize()?, bundle.canonicalize()?, data.canonicalize()?);
     if !entry.starts_with(&bundle) || bundle.starts_with(&data) || data.starts_with(&bundle) {
         return Err(wire::invalid("the helper needs a library inside its bundle and a separate data folder"));
     }
+    let plugins = plugins.map(serve::canonical_target).transpose()?;
     for protected in protected {
         let protected = serve::canonical_target(protected)?;
-        if data != protected && data.starts_with(&protected) {
-            continue;
-        }
+        let designated = plugins.as_ref() == Some(&protected);
+        let inside = |path: &Path| designated && path != protected && path.starts_with(&protected);
         let overlaps = |path: &Path| path.starts_with(&protected) || protected.starts_with(path);
-        if overlaps(&data) || (protected != bundle && overlaps(&bundle)) {
+        if (!inside(&data) && overlaps(&data)) || (protected != bundle && !inside(&bundle) && overlaps(&bundle)) {
             return Err(wire::invalid("the native helper's folders overlap a protected app path"));
         }
     }
@@ -402,4 +403,28 @@ fn stopped() -> PluginError {
 
 fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, PluginError> {
     serde_json::from_slice(bytes).map_err(|_| call_error(wire::invalid("malformed helper startup reply")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_designated_plugins_root_may_hold_the_helper_folders() {
+        let suite = tempfile::tempdir().unwrap();
+        let (plugins, apps) = (suite.path().join("plugins"), suite.path().join("apps"));
+        let bundle = plugins.join("glow");
+        std::fs::create_dir_all(&bundle).unwrap();
+        std::fs::write(bundle.join("glow.so"), b"").unwrap();
+        let entry = bundle.join("glow.so");
+        let data = plugins.join(".data/glow");
+        assert!(paths(&entry, &bundle, &data, &[plugins.clone(), apps.clone()], Some(&plugins)).is_ok());
+        let refused = "the native helper's folders overlap a protected app path";
+        let undesignated = paths(&entry, &bundle, &data, std::slice::from_ref(&plugins), None).unwrap_err();
+        assert_eq!(undesignated.to_string(), refused);
+        let ancestor = paths(&entry, &bundle, &data, &[suite.path().to_path_buf()], Some(&plugins)).unwrap_err();
+        assert_eq!(ancestor.to_string(), refused);
+        let in_apps = paths(&entry, &bundle, &apps.join("effectcraft/data"), std::slice::from_ref(&apps), Some(&plugins)).unwrap_err();
+        assert_eq!(in_apps.to_string(), refused);
+    }
 }

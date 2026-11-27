@@ -137,7 +137,15 @@ pub struct Bundle {
     pub manifest: Manifest,
     pub mode: RunMode,
     protected_paths: Option<Vec<PathBuf>>,
+    roots: Option<Roots>,
     quarantine: Option<Quarantine>,
+}
+
+/// The folders a registry designates for a running bundle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Roots {
+    /// The plugins folder: the one protected folder a plugin's data folder may sit inside.
+    pub plugins: PathBuf,
 }
 
 impl Bundle {
@@ -146,11 +154,16 @@ impl Bundle {
         let text = std::fs::read_to_string(&file).map_err(|e| BundleError::Io(file, e))?;
         let manifest = Manifest::parse(&text)?;
         let mode = manifest.mode(false);
-        Ok(Bundle { dir: dir.to_path_buf(), manifest, mode, protected_paths: None, quarantine: None })
+        Ok(Bundle { dir: dir.to_path_buf(), manifest, mode, protected_paths: None, roots: None, quarantine: None })
     }
 
     pub fn protected_paths(&self) -> Option<&[PathBuf]> {
         self.protected_paths.as_deref()
+    }
+
+    /// The registry-designated folders, for a bundle from [`Registry::running`].
+    pub fn roots(&self) -> Option<&Roots> {
+        self.roots.as_ref()
     }
 
     pub fn quarantine(&self, reason: &str) -> Result<(), BundleError> {
@@ -192,7 +205,7 @@ impl Bundle {
             String::from_utf8(text).map_err(|e| BundleError::Io(dir.join(MANIFEST_FILE), std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
         let manifest = Manifest::parse(&text)?;
         let mode = manifest.mode(false);
-        Ok((Bundle { dir: dir.to_path_buf(), manifest, mode, protected_paths: None, quarantine: None }, digest))
+        Ok((Bundle { dir: dir.to_path_buf(), manifest, mode, protected_paths: None, roots: None, quarantine: None }, digest))
     }
 
     /// The entry file's bytes, only if the bundle still has the digest it was started with.
@@ -444,6 +457,7 @@ impl Registry {
     pub fn running(&self, bundle: &Bundle) -> Bundle {
         let mut running = bundle.clone().with_mode(self.mode(&bundle.manifest));
         running.protected_paths = Some(self.protected_paths(&bundle.manifest.id));
+        running.roots = Some(Roots { plugins: self.root.clone() });
         running
     }
 
