@@ -1,0 +1,85 @@
+mod build;
+mod check;
+mod new;
+mod pack;
+mod store;
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+const USAGE: &str = "Usage: craft-ext new <name> | build [directory] | pack [directory] | check [directory] | store";
+
+enum Command {
+    Help,
+    New(String),
+    Build(PathBuf),
+    Pack(PathBuf),
+    Check(PathBuf),
+    Store(Vec<OsString>),
+}
+
+impl Command {
+    fn parse(args: &[OsString]) -> Result<Self> {
+        let Some((command, rest)) = args.split_first() else {
+            return Ok(Self::Help);
+        };
+        let directory = || match rest {
+            [] => Ok(PathBuf::from(".")),
+            [dir] if !dir.is_empty() => Ok(PathBuf::from(dir)),
+            _ => Err(USAGE),
+        };
+        match (command.to_str(), rest) {
+            (Some("-h" | "--help"), []) => Ok(Self::Help),
+            (Some("new"), [name]) => Ok(Self::New(name.to_str().ok_or("plugin names must be valid UTF-8")?.into())),
+            (Some("build"), _) => Ok(Self::Build(directory()?)),
+            (Some("pack"), _) => Ok(Self::Pack(directory()?)),
+            (Some("check"), _) => Ok(Self::Check(directory()?)),
+            (Some("store"), _) => Ok(Self::Store(rest.to_vec())),
+            _ => Err(USAGE.into()),
+        }
+    }
+
+    fn run(self) -> Result<()> {
+        match self {
+            Self::Help => {
+                println!("{USAGE}");
+                Ok(())
+            }
+            Self::New(name) => new::run(&name),
+            Self::Build(directory) => build::run(&directory),
+            Self::Pack(directory) => pack::run(&directory),
+            Self::Check(directory) => check::run(&directory),
+            Self::Store(args) => store::run(&args),
+        }
+    }
+}
+
+fn read_manifest(directory: &Path) -> Result<(craft_plugin::Manifest, String)> {
+    let path = directory.join(craft_plugin::MANIFEST_FILE);
+    let text = std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let manifest = craft_plugin::Manifest::parse(&text).map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok((manifest, text))
+}
+
+fn file_in(directory: &Path, name: &str) -> Result<PathBuf> {
+    let path = directory.join(name);
+    let resolved = path.canonicalize().map_err(|error| format!("{}: {error}", path.display()))?;
+    if !resolved.starts_with(directory) || !resolved.is_file() {
+        return Err(format!("{} must refer to a file inside the plugin directory", path.display()).into());
+    }
+    Ok(resolved)
+}
+
+fn main() -> ExitCode {
+    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    match Command::parse(&args).and_then(Command::run) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("craft-ext: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
