@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use craft_plugin::{API, MANIFEST_FILE};
+use craft_plugin_host::testing::Picture;
 
 use crate::Result;
 
@@ -81,15 +82,20 @@ pub(crate) fn run(name: &str) -> Result<()> {
         ("Cargo.toml", CARGO.replace("{{name}}", name)),
         ("src/lib.rs", LIB.replace("{{name}}", name).replace("{{title}}", &title)),
         (MANIFEST_FILE, serde_json::to_string_pretty(&manifest)? + "\n"),
-        (".gitignore", "/target/\n/plugin.wasm\n/*.craftplugin\n".into()),
+        (".gitignore", "/target/\n/plugin.wasm\n/*.craftplugin\n/fixtures/*/actual.png\n/fixtures/*/diff.png\n".into()),
     ];
 
     fs::create_dir(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
-    let write = || -> std::io::Result<()> {
+    let write = || -> Result<()> {
         fs::create_dir(dir.join("src"))?;
         for (path, text) in files {
             fs::write(dir.join(path), text)?;
         }
+        let example = dir.join("fixtures/tint-white");
+        let config = serde_json::json!({"effect": name, "params": {"amount": 100.0, "tint": [1.0, 0.5, 0.25, 1.0]}});
+        Picture { width: 1, height: 1, pixels: vec![[1.0; 4]] }.save(&example.join("input.png"))?;
+        Picture { width: 1, height: 1, pixels: vec![[1.0, 0.5, 0.25, 1.0]] }.save(&example.join("expected.png"))?;
+        fs::write(example.join("params.json"), serde_json::to_string_pretty(&config)? + "\n")?;
         Ok(())
     };
     if let Err(error) = write() {

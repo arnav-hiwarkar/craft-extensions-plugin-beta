@@ -1,5 +1,6 @@
 mod build;
 mod check;
+mod fixture;
 mod new;
 mod pack;
 mod store;
@@ -10,14 +11,14 @@ use std::process::ExitCode;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const USAGE: &str = "Usage: craft-ext new <name> | build [directory] | pack [directory] | check [directory] | store";
+const USAGE: &str = "Usage: craft-ext new <name> | build [directory] | pack [directory] | check [--bless] [directory] | store";
 
 enum Command {
     Help,
     New(String),
     Build(PathBuf),
     Pack(PathBuf),
-    Check(PathBuf),
+    Check { directory: PathBuf, bless: bool },
     Store(Vec<OsString>),
 }
 
@@ -26,7 +27,7 @@ impl Command {
         let Some((command, rest)) = args.split_first() else {
             return Ok(Self::Help);
         };
-        let directory = || match rest {
+        let directory = |args: &[OsString]| match args {
             [] => Ok(PathBuf::from(".")),
             [dir] if !dir.is_empty() => Ok(PathBuf::from(dir)),
             _ => Err(USAGE),
@@ -34,9 +35,19 @@ impl Command {
         match (command.to_str(), rest) {
             (Some("-h" | "--help"), []) => Ok(Self::Help),
             (Some("new"), [name]) => Ok(Self::New(name.to_str().ok_or("plugin names must be valid UTF-8")?.into())),
-            (Some("build"), _) => Ok(Self::Build(directory()?)),
-            (Some("pack"), _) => Ok(Self::Pack(directory()?)),
-            (Some("check"), _) => Ok(Self::Check(directory()?)),
+            (Some("build"), _) => Ok(Self::Build(directory(rest)?)),
+            (Some("pack"), _) => Ok(Self::Pack(directory(rest)?)),
+            (Some("check"), _) => {
+                let (args, bless) = match rest {
+                    [flag, args @ ..] if flag == "--bless" => (args, true),
+                    [args @ .., flag] if flag == "--bless" => (args, true),
+                    _ => (rest, false),
+                };
+                if args.iter().any(|arg| arg.to_string_lossy().starts_with('-')) {
+                    return Err(USAGE.into());
+                }
+                Ok(Self::Check { directory: directory(args)?, bless })
+            }
             (Some("store"), _) => Ok(Self::Store(rest.to_vec())),
             _ => Err(USAGE.into()),
         }
@@ -51,7 +62,7 @@ impl Command {
             Self::New(name) => new::run(&name),
             Self::Build(directory) => build::run(&directory),
             Self::Pack(directory) => pack::run(&directory),
-            Self::Check(directory) => check::run(&directory),
+            Self::Check { directory, bless } => check::run(&directory, bless),
             Self::Store(args) => store::run(&args),
         }
     }
