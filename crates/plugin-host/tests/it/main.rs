@@ -123,6 +123,17 @@ fn open_protecting(dir: tempfile::TempDir, bundle: Bundle, protected: Vec<PathBu
     Loaded { _dir: dir, data, plugin }
 }
 
+/// Tells the probe's `read-user` and `write-user` commands which user file to try, through its data folder,
+/// because a native plugin's bundle is a snapshot taken at load.
+fn aim(loaded: &Loaded, target: &Path) {
+    aim_at(&loaded.data.path().join("data"), target);
+}
+
+fn aim_at(data: &Path, target: &Path) {
+    std::fs::create_dir_all(data).unwrap();
+    std::fs::write(data.join("user-target.txt"), target.to_str().unwrap()).unwrap();
+}
+
 #[derive(Default)]
 struct Recorder {
     commands: Vec<String>,
@@ -682,7 +693,7 @@ fn files_outside_the_plugins_own_folders_need_the_files_permission() {
         let target = outside.path().join("out.txt");
         let attempt = |permissions: &[&str]| {
             let loaded = load(kind, permissions);
-            std::fs::write(loaded._dir.path().join("user-target.txt"), target.to_str().unwrap()).unwrap();
+            aim(&loaded, &target);
             command(&loaded, "write-user", &mut Recorder::default())
         };
         let error = attempt(&[]).unwrap_err();
@@ -1118,7 +1129,7 @@ fn a_plugin_with_file_access_cannot_touch_the_apps_plugin_folders() {
         let before = std::fs::read_to_string(&consent).unwrap();
         let entry = running.entry_path().unwrap();
         let attempt = |command: &str, target: &Path| {
-            std::fs::write(installed.dir.join("user-target.txt"), target.to_str().unwrap()).unwrap();
+            aim_at(&registry.data_dir("test.probe"), target);
             plugin.call::<()>(&Call::Command { command: command.into() }, None, &mut Recorder::default()).unwrap_err().to_string()
         };
         for target in [compiled.join("planted.cwasm"), consent.clone(), entry.clone()] {
@@ -1314,7 +1325,7 @@ fn a_dropped_file_is_readable_like_a_picked_one_but_not_writable_and_its_folder_
         std::fs::write(&dropped, "dropped by the user").unwrap();
         std::fs::write(&sibling, "next to it").unwrap();
         let loaded = load(kind, &[]);
-        let target = |path: &Path| std::fs::write(loaded._dir.path().join("user-target.txt"), path.to_str().unwrap()).unwrap();
+        let target = |path: &Path| aim(&loaded, path);
         let mut host = Recorder::default();
         loaded.plugin.accept_drop(&dropped).unwrap();
         target(&dropped);
@@ -1340,7 +1351,7 @@ fn a_picked_file_replaced_by_a_link_is_refused_and_a_new_save_target_is_not_foll
         let loaded = load(kind, &[]);
         let mut host = Recorder { picked: Some(chosen.clone()), ..Default::default() };
         command(&loaded, "pick-and-read", &mut host).unwrap_err();
-        std::fs::write(loaded._dir.path().join("user-target.txt"), chosen.to_str().unwrap()).unwrap();
+        aim(&loaded, &chosen);
         command(&loaded, "read-user", &mut host).unwrap();
         assert_eq!(std::fs::read_to_string(loaded.data.path().join("data/read.txt")).unwrap(), "chosen by the user", "{kind:?}");
 
@@ -1357,7 +1368,7 @@ fn a_picked_file_replaced_by_a_link_is_refused_and_a_new_save_target_is_not_foll
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "saved", "{kind:?}");
         std::fs::remove_file(&target).unwrap();
         std::os::unix::fs::symlink(&secret, &target).unwrap();
-        std::fs::write(saver._dir.path().join("user-target.txt"), target.to_str().unwrap()).unwrap();
+        aim(&saver, &target);
         let error = saver.plugin.call::<()>(&Call::Command { command: "write-user".into() }, None, &mut host).unwrap_err().to_string();
         assert!(error.contains("is no longer the file the user picked"), "{kind:?} {error}");
         assert_eq!(std::fs::read_to_string(&secret).unwrap(), "not for the plugin", "{kind:?}");
@@ -1378,7 +1389,7 @@ fn a_new_save_target_is_created_in_the_folder_the_user_picked_even_if_that_folde
         command(&loaded, "pick-save-target", &mut host).unwrap();
         std::fs::rename(&chosen, &moved).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &chosen).unwrap();
-        std::fs::write(loaded._dir.path().join("user-target.txt"), target.to_str().unwrap()).unwrap();
+        aim(&loaded, &target);
         command(&loaded, "write-user", &mut host).unwrap();
         assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0, "{kind:?}");
         assert_eq!(std::fs::read_to_string(moved.join("new.txt")).unwrap(), "written by plugin", "{kind:?}");

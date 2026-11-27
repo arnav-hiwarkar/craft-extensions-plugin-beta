@@ -1562,11 +1562,11 @@ fn make() -> Plugin {
         .command("escape-data", "Escape Data", || host::write_file(Root::Data, "../outside.txt", b"x"))
         .command("write-bundle", "Write Bundle", || host::write_file(Root::Bundle, "plugin.json", b"{}"))
         .command("write-user", "Write User", || {
-            let path = String::from_utf8(host::read_file(Root::Bundle, "user-target.txt")?).map_err(|e| e.to_string())?;
+            let path = String::from_utf8(host::read_file(Root::Data, "user-target.txt")?).map_err(|e| e.to_string())?;
             host::write_file(Root::User, path.trim(), b"written by plugin")
         })
         .command("read-user", "Read User", || {
-            let path = String::from_utf8(host::read_file(Root::Bundle, "user-target.txt")?).map_err(|e| e.to_string())?;
+            let path = String::from_utf8(host::read_file(Root::Data, "user-target.txt")?).map_err(|e| e.to_string())?;
             let bytes = host::read_file(Root::User, path.trim())?;
             host::write_file(Root::Data, "read.txt", &bytes)
         })
