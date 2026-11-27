@@ -627,14 +627,15 @@ impl Registry {
         self.approve_expecting(bundle, Some(expected))
     }
 
-    fn approve_expecting(&mut self, bundle: &Bundle, expected: Option<&str>) -> Result<(), BundleError> {
-        let (bundle, digest) = match expected {
-            Some(_) => Bundle::read(&bundle.dir)?,
-            None => (bundle.clone(), bundle.digest()?),
-        };
+    fn approve_expecting(&mut self, shown: &Bundle, expected: Option<&str>) -> Result<(), BundleError> {
+        let (bundle, digest) = Bundle::read(&shown.dir)?;
         let manifest = &bundle.manifest;
         if let Some(expected) = expected.filter(|expected| *expected != digest) {
             let why = format!("shown {expected:.12}, found {digest:.12}");
+            return Err(BundleError::Refused(manifest.id.clone(), Refusal::Changed(why)));
+        }
+        if expected.is_none() && *manifest != shown.manifest {
+            let why = format!("its plugin.json changed, found {digest:.12}");
             return Err(BundleError::Refused(manifest.id.clone(), Refusal::Changed(why)));
         }
         let origin = self.origin(&manifest.id).unwrap_or_else(Origin::file);

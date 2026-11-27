@@ -17,6 +17,7 @@ const DOWNLOADS: &str = DOWNLOADS_DIR;
 const ARCHIVE: &str = "craftplugin";
 const REFRESH_EVERY: Duration = Duration::from_secs(30);
 const MAX_TEXT_BYTES: u64 = 256 * 1024;
+const UNREADABLE: &str = "the plugin's files could not be read, so it cannot be turned on; reinstall it";
 const DAMAGED_CACHE: &str = "the plugin catalogue cache is damaged; refresh it";
 
 /// The suite store as the manager sees it: one `Registry` per app over the shared plugin folder, and the signed
@@ -279,13 +280,13 @@ impl StoreBackend {
     }
 
     fn rebind(&mut self, id: &str) {
-        let Ok(bundle) = self.bundle(id) else { return };
+        let Ok((bundle, digest)) = self.bundle(id).and_then(|b| Bundle::read(&b.dir).map_err(|e| e.to_string())) else { return };
         for (_, registry) in &mut self.registries {
             let covered =
                 registry.consent(id).is_some_and(|c| c.enabled && c.quarantined.is_none() && bundle.manifest.permissions.is_subset(&c.granted))
                     && !(needs_full_access(&bundle.manifest) && registry.consent(id).is_some_and(|c| c.unsandboxed.is_none()));
             if covered {
-                let _ = registry.approve(&bundle);
+                let _ = registry.approve_digest(&bundle, &digest);
             }
         }
     }
@@ -313,7 +314,7 @@ impl StoreBackend {
         }
     }
 
-    fn plugin(&mut self, bundle: &Bundle, index: Option<&Index>) -> Plugin {
+    fn plugin(&mut self, bundle: &Bundle, digest: Option<String>, index: Option<&Index>) -> Plugin {
         let manifest = &bundle.manifest;
         let origin = self.registries[0].1.origin(&manifest.id).unwrap_or_else(Origin::file);
         let card = self.card(bundle, index, &origin);
@@ -352,7 +353,6 @@ impl StoreBackend {
                 problems.push(PluginProblem { app: Some(app.clone()), message, fix });
             }
         }
-        let digest = bundle.digest().ok();
         Plugin { card, previous_version, update, settings_panel: manifest.settings.clone(), digest, enabled, problems }
     }
 }
@@ -361,8 +361,17 @@ impl Backend for StoreBackend {
     fn installed(&mut self) -> Vec<Plugin> {
         self.reload();
         let index = self.index().ok();
-        let bundles: Vec<Bundle> = self.registries[0].1.bundles().into_iter().flatten().collect();
-        bundles.iter().map(|bundle| self.plugin(bundle, index.as_ref())).collect()
+        let bundles: Vec<(Bundle, Option<String>)> = self.registries[0]
+            .1
+            .bundles()
+            .into_iter()
+            .flatten()
+            .map(|opened| match Bundle::read(&opened.dir) {
+                Ok((bundle, digest)) => (bundle, Some(digest)),
+                Err(_) => (opened, None),
+            })
+            .collect();
+        bundles.into_iter().map(|(bundle, digest)| self.plugin(&bundle, digest, index.as_ref())).collect()
     }
 
     fn catalogue(&mut self) -> Result<Vec<Card>, CatalogueError> {
@@ -416,13 +425,18 @@ impl Backend for StoreBackend {
     }
 
     fn enable(&mut self, id: &str, app: &str, grants: &[String], full_access: bool) -> Result<(), String> {
-        self.enable_seen(id, app, grants, full_access, None)
+        let (_, digest) = Bundle::read(&self.bundle(id)?.dir).map_err(|e| e.to_string())?;
+        self.enable_seen(id, app, grants, full_access, Some(&digest))
     }
 
     fn enable_seen(&mut self, id: &str, app: &str, grants: &[String], full_access: bool, digest: Option<&str>) -> Result<(), String> {
+        let digest = digest.ok_or(UNREADABLE)?;
         self.reload();
         self.load_revocations()?;
-        let bundle = self.bundle(id)?;
+        let (bundle, found) = Bundle::read(&self.bundle(id)?.dir).map_err(|_| UNREADABLE)?;
+        if found != digest {
+            return Err(format!("{id}: {}", Refusal::Changed(format!("shown {digest:.12}, found {found:.12}"))));
+        }
         let manifest = &bundle.manifest;
         if !manifest.permissions.iter().all(|p| grants.iter().any(|g| g == p.name())) {
             return Err("A plugin is turned on with every permission it asks for, or not at all".to_string());
@@ -431,11 +445,7 @@ impl Backend for StoreBackend {
             return Err("This plugin needs full access to run".to_string());
         }
         let registry = self.registry(app)?;
-        match digest {
-            Some(digest) => registry.approve_digest(&bundle, digest),
-            None => registry.approve(&bundle),
-        }
-        .map_err(|e| e.to_string())?;
+        registry.approve_digest(&bundle, digest).map_err(|e| e.to_string())?;
         if manifest.has_wasm() {
             let native = full_access && manifest.can_choose_unsandboxed();
             registry.set_unsandboxed(manifest, native).map_err(|e| e.to_string())?;

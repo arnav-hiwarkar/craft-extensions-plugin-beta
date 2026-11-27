@@ -164,6 +164,8 @@ fn enabling_files_that_changed_after_the_sheet_was_shown_is_refused() {
     std::fs::write(world.suite.path().join("plugins").join(ID).join("p.wasm"), b"swapped").unwrap();
     let grants = ["document.read".to_string()];
     assert!(store.enable_seen(ID, "effectcraft", &grants, false, Some(&shown)).is_err());
+    let unbound = store.enable_seen(ID, "effectcraft", &grants, false, None).unwrap_err();
+    assert_eq!(unbound, "the plugin's files could not be read, so it cannot be turned on; reinstall it");
     assert_eq!(enabled_apps(&mut store), Vec::<String>::new());
     let current = store.installed()[0].digest.clone().unwrap();
     assert_ne!(current, shown);

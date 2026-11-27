@@ -238,3 +238,14 @@ fn an_interrupted_swap_leaves_one_whole_bundle_with_its_own_origin() {
         assert_eq!(leftovers, Vec::<String>::new(), "{crash}");
     }
 }
+
+#[test]
+fn approval_is_refused_when_plugin_json_changed_after_it_was_read() {
+    let suite = TempDir::new().unwrap();
+    let (mut ec, _) = apps(suite.path());
+    let installed = ec.install(bundle("1.0.0", &[]).path()).unwrap();
+    let manifest = installed.dir.join(MANIFEST_FILE);
+    std::fs::write(&manifest, std::fs::read_to_string(&manifest).unwrap().replace("[]", "[\"clipboard\"]")).unwrap();
+    assert!(matches!(ec.approve(&installed), Err(BundleError::Refused(_, Refusal::Changed(_)))));
+    assert_eq!(ec.consent(GLOW), None);
+}
