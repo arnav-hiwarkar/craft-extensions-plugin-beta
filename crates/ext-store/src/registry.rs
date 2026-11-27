@@ -1,5 +1,11 @@
 //! The installed plugins and per-app consents.
 //!
+//! Every installed release is an immutable folder `<plugins>/<id>/<digest>/` named by its bundle digest,
+//! published by one rename from `<plugins>/.tmp/`. Each app's consent names the digest it approved, so
+//! nothing is ever swapped: an update is a new folder, and an app moves to it only under its state lock
+//! after the new folder's own manifest is checked. Running apps hold a lease on every folder they load;
+//! garbage collection skips leased, referenced and current folders.
+//!
 //! Invariants: an install enables nothing; approval is bound to the bundle digest; a version asking for
 //! more permissions waits for consent again; a file never replaces a store install; a revoked plugin is
 //! refused at install, enable and load.
@@ -8,7 +14,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use craft_plugin::{MANIFEST_FILE, Manifest, ManifestError, Permission, RunMode, native_target};
 
@@ -29,6 +37,10 @@ pub const DOWNLOADS_DIR: &str = "downloads";
 pub const CATALOGUE_DIR: &str = "catalogue";
 const ORIGINS_DIR: &str = ".origins";
 const ORIGIN_FILE: &str = ".origin.json";
+const LEASES_DIR: &str = ".leases";
+const CURRENT_FILE: &str = ".current";
+const TMP_DIR: &str = ".tmp";
+const CONVERTING_DIR: &str = ".convert-";
 const STATE_FILE: &str = "state.json";
 const STATE_LOCK: &str = "state.lock";
 const RUNS_DIR: &str = ".runs";
@@ -39,6 +51,7 @@ const UNPACKING_DIR: &str = ".unpacking";
 const INSTALLING_DIR: &str = ".installing-";
 const REPLACED_DIR: &str = ".replaced-";
 const INSTALL_LOCK: &str = ".install.lock";
+const DIGEST_LEN: usize = 64;
 
 /// The plugins folder that owns `data_folder` (the parent of `.data`).
 pub fn install_root(data_folder: &Path) -> Option<&Path> {
@@ -101,8 +114,8 @@ fn revoked_text(severity: Severity) -> &'static str {
     }
 }
 
-/// Where an installed plugin came from, kept inside the bundle folder (outside its digest) so the
-/// bundle and its origin are published by one rename.
+/// Where an installed plugin came from, kept inside its digest folder (outside the digest) so the
+/// bytes and their origin are published by one rename and read from the same folder.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Origin {
     pub source: Source,
@@ -132,6 +145,26 @@ impl Origin {
     }
 }
 
+/// A running app's claim on one digest folder: a locked file under `<digest>/.leases/`. Garbage
+/// collection never removes a folder while a lease on it is held. Released on drop.
+#[derive(Debug)]
+pub struct Lease {
+    path: PathBuf,
+    _file: File,
+}
+
+impl PartialEq for Lease {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bundle {
     pub dir: PathBuf,
@@ -140,15 +173,14 @@ pub struct Bundle {
     protected_paths: Option<Vec<PathBuf>>,
     roots: Option<Roots>,
     quarantine: Option<Quarantine>,
+    lease: Option<Arc<Lease>>,
 }
 
 /// The folders a registry designates for a running bundle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Roots {
-    /// The plugins folder: the one protected folder a plugin's data folder may sit inside.
+    /// The plugins folder: the one protected folder a plugin's digest folder and data folder may sit inside.
     pub plugins: PathBuf,
-    /// This app's private, protected folder of verified copies that native helpers run from.
-    pub snapshots: PathBuf,
 }
 
 impl Bundle {
@@ -156,8 +188,12 @@ impl Bundle {
         let file = dir.join(MANIFEST_FILE);
         let text = std::fs::read_to_string(&file).map_err(|e| BundleError::Io(file, e))?;
         let manifest = Manifest::parse(&text)?;
+        Ok(Bundle::new(dir, manifest))
+    }
+
+    fn new(dir: &Path, manifest: Manifest) -> Bundle {
         let mode = manifest.mode(false);
-        Ok(Bundle { dir: dir.to_path_buf(), manifest, mode, protected_paths: None, roots: None, quarantine: None })
+        Bundle { dir: dir.to_path_buf(), manifest, mode, protected_paths: None, roots: None, quarantine: None, lease: None }
     }
 
     pub fn protected_paths(&self) -> Option<&[PathBuf]> {
@@ -167,6 +203,16 @@ impl Bundle {
     /// The registry-designated folders, for a bundle from [`Registry::running`].
     pub fn roots(&self) -> Option<&Roots> {
         self.roots.as_ref()
+    }
+
+    /// Whether this bundle carries a lease on its digest folder (from [`Registry::approved`]).
+    pub fn leased(&self) -> bool {
+        self.lease.is_some()
+    }
+
+    /// The digest this bundle's folder is named by, for a folder in a registry.
+    pub fn folder_digest(&self) -> Option<String> {
+        self.dir.file_name().and_then(|name| name.to_str()).filter(|name| is_digest(name)).map(str::to_string)
     }
 
     pub fn quarantine(&self, reason: &str) -> Result<(), BundleError> {
@@ -207,28 +253,7 @@ impl Bundle {
         let text =
             String::from_utf8(text).map_err(|e| BundleError::Io(dir.join(MANIFEST_FILE), std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
         let manifest = Manifest::parse(&text)?;
-        let mode = manifest.mode(false);
-        Ok((Bundle { dir: dir.to_path_buf(), manifest, mode, protected_paths: None, roots: None, quarantine: None }, digest))
-    }
-
-    /// Copies the bundle into the new private folder `into` and returns the copy, only if the copy has
-    /// `digest`; otherwise the copy is removed.
-    pub fn snapshot(&self, into: &Path, digest: &str) -> Result<Bundle, BundleError> {
-        let io = |e| BundleError::Io(into.to_path_buf(), e);
-        into.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| private_dir(into)).map_err(io)?;
-        let copied = copy_dir(&self.dir, into).map_err(io).and_then(|()| Bundle::read(into));
-        match copied {
-            Ok((copy, found)) if found == digest => Ok(copy.with_mode(self.mode)),
-            Ok((copy, found)) => {
-                let _ = std::fs::remove_dir_all(into);
-                let why = format!("approved {digest:.12}, found {} {found:.12}", copy.manifest.version);
-                Err(BundleError::Refused(self.manifest.id.clone(), Refusal::Changed(why)))
-            }
-            Err(error) => {
-                let _ = std::fs::remove_dir_all(into);
-                Err(error)
-            }
-        }
+        Ok((Bundle::new(dir, manifest), digest))
     }
 
     /// The entry file's bytes, only if the bundle still has the digest it was started with.
@@ -262,6 +287,18 @@ pub struct Consent {
     pub quarantined: Option<String>,
 }
 
+impl Consent {
+    /// Whether this consent already allows `manifest`: every permission granted, and full access chosen
+    /// when the plugin has only a native build.
+    pub fn covers(&self, manifest: &Manifest) -> bool {
+        manifest.permissions.is_subset(&self.granted) && (!needs_native(manifest) || self.unsandboxed.is_some())
+    }
+}
+
+fn needs_native(manifest: &Manifest) -> bool {
+    !manifest.has_wasm() && !manifest.is_data_only()
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Approved {
     pub version: String,
@@ -283,13 +320,15 @@ pub struct ApprovedBundle {
     pub bundle: Bundle,
 }
 
+type Consents = BTreeMap<String, Consent>;
+
 /// The installed plugins and one app's consents.
 pub struct Registry {
     root: PathBuf,
     state: PathBuf,
     generation: PathBuf,
     apps: Option<PathBuf>,
-    consents: BTreeMap<String, Consent>,
+    consents: Consents,
     revocations: Vec<Revocation>,
     run: Option<(PathBuf, File)>,
 }
@@ -300,7 +339,7 @@ impl Registry {
         Registry::with_dirs(root.to_path_buf(), root.to_path_buf(), root.join(GENERATION_FILE), None)
     }
 
-    /// The suite store as app `app_id`: bundles in `<suite>/plugins/<id>/`, this app's consents in
+    /// The suite store as app `app_id`: bundles in `<suite>/plugins/<id>/<digest>/`, this app's consents in
     /// `<suite>/apps/<app_id>/state.json`, and `<suite>/generation` bumped on every change.
     pub fn for_app(suite_root: &Path, app_id: &str) -> Registry {
         let apps = suite_root.join(APPS_DIR);
@@ -310,15 +349,23 @@ impl Registry {
     fn with_dirs(root: PathBuf, state: PathBuf, generation: PathBuf, apps: Option<PathBuf>) -> Registry {
         let consents = read_state(&state);
         let registry = Registry { root, state, generation, apps, consents, revocations: Vec::new(), run: None };
-        if registry.interrupted() {
+        if registry.needs_tidy() {
             let _ = registry.lock_installs();
         }
         registry
     }
 
-    fn interrupted(&self) -> bool {
+    fn needs_tidy(&self) -> bool {
         let Ok(entries) = std::fs::read_dir(&self.root) else { return false };
-        entries.filter_map(|entry| entry.ok()).any(|entry| entry.file_name().to_string_lossy().starts_with(REPLACED_DIR))
+        entries.filter_map(|entry| entry.ok()).any(|entry| {
+            let (name, path) = (entry.file_name().to_string_lossy().into_owned(), entry.path());
+            if name == TMP_DIR {
+                return std::fs::read_dir(&path).is_ok_and(|mut inside| inside.next().is_some());
+            }
+            name == ORIGINS_DIR
+                || [CONVERTING_DIR, REPLACED_DIR, INSTALLING_DIR, UNPACKING_DIR].iter().any(|prefix| name.starts_with(prefix))
+                || (!name.starts_with('.') && path.join(MANIFEST_FILE).is_file())
+        })
     }
 
     /// The folder that holds the plugin bundles.
@@ -333,25 +380,25 @@ impl Registry {
 
     fn bump_generation(&self) -> Result<(), BundleError> {
         let lock = self.generation.with_extension("lock");
-        let io = |path: &Path| {
-            let path = path.to_path_buf();
-            move |e| BundleError::Io(path, e)
-        };
         let parent = self.generation.parent().unwrap_or(Path::new("."));
-        let held =
-            std::fs::create_dir_all(parent).and_then(|()| File::create(&lock)).and_then(|held| held.lock().map(|()| held)).map_err(io(&lock))?;
+        let held = std::fs::create_dir_all(parent)
+            .and_then(|()| File::create(&lock))
+            .and_then(|held| held.lock().map(|()| held))
+            .map_err(|e| BundleError::Io(lock, e))?;
         let staging = self.generation.with_extension("new");
         let next = self.generation().saturating_add(1).to_string();
-        std::fs::write(&staging, next).and_then(|()| std::fs::rename(&staging, &self.generation)).map_err(io(&self.generation))?;
+        std::fs::write(&staging, next)
+            .and_then(|()| std::fs::rename(&staging, &self.generation))
+            .map_err(|e| BundleError::Io(self.generation.clone(), e))?;
         drop(held);
         Ok(())
     }
 
     /// Files and folders a plugin must never reach as user files: the consents of every app, the
-    /// suite's downloads and catalogue cache, the generation counter and the whole plugins folder, which holds every bundle, origin record,
-    /// staging folder and data folder, including ones created later. A plugin reaches its own data
-    /// folder only through its data root, and a sandbox lets it through by skipping the protected
-    /// folders that contain that data folder.
+    /// suite's downloads and catalogue cache, the generation counter and the whole plugins folder, which
+    /// holds every digest folder, origin record, lease, temporary folder and data folder, including ones
+    /// created later. A plugin reaches its own data folder only through its data root, and a sandbox lets
+    /// it through by skipping the protected folders that contain that data folder.
     pub fn protected_paths(&self, _id: &str) -> Vec<PathBuf> {
         let mut paths = match &self.apps {
             Some(apps) => {
@@ -372,12 +419,9 @@ impl Registry {
         paths
     }
 
+    /// The origin of the current version of `id`.
     pub fn origin(&self, id: &str) -> Option<Origin> {
-        let bundle = self.root.join(id);
-        let text = std::fs::read_to_string(bundle.join(ORIGIN_FILE))
-            .or_else(|_| if bundle.is_dir() { std::fs::read_to_string(self.legacy_origin(id)) } else { Err(std::io::ErrorKind::NotFound.into()) })
-            .ok()?;
-        serde_json::from_str(&text).ok()
+        origin_in(&self.folder(id, &self.current_digest(id)?))
     }
 
     fn legacy_origin(&self, id: &str) -> PathBuf {
@@ -389,9 +433,14 @@ impl Registry {
         self.revocations = revocations;
     }
 
-    /// The strongest revocation for this installed or incoming manifest.
+    /// The strongest revocation for this installed or incoming manifest, with the current version's origin.
     pub fn revocation(&self, manifest: &Manifest) -> Option<&Revocation> {
         self.revocation_with(manifest, &self.origin(&manifest.id).unwrap_or_else(Origin::file))
+    }
+
+    /// The strongest revocation for this installed bundle, with the origin kept in its own folder.
+    pub fn revocation_of(&self, bundle: &Bundle) -> Option<&Revocation> {
+        self.revocation_with(&bundle.manifest, &origin_in(&bundle.dir).unwrap_or_else(Origin::file))
     }
 
     /// A version that does not parse matches every version range.
@@ -418,15 +467,97 @@ impl Registry {
         }
     }
 
-    pub fn bundles(&self) -> Vec<Result<Bundle, BundleError>> {
-        let Ok(entries) = std::fs::read_dir(&self.root) else { return Vec::new() };
-        let mut dirs: Vec<PathBuf> = entries
-            .filter_map(|entry| Some(entry.ok()?.path()))
-            .filter(|path| path.file_name().is_some_and(|name| !name.to_string_lossy().starts_with('.')))
-            .filter(|path| path.join(MANIFEST_FILE).is_file())
+    fn folder(&self, id: &str, digest: &str) -> PathBuf {
+        self.root.join(id).join(digest)
+    }
+
+    fn current_digest(&self, id: &str) -> Option<String> {
+        let text = std::fs::read_to_string(self.root.join(id).join(CURRENT_FILE)).ok()?;
+        Some(text.trim().to_string()).filter(|digest| is_digest(digest))
+    }
+
+    fn digests(&self, id: &str) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(self.root.join(id)) else { return Vec::new() };
+        let mut found: Vec<String> = entries
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| is_digest(name))
             .collect();
-        dirs.sort();
-        dirs.iter().map(|dir| Bundle::open(dir)).collect()
+        found.sort();
+        found
+    }
+
+    fn installed(&self, id: &str) -> bool {
+        self.current_digest(id).is_some()
+    }
+
+    /// The installed ids, sorted: every plugin folder with a current version.
+    fn ids(&self) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(&self.root) else { return Vec::new() };
+        let mut ids: Vec<String> = entries
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|name| !name.starts_with('.') && self.installed(name))
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    /// The version of `id` the store offers: the one installed last, or the one a rollback chose.
+    pub fn current(&self, id: &str) -> Option<Bundle> {
+        Bundle::open(&self.folder(id, &self.current_digest(id)?)).ok()
+    }
+
+    /// Every installed version of `id`, oldest first.
+    pub fn versions(&self, id: &str) -> Vec<Bundle> {
+        let mut found: Vec<(Option<Version>, SystemTime, Bundle)> = self
+            .digests(id)
+            .iter()
+            .filter_map(|digest| Bundle::open(&self.folder(id, digest)).ok())
+            .map(|bundle| {
+                let made = std::fs::metadata(&bundle.dir).and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH);
+                (Version::parse(&bundle.manifest.version).ok(), made, bundle)
+            })
+            .collect();
+        found.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+        found.into_iter().map(|(_, _, bundle)| bundle).collect()
+    }
+
+    /// The installed version of `id` with this bundle digest.
+    pub fn version(&self, id: &str, digest: &str) -> Result<Bundle, BundleError> {
+        if !is_digest(digest) {
+            return Err(BundleError::NotInstalled(id.to_string()));
+        }
+        Bundle::open(&self.folder(id, digest)).map_err(|_| BundleError::NotInstalled(id.to_string()))
+    }
+
+    /// The version of `id` this app loads: the one it approved while that is installed, otherwise the
+    /// current one.
+    pub fn bundle(&self, id: &str) -> Option<Bundle> {
+        let approved = self.consents.get(id).and_then(|consent| consent.approved.as_ref()).map(|approved| self.folder(id, &approved.digest));
+        approved.and_then(|dir| Bundle::open(&dir).ok()).or_else(|| self.current(id))
+    }
+
+    /// The current version of `id`, when this app approved another one and its consent does not cover the
+    /// current one: an update waiting for this app's approval.
+    pub fn pending(&self, id: &str) -> Option<Bundle> {
+        let consent = self.consents.get(id)?;
+        let approved = consent.approved.as_ref()?;
+        let current = self.current(id)?;
+        (current.folder_digest().as_deref() != Some(approved.digest.as_str()) && !consent.covers(&current.manifest)).then_some(current)
+    }
+
+    /// One bundle per installed plugin, the version this app loads (see [`Registry::bundle`]), sorted by id.
+    pub fn bundles(&self) -> Vec<Result<Bundle, BundleError>> {
+        self.ids()
+            .iter()
+            .map(|id| {
+                let approved = self.consents.get(id).and_then(|consent| consent.approved.as_ref());
+                let digest = approved.map(|a| a.digest.clone()).filter(|digest| is_digest(digest) && self.folder(id, digest).is_dir());
+                let digest = digest.or_else(|| self.current_digest(id)).unwrap_or_default();
+                Bundle::open(&self.folder(id, &digest))
+            })
+            .collect()
     }
 
     pub fn consent(&self, id: &str) -> Option<&Consent> {
@@ -442,31 +573,46 @@ impl Registry {
         self.approved(bundle).map(|approved| approved.grants)
     }
 
-    /// The load check: approved in this app, enabled, not quarantined or revoked, files unchanged.
+    /// The load check: approved in this app, enabled, not quarantined or revoked, and `bundle` is the
+    /// digest folder this app approved with its files unchanged. The returned bundle holds a lease on
+    /// that folder for as long as it or any clone lives.
     pub fn approved(&self, bundle: &Bundle) -> Result<ApprovedBundle, Refusal> {
-        let origin = self.origin(&bundle.manifest.id).unwrap_or_else(Origin::file);
-        self.refuse_revoked(&bundle.manifest, &origin, Severity::Disable)?;
-        let consent = self.consents.get(&bundle.manifest.id).ok_or(Refusal::NotApproved)?;
+        let id = &bundle.manifest.id;
+        self.refuse_revoked(&bundle.manifest, &origin_in(&bundle.dir).unwrap_or_else(Origin::file), Severity::Disable)?;
+        let consent = self.consents.get(id).ok_or(Refusal::NotApproved)?;
         if let Some(reason) = &consent.quarantined {
             return Err(Refusal::Quarantined(reason.clone()));
         }
         if !consent.enabled {
             return Err(Refusal::Disabled);
         }
-        let (bundle, found) = Bundle::read(&bundle.dir).map_err(|e| Refusal::Changed(e.to_string()))?;
+        let approved = consent.approved.as_ref().ok_or_else(|| Refusal::Changed("approved before files were recorded".into()))?;
+        let changed = |version: &str, found: &str| {
+            Refusal::Changed(format!("approved {} {:.12}, found {version} {found:.12}", approved.version, approved.digest))
+        };
+        let dir = self.folder(id, &approved.digest);
+        if !is_digest(&approved.digest) || bundle.dir != dir {
+            let (other, found) = Bundle::read(&bundle.dir).map_err(|e| Refusal::Changed(e.to_string()))?;
+            if !other.manifest.permissions.is_subset(&consent.granted) {
+                return Err(Refusal::Wider);
+            }
+            return Err(changed(&other.manifest.version, &found));
+        }
+        let lease = self.lease(&dir).map_err(|e| Refusal::Changed(e.to_string()))?;
+        let (bundle, found) = Bundle::read(&dir).map_err(|e| Refusal::Changed(e.to_string()))?;
         let manifest = &bundle.manifest;
-        self.refuse_revoked(manifest, &origin, Severity::Disable)?;
+        self.refuse_revoked(manifest, &origin_in(&dir).unwrap_or_else(Origin::file), Severity::Disable)?;
         if !manifest.permissions.is_subset(&consent.granted) {
             return Err(Refusal::Wider);
         }
         if self.mode(manifest) == RunMode::Unsandboxed && consent.unsandboxed.as_ref() != Some(&manifest.version) {
             return Err(Refusal::NotApproved);
         }
-        let approved = consent.approved.as_ref().ok_or_else(|| Refusal::Changed("approved before files were recorded".into()))?;
         if approved.digest != found {
-            return Err(Refusal::Changed(format!("approved {} {:.12}, found {} {found:.12}", approved.version, approved.digest, manifest.version)));
+            return Err(changed(&manifest.version, &found));
         }
         let mut running = self.running(&bundle);
+        running.lease = Some(Arc::new(lease));
         running.quarantine = Some(Quarantine {
             root: self.root.clone(),
             state: self.state.clone(),
@@ -480,10 +626,11 @@ impl Registry {
     pub fn running(&self, bundle: &Bundle) -> Bundle {
         let mut running = bundle.clone().with_mode(self.mode(&bundle.manifest));
         running.protected_paths = Some(self.protected_paths(&bundle.manifest.id));
-        running.roots = Some(Roots { plugins: self.root.clone(), snapshots: self.state.join(SNAPSHOTS_DIR) });
+        running.roots = Some(Roots { plugins: self.root.clone() });
         running
     }
 
+    /// The plugin's own data folder, shared by all its versions.
     pub fn data_dir(&self, id: &str) -> PathBuf {
         self.root.join(DATA_DIR).join(id)
     }
@@ -503,130 +650,275 @@ impl Registry {
         self.install_from(archive, origin, |_| Ok(()))
     }
 
-    /// Holds the store's install lock, so one install or uninstall runs at a time across apps, and
-    /// finishes what an interrupted install left behind: staging folders are removed, and a retired
-    /// bundle is put back when its live folder is missing or unreadable, otherwise removed.
-    fn lock_installs(&self) -> Result<File, BundleError> {
+    fn install_lock(&self, shared: bool) -> Result<File, BundleError> {
         let lock = self.root.join(INSTALL_LOCK);
-        let held = std::fs::create_dir_all(&self.root)
+        std::fs::create_dir_all(&self.root)
             .and_then(|()| File::create(&lock))
-            .and_then(|held| held.lock().map(|()| held))
-            .map_err(|e| BundleError::Io(lock, e))?;
-        let entries = std::fs::read_dir(&self.root).map_err(|e| BundleError::Io(self.root.clone(), e))?;
-        let mut paths: Vec<PathBuf> = entries.filter_map(|entry| Some(entry.ok()?.path())).filter(|path| path.is_dir()).collect();
-        paths.sort();
-        for path in paths {
-            let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-            if name.starts_with(REPLACED_DIR) {
-                self.finish_swap(&path)?;
-            } else if [UNPACKING_DIR, INSTALLING_DIR].iter().any(|prefix| name.starts_with(prefix)) {
-                std::fs::remove_dir_all(&path).map_err(|e| BundleError::Io(path, e))?;
-            }
-        }
+            .and_then(|held| (if shared { held.lock_shared() } else { held.lock() }).map(|()| held))
+            .map_err(|e| BundleError::Io(lock, e))
+    }
+
+    /// Holds the store's install lock, so one install, approval, collection or uninstall runs at a time
+    /// across apps, after deleting `.tmp/` leftovers and converting the old one-folder-per-id layout.
+    fn lock_installs(&self) -> Result<File, BundleError> {
+        let held = self.install_lock(false)?;
+        self.tidy();
         Ok(held)
     }
 
-    fn finish_swap(&self, retired: &Path) -> Result<(), BundleError> {
-        let io = |path: &Path| {
-            let path = path.to_path_buf();
-            move |e| BundleError::Io(path, e)
-        };
-        let live = Bundle::open(retired).ok().map(|bundle| self.root.join(bundle.manifest.id)).filter(|live| Bundle::open(live).is_err());
-        match live {
-            Some(live) => {
-                if live.exists() {
-                    std::fs::remove_dir_all(&live).map_err(io(&live))?;
-                }
-                std::fs::rename(retired, &live).map_err(io(&live))
+    fn entries(&self) -> Vec<(String, PathBuf)> {
+        let Ok(entries) = std::fs::read_dir(&self.root) else { return Vec::new() };
+        let mut found: Vec<(String, PathBuf)> = entries
+            .filter_map(|entry| {
+                let entry = entry.ok()?;
+                Some((entry.file_name().into_string().ok()?, entry.path()))
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    fn tidy(&self) {
+        if let Ok(entries) = std::fs::read_dir(self.root.join(TMP_DIR)) {
+            for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
+                let _ = remove_any(&path);
             }
-            None => std::fs::remove_dir_all(retired).map_err(io(retired)),
+        }
+        let _ = std::fs::remove_dir(self.root.join(TMP_DIR));
+        let mut converted = false;
+        for (name, path) in self.entries() {
+            if [UNPACKING_DIR, INSTALLING_DIR].iter().any(|prefix| name.starts_with(prefix)) {
+                let _ = remove_any(&path);
+            } else if name.starts_with(REPLACED_DIR) {
+                self.finish_swap(&path);
+                converted = true;
+            }
+        }
+        for (name, path) in self.entries() {
+            if name.starts_with(CONVERTING_DIR) {
+                self.finish_conversion(&path);
+            } else if !name.starts_with('.') && path.join(MANIFEST_FILE).is_file() {
+                self.convert(&path);
+                converted = true;
+            }
+        }
+        if converted || self.root.join(ORIGINS_DIR).exists() {
+            let _ = std::fs::remove_dir_all(self.root.join(ORIGINS_DIR));
+            for (_, state) in self.states() {
+                let _ = std::fs::remove_dir_all(state.join(SNAPSHOTS_DIR));
+            }
+        }
+    }
+
+    /// An old-layout swap interrupted after the live folder was retired: the retired folder goes back
+    /// when the live one is missing or unreadable, otherwise it is removed.
+    fn finish_swap(&self, retired: &Path) {
+        let id = Bundle::open(retired).ok().map(|bundle| bundle.manifest.id);
+        let live = id.filter(|id| !self.installed(id) && self.digests(id).is_empty()).map(|id| self.root.join(id));
+        match live.filter(|live| Bundle::open(live).is_err()) {
+            Some(live) => {
+                let _ = remove_any(&live);
+                let _ = std::fs::rename(retired, &live);
+            }
+            None => {
+                let _ = remove_any(retired);
+            }
+        }
+    }
+
+    /// Moves an old-layout bundle `<plugins>/<id>/` aside to `.convert-*`, from where
+    /// [`Registry::finish_conversion`] publishes it as `<plugins>/<id>/<digest>/`.
+    fn convert(&self, old: &Path) {
+        let Ok(bundle) = Bundle::open(old) else {
+            self.discard(old);
+            return;
+        };
+        let record = old.join(ORIGIN_FILE);
+        if !record.is_file()
+            && let Ok(text) = std::fs::read(self.legacy_origin(&bundle.manifest.id))
+        {
+            let _ = std::fs::write(&record, text);
+        }
+        let moving = self.root.join(format!("{CONVERTING_DIR}{}", unique()));
+        if std::fs::rename(old, &moving).is_ok() {
+            self.finish_conversion(&moving);
+        }
+    }
+
+    fn finish_conversion(&self, moving: &Path) {
+        let Ok((bundle, digest)) = Bundle::read(moving) else {
+            self.discard(moving);
+            return;
+        };
+        let dir = self.root.join(&bundle.manifest.id);
+        let target = dir.join(&digest);
+        let _ = remove_any(&moving.join(LEASES_DIR));
+        let published = std::fs::create_dir_all(&dir).and_then(|()| std::fs::create_dir(moving.join(LEASES_DIR)));
+        if published.is_err() {
+            return;
+        }
+        if target.exists() {
+            self.discard(moving);
+        } else if std::fs::rename(moving, &target).is_err() {
+            return;
+        }
+        if !dir.join(CURRENT_FILE).is_file() {
+            let _ = write_current(&dir, &digest);
+        }
+    }
+
+    /// Moves `path` into `.tmp/` and deletes it there, so a half-deleted folder never keeps its name.
+    fn discard(&self, path: &Path) {
+        let tmp = self.root.join(TMP_DIR);
+        let gone = tmp.join(unique());
+        if std::fs::create_dir_all(&tmp).and_then(|()| std::fs::rename(path, &gone)).is_ok() {
+            let _ = remove_any(&gone);
+        }
+        let _ = std::fs::remove_dir(&tmp);
+    }
+
+    fn lease(&self, dir: &Path) -> Result<Lease, BundleError> {
+        let held = self.install_lock(true)?;
+        let leases = dir.join(LEASES_DIR);
+        let path = leases.join(unique());
+        let io = |e| BundleError::Io(path.clone(), e);
+        if !dir.join(MANIFEST_FILE).is_file() {
+            return Err(io(std::io::ErrorKind::NotFound.into()));
+        }
+        match std::fs::create_dir(&leases) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(io(e)),
+            _ => {}
+        }
+        let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(io)?;
+        file.try_lock().map_err(|e| io(e.into()))?;
+        drop(held);
+        Ok(Lease { path, _file: file })
+    }
+
+    /// Deletes every digest folder of `id` that no app's consent names, no running app leases and the
+    /// store does not offer as current. Runs under the install lock, so no approval or lease lands
+    /// between the check and the delete.
+    fn collect(&self, id: &str) {
+        let current = self.current_digest(id);
+        let referenced: BTreeSet<String> =
+            self.all_consents().iter().filter_map(|consents| Some(consents.get(id)?.approved.as_ref()?.digest.clone())).collect();
+        for digest in self.digests(id) {
+            let folder = self.folder(id, &digest);
+            if current.as_ref() == Some(&digest) || referenced.contains(&digest) || leased(&folder) {
+                continue;
+            }
+            self.discard(&folder);
+        }
+        if current.is_none() {
+            let dir = self.root.join(id);
+            let _ = std::fs::remove_file(dir.join(format!("{CURRENT_FILE}.new")));
+            let _ = std::fs::remove_dir(&dir);
+        }
+    }
+
+    /// Collects every uninstalled id whose folders a running app leased at uninstall.
+    fn collect_removed(&self) {
+        for (name, _) in self.entries() {
+            if !name.starts_with('.') && !self.installed(&name) {
+                self.collect(&name);
+            }
         }
     }
 
     fn install_from(&mut self, source: &Path, origin: Origin, check: impl FnOnce(&Bundle) -> Result<(), String>) -> Result<Bundle, BundleError> {
-        static STAGED: AtomicU64 = AtomicU64::new(0);
+        let held = self.lock_installs()?;
+        let tmp = self.root.join(TMP_DIR);
+        let staging = tmp.join(unique());
+        let published = self.publish(source, &staging, &origin, check);
+        if published.is_err() {
+            let _ = remove_any(&staging);
+        }
+        let _ = std::fs::remove_dir(&tmp);
+        let installed = published?;
+        drop(held);
+        self.bump_generation()?;
+        Ok(installed)
+    }
+
+    /// Unpacks or copies `source` into `staging`, checks and hashes those bytes, and publishes them by one
+    /// rename to `<id>/<digest>/`, which becomes current. Bytes already installed are not published twice.
+    fn publish(
+        &self,
+        source: &Path,
+        staging: &Path,
+        origin: &Origin,
+        check: impl FnOnce(&Bundle) -> Result<(), String>,
+    ) -> Result<Bundle, BundleError> {
         let io = |path: &Path| {
             let path = path.to_path_buf();
             move |e| BundleError::Io(path, e)
         };
-        let held = self.lock_installs()?;
-        let unique = format!("{}-{}", std::process::id(), STAGED.fetch_add(1, Ordering::Relaxed));
-        let unpacking = self.root.join(format!("{UNPACKING_DIR}-{unique}"));
-        let from_file = source.is_file();
-        let unpacked = if from_file {
-            package::unpack(source, &unpacking).map_err(BundleError::from).and_then(|()| Bundle::open(&unpacking))
+        let tmp = staging.parent().unwrap_or(&self.root);
+        std::fs::create_dir_all(tmp).map_err(io(tmp))?;
+        if source.is_file() {
+            package::unpack(source, staging)?;
         } else {
-            Bundle::open(source)
-        };
-        let incoming = match unpacked.and_then(|bundle| {
-            if bundle.manifest.is_data_only() {
-                if let Some(lut) = bundle.manifest.contributes.luts.iter().map(|lut| bundle.dir.join(lut)).find(|lut| !lut.is_file()) {
-                    return Err(BundleError::MissingLut(lut));
-                }
-            } else {
-                let entry = bundle.entry_path()?;
-                if !bundle.manifest.entry_file(bundle.mode).is_some_and(|file| bundle.has_file(file)) {
-                    return Err(BundleError::MissingEntry(entry));
-                }
+            copy_dir(source, staging).map_err(io(staging))?;
+        }
+        for reserved in [LEASES_DIR, ORIGIN_FILE] {
+            let path = staging.join(reserved);
+            if path.symlink_metadata().is_ok() {
+                remove_any(&path).map_err(io(&path))?;
             }
-            self.refuse_revoked(&bundle.manifest, &origin, Severity::BlockNew).map_err(|r| BundleError::Refused(bundle.manifest.id.clone(), r))?;
-            if origin.source == Source::File && self.origin(&bundle.manifest.id).is_some_and(|o| o.source == Source::Store) {
-                return Err(BundleError::WouldReplaceStorePackage(bundle.manifest.id.clone()));
+        }
+        let (bundle, digest) = Bundle::read(staging)?;
+        let manifest = &bundle.manifest;
+        if manifest.is_data_only() {
+            if let Some(lut) = manifest.contributes.luts.iter().map(|lut| bundle.dir.join(lut)).find(|lut| !lut.is_file()) {
+                return Err(BundleError::MissingLut(lut));
             }
-            check(&bundle).map_err(BundleError::Rejected)?;
-            let digest = bundle.digest()?;
-            let reused = self.all_consents().iter().any(|consents| {
-                consents
-                    .get(&bundle.manifest.id)
-                    .and_then(|consent| consent.approved.as_ref())
-                    .is_some_and(|approved| approved.version == bundle.manifest.version && approved.digest != digest)
-            });
-            if reused {
-                return Err(BundleError::VersionReused(bundle.manifest.id.clone(), bundle.manifest.version.clone()));
-            }
-            Ok(bundle)
-        }) {
-            Ok(bundle) => bundle,
-            Err(error) => {
-                if from_file {
-                    let _ = std::fs::remove_dir_all(&unpacking);
-                }
-                return Err(error);
-            }
-        };
-        let target = self.root.join(&incoming.manifest.id);
-        let staging = self.root.join(format!("{INSTALLING_DIR}{}-{unique}", incoming.manifest.id));
-        let retired = self.root.join(format!("{REPLACED_DIR}{}-{unique}", incoming.manifest.id));
-        if from_file {
-            std::fs::rename(&unpacking, &staging).map_err(io(&staging))?;
         } else {
-            copy_dir(source, &staging).map_err(io(&staging))?;
+            let entry = bundle.entry_path()?;
+            if !manifest.entry_file(bundle.mode).is_some_and(|file| bundle.has_file(file)) {
+                return Err(BundleError::MissingEntry(entry));
+            }
+        }
+        self.refuse_revoked(manifest, origin, Severity::BlockNew).map_err(|r| BundleError::Refused(manifest.id.clone(), r))?;
+        if origin.source == Source::File && self.origin(&manifest.id).is_some_and(|o| o.source == Source::Store) {
+            return Err(BundleError::WouldReplaceStorePackage(manifest.id.clone()));
+        }
+        check(&bundle).map_err(BundleError::Rejected)?;
+        let reused = self.all_consents().iter().any(|consents| {
+            consents
+                .get(&manifest.id)
+                .and_then(|consent| consent.approved.as_ref())
+                .is_some_and(|approved| approved.version == manifest.version && approved.digest != digest)
+        });
+        if reused {
+            return Err(BundleError::VersionReused(manifest.id.clone(), manifest.version.clone()));
         }
         let record = staging.join(ORIGIN_FILE);
-        if let Err(error) = write_origin(&record, &origin) {
-            let _ = std::fs::remove_dir_all(&staging);
-            return Err(BundleError::Io(record, error));
-        }
-        let replaces = target.exists();
-        if replaces && let Err(error) = std::fs::rename(&target, &retired) {
-            let _ = std::fs::remove_dir_all(&staging);
-            return Err(BundleError::Io(target, error));
-        }
-        if let Err(error) = std::fs::rename(&staging, &target) {
-            if replaces {
-                std::fs::rename(&retired, &target).map_err(io(&target))?;
+        std::fs::write(&record, serde_json::to_vec(origin).unwrap_or_default()).map_err(io(&record))?;
+        std::fs::create_dir(staging.join(LEASES_DIR)).map_err(io(staging))?;
+        let dir = self.root.join(&manifest.id);
+        let target = dir.join(&digest);
+        std::fs::create_dir_all(&dir).map_err(io(&dir))?;
+        if target.exists() {
+            let whole = Bundle::read(&target).is_ok_and(|(_, found)| found == digest);
+            if whole {
+                remove_any(staging).map_err(io(staging))?;
+            } else if leased(&target) {
+                return Err(BundleError::Refused(
+                    manifest.id.clone(),
+                    Refusal::Changed(format!("a running app still uses the damaged copy {digest:.12}")),
+                ));
+            } else {
+                self.discard(&target);
             }
-            let _ = std::fs::remove_dir_all(&staging);
-            return Err(BundleError::Io(target, error));
         }
-        let _ = std::fs::remove_file(self.legacy_origin(&incoming.manifest.id));
-        if replaces {
-            std::fs::remove_dir_all(&retired).map_err(io(&retired))?;
+        if staging.exists() {
+            std::fs::rename(staging, &target).map_err(io(&target))?;
         }
-        let installed = Bundle::open(&target);
-        drop(held);
-        self.bump_generation()?;
-        installed
+        write_current(&dir, &digest).map_err(io(&dir))?;
+        let _ = std::fs::remove_file(self.legacy_origin(&manifest.id));
+        self.collect(&manifest.id);
+        self.collect_removed();
+        Bundle::open(&target)
     }
 
     /// The app ids that keep consents in this suite store, sorted. Empty for a single-app folder.
@@ -638,23 +930,41 @@ impl Registry {
         ids
     }
 
-    fn all_consents(&self) -> Vec<BTreeMap<String, Consent>> {
-        let Some(apps) = &self.apps else { return vec![read_state(&self.state)] };
-        let Ok(entries) = std::fs::read_dir(apps) else { return Vec::new() };
-        entries.filter_map(|e| Some(read_state(&e.ok()?.path()))).collect()
+    /// Every app's state folder, with its app id (empty for a single-app folder).
+    fn states(&self) -> Vec<(String, PathBuf)> {
+        match &self.apps {
+            Some(apps) => self.app_ids().into_iter().map(|app| (app.clone(), apps.join(app))).filter(|(_, dir)| dir.is_dir()).collect(),
+            None => vec![(String::new(), self.state.clone())],
+        }
     }
 
+    fn all_consents(&self) -> Vec<Consents> {
+        self.states().iter().map(|(_, dir)| read_state(dir)).collect()
+    }
+
+    /// Removes `id`: clears every app's consent for it, then deletes each of its digest folders that no
+    /// running app still leases. A leased folder stays until a later collection, invisible to every app.
     pub fn uninstall(&mut self, id: &str) -> Result<(), BundleError> {
         let held = self.lock_installs()?;
-        let target = self.installed_dir(id)?;
-        self.update(|consents| Ok(consents.remove(id)))?;
+        if !self.installed(id) && self.digests(id).is_empty() {
+            return Err(BundleError::NotInstalled(id.to_string()));
+        }
+        for (_, state) in self.states() {
+            edit_state(&state, |consents| Ok((consents.remove(id).is_some(), ())))?;
+        }
+        self.consents = read_state(&self.state);
+        let current = self.root.join(id).join(CURRENT_FILE);
+        match std::fs::remove_file(&current) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(BundleError::Io(current, e)),
+            _ => {}
+        }
         let _ = std::fs::remove_file(self.legacy_origin(id));
-        std::fs::remove_dir_all(&target).map_err(|e| BundleError::Io(target, e))?;
+        self.collect_removed();
         drop(held);
         self.bump_generation()
     }
 
-    /// Enables `bundle` in this app with exactly the permissions it asks for, bound to its files.
+    /// Enables `bundle` in this app with exactly the permissions it asks for, bound to its digest folder.
     pub fn approve(&mut self, bundle: &Bundle) -> Result<(), BundleError> {
         self.approve_expecting(bundle, None)
     }
@@ -665,8 +975,20 @@ impl Registry {
         self.approve_expecting(bundle, Some(expected))
     }
 
+    /// Reads a digest folder of this registry, refused unless its files hash to the name it was published under.
+    fn verified(&self, dir: &Path) -> Result<(Bundle, String), BundleError> {
+        let (bundle, digest) = Bundle::read(dir)?;
+        if dir != self.folder(&bundle.manifest.id, &digest) {
+            let found = dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            let why = format!("installed as {found:.12}, found {digest:.12}");
+            return Err(BundleError::Refused(bundle.manifest.id, Refusal::Changed(why)));
+        }
+        Ok((bundle, digest))
+    }
+
     fn approve_expecting(&mut self, shown: &Bundle, expected: Option<&str>) -> Result<(), BundleError> {
-        let (bundle, digest) = Bundle::read(&shown.dir)?;
+        let held = self.lock_installs()?;
+        let (bundle, digest) = self.verified(&shown.dir)?;
         let manifest = &bundle.manifest;
         if let Some(expected) = expected.filter(|expected| *expected != digest) {
             let why = format!("shown {expected:.12}, found {digest:.12}");
@@ -676,16 +998,68 @@ impl Registry {
             let why = format!("its plugin.json changed, found {digest:.12}");
             return Err(BundleError::Refused(manifest.id.clone(), Refusal::Changed(why)));
         }
-        let origin = self.origin(&manifest.id).unwrap_or_else(Origin::file);
+        let origin = origin_in(&bundle.dir).unwrap_or_else(Origin::file);
         self.refuse_revoked(manifest, &origin, Severity::BlockNew).map_err(|r| BundleError::Refused(manifest.id.clone(), r))?;
         let approved = Some(Approved { version: manifest.version.clone(), digest });
         self.update(|consents| {
             let chosen = consents.get(&manifest.id).and_then(|consent| consent.unsandboxed.clone()).filter(|version| version == &manifest.version);
-            let unsandboxed = if manifest.has_wasm() || manifest.is_data_only() { chosen } else { Some(manifest.version.clone()) };
+            let unsandboxed = if needs_native(manifest) { Some(manifest.version.clone()) } else { chosen };
             let consent = Consent { enabled: true, granted: manifest.permissions.clone(), unsandboxed, approved, quarantined: None };
             consents.insert(manifest.id.clone(), consent);
             Ok(())
-        })
+        })?;
+        self.collect(&manifest.id);
+        drop(held);
+        Ok(())
+    }
+
+    /// Moves every app whose enabled consent covers the current version of `id` onto it, checked against
+    /// that version's own files under the install lock and each app's state lock. Apps it does not cover
+    /// keep the version they approved; for them it is [`Registry::pending`]. Returns the apps that moved.
+    pub fn rebind(&mut self, id: &str) -> Result<Vec<String>, BundleError> {
+        let held = self.lock_installs()?;
+        let digest = self.current_digest(id).ok_or_else(|| BundleError::NotInstalled(id.to_string()))?;
+        let (bundle, digest) = self.verified(&self.folder(id, &digest))?;
+        let manifest = &bundle.manifest;
+        let origin = origin_in(&bundle.dir).unwrap_or_else(Origin::file);
+        self.refuse_revoked(manifest, &origin, Severity::BlockNew).map_err(|r| BundleError::Refused(id.to_string(), r))?;
+        let mut moved = Vec::new();
+        for (app, state) in self.states() {
+            let (_, changed) = edit_state(&state, |consents| {
+                let Some(consent) = consents.get_mut(id) else { return Ok((false, false)) };
+                let on = consent.approved.as_ref().is_some_and(|approved| approved.digest != digest);
+                if !on || !consent.enabled || consent.quarantined.is_some() || !consent.covers(manifest) {
+                    return Ok((false, false));
+                }
+                let full = needs_native(manifest) || (consent.unsandboxed.is_some() && manifest.can_choose_unsandboxed());
+                consent.unsandboxed = full.then(|| manifest.version.clone());
+                consent.approved = Some(Approved { version: manifest.version.clone(), digest: digest.clone() });
+                Ok((true, true))
+            })?;
+            if changed {
+                moved.push(app);
+            }
+        }
+        self.consents = read_state(&self.state);
+        self.collect(id);
+        drop(held);
+        if !moved.is_empty() {
+            self.bump_generation()?;
+        }
+        Ok(moved)
+    }
+
+    /// Makes the installed version with `digest` the current one of `id` (a rollback), then collects.
+    pub fn make_current(&mut self, id: &str, digest: &str) -> Result<Bundle, BundleError> {
+        let held = self.lock_installs()?;
+        let dir = self.version(id, digest)?.dir;
+        let (bundle, found) = self.verified(&dir)?;
+        let folder = self.root.join(id);
+        write_current(&folder, &found).map_err(|e| BundleError::Io(folder, e))?;
+        self.collect(id);
+        drop(held);
+        self.bump_generation()?;
+        Ok(bundle)
     }
 
     pub fn set_unsandboxed(&mut self, manifest: &Manifest, unsandboxed: bool) -> Result<(), BundleError> {
@@ -695,14 +1069,25 @@ impl Registry {
         if !manifest.has_wasm() {
             return Ok(());
         }
+        let root = self.root.clone();
         self.update(|consents| {
-            consents.entry(manifest.id.clone()).or_default().unsandboxed = unsandboxed.then(|| manifest.version.clone());
+            let consent = consents.entry(manifest.id.clone()).or_default();
+            if let Some(approved) = &consent.approved {
+                let folder = root.join(&manifest.id).join(&approved.digest);
+                if Bundle::open(&folder).ok().map(|bundle| bundle.manifest).as_ref() != Some(manifest) {
+                    let why = format!("the approved version is {} {:.12}", approved.version, approved.digest);
+                    return Err(BundleError::Refused(manifest.id.clone(), Refusal::Changed(why)));
+                }
+            }
+            consent.unsandboxed = unsandboxed.then(|| manifest.version.clone());
             Ok(())
         })
     }
 
     pub fn disable(&mut self, id: &str) -> Result<(), BundleError> {
-        self.installed_dir(id)?;
+        if !self.installed(id) && self.digests(id).is_empty() {
+            return Err(BundleError::NotInstalled(id.to_string()));
+        }
         self.update(|consents| {
             consents.entry(id.to_string()).or_default().enabled = false;
             Ok(())
@@ -752,42 +1137,74 @@ impl Registry {
         std::fs::remove_file(&path).map_err(|e| BundleError::Io(path, e))
     }
 
-    fn installed_dir(&self, id: &str) -> Result<PathBuf, BundleError> {
-        self.bundles()
-            .into_iter()
-            .flatten()
-            .find(|bundle| bundle.manifest.id == id)
-            .map(|bundle| bundle.dir)
-            .ok_or_else(|| BundleError::NotInstalled(id.to_string()))
-    }
-
-    fn update<T>(&mut self, change: impl FnOnce(&mut BTreeMap<String, Consent>) -> Result<T, BundleError>) -> Result<T, BundleError> {
-        let file = self.state.join(STATE_FILE);
-        let lock = self.state.join(STATE_LOCK);
-        let held = std::fs::create_dir_all(&self.state)
-            .and_then(|()| File::create(&lock))
-            .and_then(|held| held.lock().map(|()| held))
-            .map_err(|e| BundleError::Io(lock, e))?;
-        let mut consents = read_state(&self.state);
-        let changed = change(&mut consents)?;
-        let staging = self.state.join(format!("{STATE_FILE}.new"));
-        let text = serde_json::to_string_pretty(&consents).unwrap_or_default();
-        std::fs::write(&staging, text).and_then(|()| std::fs::rename(&staging, &file)).map_err(|e| BundleError::Io(file, e))?;
-        drop(held);
+    fn update<T>(&mut self, change: impl FnOnce(&mut Consents) -> Result<T, BundleError>) -> Result<T, BundleError> {
+        let (consents, changed) = edit_state(&self.state, |consents| change(consents).map(|changed| (true, changed)))?;
         self.consents = consents;
         self.bump_generation()?;
         Ok(changed)
     }
 }
 
-fn write_origin(path: &Path, origin: &Origin) -> std::io::Result<()> {
-    if path.is_dir() {
-        std::fs::remove_dir_all(path)?;
+/// Changes one app's consents under its state lock; the file is rewritten only when `change` says so.
+fn edit_state<T>(dir: &Path, change: impl FnOnce(&mut Consents) -> Result<(bool, T), BundleError>) -> Result<(Consents, T), BundleError> {
+    let file = dir.join(STATE_FILE);
+    let lock = dir.join(STATE_LOCK);
+    let held = std::fs::create_dir_all(dir)
+        .and_then(|()| File::create(&lock))
+        .and_then(|held| held.lock().map(|()| held))
+        .map_err(|e| BundleError::Io(lock, e))?;
+    let mut consents = read_state(dir);
+    let (write, changed) = change(&mut consents)?;
+    if write {
+        let staging = dir.join(format!("{STATE_FILE}.new"));
+        let text = serde_json::to_string_pretty(&consents).unwrap_or_default();
+        std::fs::write(&staging, text).and_then(|()| std::fs::rename(&staging, &file)).map_err(|e| BundleError::Io(file, e))?;
     }
-    std::fs::write(path, serde_json::to_vec(origin).unwrap_or_default())
+    drop(held);
+    Ok((consents, changed))
 }
 
-fn read_state(root: &Path) -> BTreeMap<String, Consent> {
+fn is_digest(name: &str) -> bool {
+    name.len() == DIGEST_LEN && name.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn unique() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.subsec_nanos()).unwrap_or(0);
+    format!("{}-{}-{nanos}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+fn origin_in(dir: &Path) -> Option<Origin> {
+    serde_json::from_str(&std::fs::read_to_string(dir.join(ORIGIN_FILE)).ok()?).ok()
+}
+
+fn write_current(dir: &Path, digest: &str) -> std::io::Result<()> {
+    let staging = dir.join(format!("{CURRENT_FILE}.new"));
+    std::fs::write(&staging, digest).and_then(|()| std::fs::rename(&staging, dir.join(CURRENT_FILE)))
+}
+
+/// Whether a running app holds a lease on this digest folder. Lease files whose holder is gone are removed.
+fn leased(folder: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(folder.join(LEASES_DIR)) else { return false };
+    let mut held = false;
+    for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
+        let Ok(file) = File::open(&path) else { continue };
+        match file.try_lock() {
+            Ok(()) => {
+                drop(file);
+                let _ = std::fs::remove_file(&path);
+            }
+            Err(_) => held = true,
+        }
+    }
+    held
+}
+
+fn remove_any(path: &Path) -> std::io::Result<()> {
+    if path.symlink_metadata()?.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) }
+}
+
+fn read_state(root: &Path) -> Consents {
     std::fs::read_to_string(root.join(STATE_FILE)).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
 }
 
@@ -815,7 +1232,7 @@ fn list_files(dir: &Path, prefix: &str, files: &mut Vec<String>) -> std::io::Res
         let entry = entry?;
         let kind = entry.file_type()?;
         let relative = format!("{prefix}{}", entry.file_name().to_string_lossy());
-        if relative == ORIGIN_FILE {
+        if relative == ORIGIN_FILE || relative == LEASES_DIR {
             continue;
         }
         if kind.is_dir() {
@@ -825,13 +1242,6 @@ fn list_files(dir: &Path, prefix: &str, files: &mut Vec<String>) -> std::io::Res
         }
     }
     Ok(())
-}
-
-fn private_dir(path: &Path) -> std::io::Result<()> {
-    let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(path)
 }
 
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
