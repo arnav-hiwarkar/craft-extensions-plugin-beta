@@ -66,9 +66,9 @@ pub(crate) struct WasmModule {
 }
 
 impl WasmModule {
-    pub fn load(name: &str, cache: &Path, read: impl FnOnce() -> Result<Vec<u8>, PluginError>) -> Result<WasmModule, PluginError> {
+    pub fn load(name: &str, cache: &Path, read: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<WasmModule, PluginError> {
         let engine = engine()?;
-        let module = wasm_cache::load(engine, name, cache, || read().map_err(|error| error.to_string())).map_err(PluginError::Load)?;
+        let module = wasm_cache::load(engine, name, cache, read).map_err(PluginError::Load)?;
         let mut linker = Linker::new(engine);
         linker.func_wrap("craft", "host_call", host_call).map_err(load_error)?;
         Ok(WasmModule { module, linker })
