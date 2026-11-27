@@ -473,6 +473,15 @@ impl Registry {
         Bundle::open(&target)
     }
 
+    /// The app ids that keep consents in this suite store, sorted. Empty for a single-app folder.
+    pub fn app_ids(&self) -> Vec<String> {
+        let Some(apps) = &self.apps else { return Vec::new() };
+        let Ok(entries) = std::fs::read_dir(apps) else { return Vec::new() };
+        let mut ids: Vec<String> = entries.filter_map(|e| e.ok()?.file_name().into_string().ok()).collect();
+        ids.sort();
+        ids
+    }
+
     fn all_consents(&self) -> Vec<BTreeMap<String, Consent>> {
         let Some(apps) = &self.apps else { return vec![read_state(&self.state)] };
         let Ok(entries) = std::fs::read_dir(apps) else { return Vec::new() };
