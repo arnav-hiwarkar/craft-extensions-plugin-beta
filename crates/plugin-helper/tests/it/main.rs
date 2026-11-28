@@ -32,17 +32,23 @@ fn with_helper(case: &str, run: impl FnOnce()) {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
-fn native_probe() -> PathBuf {
+fn native_probe(into: &Path) -> String {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/native-probe");
     let target = fixture.join("target");
+    std::fs::create_dir_all(&target).unwrap();
+    let lock = std::fs::File::create(target.join("probe-build.lock")).unwrap();
+    lock.lock().unwrap();
     let success = Command::new(env!("CARGO"))
         .args(["build", "-p", "native-probe", "--quiet", "--manifest-path"])
         .arg(fixture.join("Cargo.toml"))
         .env("CARGO_TARGET_DIR", &target)
+        .env("RUSTC", Path::new(env!("CARGO")).with_file_name("rustc"))
         .status()
         .unwrap();
     assert!(success.success());
-    target.join("debug").join(format!("{}native_probe{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX))
+    let name = format!("{}native_probe{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
+    std::fs::copy(target.join("debug").join(&name), into.join(&name)).unwrap();
+    name
 }
 
 struct Probe {
@@ -53,12 +59,10 @@ struct Probe {
 
 impl Probe {
     fn start(work: Duration) -> Self {
-        let source = native_probe();
         let root = tempfile::tempdir().unwrap();
         let bundle = root.path().join("bundle");
         std::fs::create_dir(&bundle).unwrap();
-        let name = source.file_name().unwrap().to_str().unwrap();
-        std::fs::copy(&source, bundle.join(name)).unwrap();
+        let name = native_probe(&bundle);
         let manifest = json!({
             "id": "test.native-helper", "name": "Native probe", "version": "1.0.0",
             "entry": {"native": {native_target(): name}}, "permissions": ["files.write"]
