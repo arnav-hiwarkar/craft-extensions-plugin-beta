@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::gradient::Gradient;
 use crate::kernels::{BlendMode, BlurShape, Dab, Encoding, Filter, HostKernel, Measure, Negatives, Taps};
+pub use crate::mask::MaskPath;
 use crate::viewer::{ToolEvent, ToolSpec};
 
 pub const ABI: u32 = 1;
@@ -1589,6 +1590,7 @@ pub enum HostCall {
     Layer { param: String, time: Option<f64> },
     Source { time: f64 },
     Masks,
+    MaskCoverage { mask: Option<u32>, rows: Option<[u32; 2]>, size: Option<[u32; 2]> },
     Scene,
     ReadFile { root: Root, path: String, error_kind: Option<bool> },
     WriteFile { root: Root, path: String },
@@ -1719,14 +1721,6 @@ pub enum Root {
 pub struct ImageDesc {
     pub width: u32,
     pub height: u32,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-pub struct MaskPath {
-    pub name: String,
-    pub points: Vec<[f64; 2]>,
-    pub closed: bool,
-    pub inverted: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]

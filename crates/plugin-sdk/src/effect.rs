@@ -223,6 +223,12 @@ impl Cx {
         host::call(&HostCall::Masks, &[]).map(|(masks, _)| masks).unwrap_or_default()
     }
 
+    pub fn mask_coverage(&self, mask: Option<u32>) -> Result<Option<crate::Plane>> {
+        let call = HostCall::MaskCoverage { mask, rows: self.1.rows, size: self.1.size };
+        let (desc, bulk) = host::call::<Option<crate::PlaneDesc>>(&call, &[])?;
+        Ok(desc.map(|desc| crate::Plane::of(desc, bulk.bytes())))
+    }
+
     pub fn aux(&self, channels: &[Channel]) -> Result<Option<Aux>> {
         let (desc, bulk) = host::call::<Option<AuxDesc>>(&HostCall::Aux { channels: channels.to_vec(), rows: self.1.rows, size: self.1.size }, &[])?;
         Ok(desc.map(|desc| Aux::of(desc, bulk.bytes())))
