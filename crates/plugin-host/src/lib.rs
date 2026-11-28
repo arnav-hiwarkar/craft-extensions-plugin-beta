@@ -9,6 +9,7 @@ pub mod kernels;
 #[cfg(not(target_family = "wasm"))]
 pub mod lifecycle;
 mod locale;
+mod mask;
 mod measure;
 mod panel;
 mod plugin;
@@ -38,6 +39,7 @@ pub use host::{Access, AuxPlanes, Host, MAX_FRAME_SCALE, Origin, Pixels, Samples
 pub use images::{MAX_IMAGE_SIDE, PluginImage};
 pub use journal::{LogLine, LogPage};
 pub use locale::set_locale;
+pub use mask::{Coverage, combine as combine_masks};
 pub use measure::Counters;
 pub use panel::{MAX_BACKLOG, Retained};
 #[doc(hidden)]

@@ -1059,6 +1059,33 @@ impl Effect for SceneLater {
     }
 }
 
+struct MaskCover;
+
+impl Effect for MaskCover {
+    fn spec(&self) -> EffectSpec {
+        EffectSpec::new("mask-cover", "Mask Cover", "Probe").param(Param::mask("path", "Path"))
+    }
+
+    fn layout(&self, _cx: &Cx) -> Layout {
+        Layout::pointwise()
+    }
+
+    fn render(&self, cx: &Cx, frame: &mut Frame) -> Result<()> {
+        let chosen = cx.f("path") as u32;
+        let cover = cx.mask_coverage(chosen.checked_sub(1))?;
+        let x0 = frame.origin[0];
+        for (y, row) in frame.rows_mut() {
+            for (x, pixel) in row.iter_mut().enumerate() {
+                *pixel = match &cover {
+                    None => [-1.0, 0.0, 0.0, 1.0],
+                    Some(plane) => [plane.at(x0 + x, y).unwrap_or(-1.0), plane.first_row as f32, plane.height as f32, 1.0],
+                };
+            }
+        }
+        Ok(())
+    }
+}
+
 struct AuxDepth;
 
 impl Effect for AuxDepth {
@@ -1479,6 +1506,7 @@ fn make() -> Plugin {
         .effect(Switches)
         .effect(Lookout::default())
         .effect(AuxDepth)
+        .effect(MaskCover)
         .effect(AuxUndeclared)
         .tool("stamp", "Stamp", Stamp::default())
         .options("stamp-options")

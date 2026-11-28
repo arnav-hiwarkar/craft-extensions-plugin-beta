@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use craft_plugin::{Channel, Overlay, PanelPlace, Place, Shape, ToolEventKind, UiEventKind, Value};
+use craft_plugin::{Channel, MaskMode, MaskPath, Overlay, PanelPlace, Place, Shape, ToolEventKind, UiEventKind, Value};
 use craft_plugin_host::AuxPlanes;
 use craft_plugin_host::testing::{Pattern, Picture, RENDER_LAYER, TestPlugin, check_frame, json, pointer, updating_frames};
 
@@ -222,6 +222,18 @@ fn an_effect_reads_the_depth_and_normals_given_with_its_layer_and_nothing_on_a_p
     assert_eq!([read.at(0, 70), read.at(1, 200)], [[70.0 / 1000.0, 0.0, 0.0, 1.0], [200.0 / 1000.0, 1.0, 0.0, 1.0]]);
     let plain = plugin.render("aux-depth").size(3, 2).float().run().unwrap();
     assert_eq!(plain.at(1, 1), [0.0, 0.0, 1.0, 1.0]);
+}
+
+#[test]
+fn the_test_host_gives_coverage_of_the_masks_it_was_given() {
+    let (_bundle, plugin) = probe();
+    let square = MaskPath::polyline("m", &[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]], true);
+    let cut = MaskPath { mode: MaskMode::Subtract, ..MaskPath::polyline("cut", &[[2.0, 2.0], [4.0, 2.0], [4.0, 4.0], [2.0, 4.0]], true) };
+    let render = plugin.render("mask-cover").size(8, 8).float().mask_path(square).mask_path(cut);
+    let all = render.clone().run().unwrap();
+    assert!(all.at(1, 1)[0] > all.at(3, 3)[0] && all.at(3, 3)[0] == all.at(6, 6)[0], "the cut corner is as bare as outside");
+    let second = render.set("path", 2.0).run().unwrap();
+    assert!(second.at(3, 3)[0] > second.at(1, 1)[0], "the second mask alone");
 }
 
 #[test]

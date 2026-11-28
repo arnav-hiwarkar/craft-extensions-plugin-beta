@@ -43,6 +43,7 @@ fn access(call: &HostCall, host: &dyn Host, plugin: &Identity, origin: Origin) -
         | HostCall::Layer { .. }
         | HostCall::Source { .. }
         | HostCall::Masks
+        | HostCall::MaskCoverage { .. }
         | HostCall::Aux { .. }
         | HostCall::Scene
         | HostCall::SceneAt { .. }

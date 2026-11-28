@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use craft_plugin::{AudioDesc, AuxDesc, Channel, FileError, HostCall, ImageDesc, LogLevel, MAX_DATA_VALUE, Outcome, Permission, Pixel, Root, Words};
+use craft_plugin::{MAX_AUX_BYTES, PlaneDesc};
 use same_file::Handle;
 use serde_json::{Value, json};
 
@@ -263,6 +264,22 @@ fn aux_reply(found: crate::AuxPlanes, asked: &[Channel], first_row: u32) -> Resu
     Ok((json!(AuxDesc { width: found.width, height: found.height, first_row, channels }), Bulk::Floats(floats)))
 }
 
+fn coverage_reply(found: crate::Coverage, first_row: u32) -> Result<(Value, Bulk), String> {
+    let pixels = (found.width as usize).checked_mul(found.height as usize);
+    if pixels.and_then(|pixels| pixels.checked_mul(4)).is_none_or(|bytes| bytes > MAX_AUX_BYTES) {
+        return Err(format!(
+            "mask coverage for {} rows of {} pixels is over the {} MiB a read may take; read it in render, where each band reads only its own rows",
+            found.height,
+            found.width,
+            MAX_AUX_BYTES >> 20
+        ));
+    }
+    if pixels != Some(found.values.len()) {
+        return Err(format!("the app sent {} coverage values for a {}x{} plane", found.values.len(), found.width, found.height));
+    }
+    Ok((json!(PlaneDesc { width: found.width, height: found.height, first_row }), Bulk::Floats(found.values)))
+}
+
 fn reply(answered: Result<(Value, Bulk), String>) -> (Vec<u8>, Bulk) {
     let (outcome, bulk) = match answered {
         Ok((value, bulk)) => (Outcome::Ok(value), bulk),
@@ -293,6 +310,10 @@ fn answer(cx: &mut HostCx, call: HostCall, bulk: &[u8]) -> Result<(Value, Bulk),
         HostCall::Layer { param, time } => image(cx.host.layer(&param, time)),
         HostCall::Source { time } => image(cx.host.source(time)),
         HostCall::Masks => plain(json!(cx.host.masks())),
+        HostCall::MaskCoverage { mask, rows, size } => {
+            let first_row = rows.map_or(0, |[first, _]| first);
+            cx.host.mask_coverage(mask, rows, size)?.map_or(Ok((Value::Null, Bulk::None)), |found| coverage_reply(found, first_row))
+        }
         HostCall::Aux { channels, rows, size } => {
             let channels = Channel::unique(&channels);
             let first_row = rows.map_or(0, |[first, _]| first);
