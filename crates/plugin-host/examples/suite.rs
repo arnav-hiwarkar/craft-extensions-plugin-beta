@@ -30,11 +30,12 @@ struct Case {
     threads: usize,
     params: &'static [(&'static str, f64)],
     run: Run,
+    native: bool,
 }
 
 const CASES: &[Case] = &[
-    Case { name: "pointwise-1080p", effect: "invert", size: [1920, 1080], threads: 1, params: &[("amount", 1.0)], run: Run::Frame },
-    Case { name: "neighbourhood-bands-1080p", effect: "shift-down", size: [1920, 1080], threads: 4, params: &[], run: Run::Frame },
+    Case { name: "pointwise-1080p", effect: "invert", size: [1920, 1080], threads: 1, params: &[("amount", 1.0)], run: Run::Frame, native: false },
+    Case { name: "neighbourhood-bands-1080p", effect: "shift-down", size: [1920, 1080], threads: 4, params: &[], run: Run::Frame, native: false },
     Case {
         name: "host-blur-1080p",
         effect: "host-kernels",
@@ -42,6 +43,7 @@ const CASES: &[Case] = &[
         threads: 1,
         params: &[("kernel", 0.0), ("mode", 0.0)],
         run: Run::Frame,
+        native: false,
     },
     Case {
         name: "fused-plan-1080p",
@@ -50,6 +52,7 @@ const CASES: &[Case] = &[
         threads: 1,
         params: &[("kernel", 14.0), ("mode", 0.0)],
         run: Run::Lowered,
+        native: false,
     },
     Case {
         name: "sparse-generator-4k",
@@ -58,32 +61,102 @@ const CASES: &[Case] = &[
         threads: 1,
         params: &[("whole", 0.0), ("drawn", 1.0), ("fails", 0.0)],
         run: Run::Frame,
+        native: false,
     },
-    Case { name: "host-calls-1000", effect: "host-calls", size: [8, 8], threads: 1, params: &[("calls", 1000.0)], run: Run::Frame },
-    Case { name: "instantiate-cold", effect: "invert", size: [64, 64], threads: 1, params: &[("amount", 1.0)], run: Run::Cold },
-    Case { name: "instantiate-warm", effect: "invert", size: [64, 64], threads: 1, params: &[("amount", 1.0)], run: Run::Warm },
+    Case { name: "host-calls-1000", effect: "host-calls", size: [8, 8], threads: 1, params: &[("calls", 1000.0)], run: Run::Frame, native: false },
+    Case { name: "instantiate-cold", effect: "invert", size: [64, 64], threads: 1, params: &[("amount", 1.0)], run: Run::Cold, native: false },
+    Case { name: "instantiate-warm", effect: "invert", size: [64, 64], threads: 1, params: &[("amount", 1.0)], run: Run::Warm, native: false },
+    Case { name: "plan-passes-1080p", effect: "plan-soften", size: [1920, 1080], threads: 4, params: &[], run: Run::Frame, native: false },
+    Case {
+        name: "native-pointwise-1080p",
+        effect: "invert",
+        size: [1920, 1080],
+        threads: 1,
+        params: &[("amount", 1.0)],
+        run: Run::Frame,
+        native: true,
+    },
+    Case {
+        name: "native-neighbourhood-bands-1080p",
+        effect: "shift-down",
+        size: [1920, 1080],
+        threads: 4,
+        params: &[],
+        run: Run::Frame,
+        native: true,
+    },
+    Case { name: "native-plan-passes-1080p", effect: "plan-soften", size: [1920, 1080], threads: 4, params: &[], run: Run::Frame, native: true },
+    Case {
+        name: "native-host-calls-1000",
+        effect: "host-calls",
+        size: [8, 8],
+        threads: 1,
+        params: &[("calls", 1000.0)],
+        run: Run::Frame,
+        native: true,
+    },
 ];
 
 const TIMED_ROUNDS: usize = 5;
 
 fn probe_wasm() -> PathBuf {
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "--release", "--quiet", "--target", "wasm32-unknown-unknown", "--manifest-path"])
-        .arg(probe_dir().join("Cargo.toml"))
-        .env("CARGO_TARGET_DIR", probe_dir().join("target"))
-        .status()
-        .expect("cargo runs");
-    assert!(status.success(), "the probe plugin builds");
+    let manifest = probe_dir().join("Cargo.toml");
+    cargo_build(&["--target", "wasm32-unknown-unknown", "--manifest-path", manifest.to_str().unwrap()], &probe_dir().join("target"));
     probe_dir().join("target/wasm32-unknown-unknown/release/probe.wasm")
 }
 
-fn bundle(scratch: &Path, wasm: &Path) -> PathBuf {
-    let dir = scratch.join("probe");
+fn cargo_build(args: &[&str], target: &Path) {
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "--release", "--quiet"])
+        .args(args)
+        .env("CARGO_TARGET_DIR", target)
+        .env("RUSTC", Path::new(env!("CARGO")).with_file_name("rustc"))
+        .status()
+        .expect("cargo runs");
+    assert!(status.success(), "cargo build {args:?} succeeds");
+}
+
+fn probe_native() -> PathBuf {
+    let manifest = probe_dir().join("Cargo.toml");
+    cargo_build(&["--manifest-path", manifest.to_str().unwrap()], &probe_dir().join("target"));
+    probe_dir().join("target/release").join(format!("{}probe{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX))
+}
+
+fn place_helper() {
+    let here = std::env::current_exe().unwrap();
+    let target = here.parent().and_then(Path::parent).and_then(Path::parent).expect("the suite runs from <target>/release/examples");
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml");
+    cargo_build(&["--locked", "-p", "craft-plugin-helper", "--bin", "craft-plugin-helper", "--manifest-path", workspace.to_str().unwrap()], target);
+    std::fs::copy(target.join("release/craft-plugin-helper"), here.with_file_name("craft-plugin-helper")).unwrap();
+}
+
+fn bundle(scratch: &Path, name: &str, library: &Path, entry: serde_json::Value) -> PathBuf {
+    let dir = scratch.join(name);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::copy(wasm, dir.join("probe.wasm")).unwrap();
-    let manifest = json!({"id": "bench.probe", "name": "Probe", "version": "1.0.0", "entry": {"wasm": "probe.wasm"}});
+    std::fs::copy(library, dir.join(library.file_name().unwrap())).unwrap();
+    let manifest = json!({"id": "bench.probe", "name": "Probe", "version": "1.0.0", "entry": entry});
     std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
     dir
+}
+
+struct Bundles {
+    wasm: PathBuf,
+    native: PathBuf,
+}
+
+impl Bundles {
+    fn build(scratch: &Path) -> Self {
+        let wasm = bundle(scratch, "probe", &probe_wasm(), json!({"wasm": "probe.wasm"}));
+        place_helper();
+        let library = probe_native();
+        let name = library.file_name().unwrap().to_str().unwrap().to_string();
+        let native = bundle(scratch, "probe-native", &library, json!({"native": {craft_plugin::native_target(): name}}));
+        Self { wasm, native }
+    }
+
+    fn of(&self, case: &Case) -> &Path {
+        if case.native { &self.native } else { &self.wasm }
+    }
 }
 
 fn load(bundle: &Path, data: &Path) -> Plugin {
@@ -161,11 +234,12 @@ struct Measured {
     ms: f64,
 }
 
-fn measure(case: &Case, bundle: &Path, scratch: &Path) -> Measured {
+fn measure(case: &Case, bundles: &Bundles, scratch: &Path) -> Measured {
+    let bundle = bundles.of(case);
     let pool = rayon::ThreadPoolBuilder::new().num_threads(case.threads).build().unwrap();
     pool.install(|| match case.run {
         Run::Frame | Run::Lowered => {
-            let plugin = load(bundle, &scratch.join("shared/data"));
+            let plugin = load(bundle, &scratch.join(if case.native { "native/data" } else { "shared/data" }));
             frame(&plugin, case);
             Counters::reset();
             let pixels = digest(&frame(&plugin, case));
@@ -250,6 +324,16 @@ fn check(baseline: &serde_json::Value, measured: &[(&Case, Measured)]) -> Vec<St
         let want: Counters = serde_json::from_value(entry.get("counters").cloned().unwrap_or_default()).unwrap_or_default();
         failures.extend(risen(case, &want, &got.counters));
     }
+    for (case, got) in measured.iter().filter(|(case, _)| case.native) {
+        let twin = case.name.trim_start_matches("native-");
+        match measured.iter().find(|(other, _)| other.name == twin) {
+            Some((_, wasm)) if wasm.pixels != got.pixels => {
+                failures.push(format!("{}: pixels {} differ from {twin}'s {}", case.name, got.pixels, wasm.pixels))
+            }
+            Some(_) => {}
+            None => failures.push(format!("{}: no sandboxed case {twin} to compare with", case.name)),
+        }
+    }
     failures
 }
 
@@ -266,13 +350,24 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let option = |name: &str| args.iter().position(|arg| arg == name).and_then(|at| args.get(at + 1)).map(PathBuf::from);
     let scratch = tempfile::tempdir().unwrap();
-    let bundle = bundle(scratch.path(), &probe_wasm());
-    let measured: Vec<(&Case, Measured)> = CASES.iter().map(|case| (case, measure(case, &bundle, scratch.path()))).collect();
-    println!("{:<28} {:>8} {:>10} {:>12} {:>12} {:>17}", "case", "threads", "ms", "to plugin", "from plugin", "pixels");
+    let bundles = Bundles::build(scratch.path());
+    let measured: Vec<(&Case, Measured)> = CASES.iter().map(|case| (case, measure(case, &bundles, scratch.path()))).collect();
+    println!(
+        "{:<34} {:>8} {:>10} {:>12} {:>12} {:>9} {:>12} {:>17}",
+        "case", "threads", "ms", "to plugin", "from plugin", "messages", "socket", "pixels"
+    );
     for (case, got) in &measured {
+        let counters = &got.counters;
         println!(
-            "{:<28} {:>8} {:>10.3} {:>12} {:>12} {:>17}",
-            case.name, case.threads, got.ms, got.counters.bytes_to_plugin, got.counters.bytes_from_plugin, got.pixels
+            "{:<34} {:>8} {:>10.3} {:>12} {:>12} {:>9} {:>12} {:>17}",
+            case.name,
+            case.threads,
+            got.ms,
+            counters.bytes_to_plugin,
+            counters.bytes_from_plugin,
+            counters.helper_messages,
+            counters.helper_bytes,
+            got.pixels
         );
     }
     let report = report(&measured);

@@ -73,6 +73,10 @@ counters! {
     module_compiles,
     /// Native helper processes started.
     helper_spawns,
+    /// Messages sent or received over native helper sockets (calls, replies, host calls, host replies, startup).
+    helper_messages,
+    /// Bytes sent or received over native helper sockets, headers included.
+    helper_bytes,
 }
 
 static KINDS: Mutex<[BTreeMap<String, u64>; 2]> = Mutex::new([BTreeMap::new(), BTreeMap::new()]);

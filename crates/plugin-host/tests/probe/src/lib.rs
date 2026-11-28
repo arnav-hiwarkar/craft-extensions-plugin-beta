@@ -389,6 +389,27 @@ impl Effect for Passes {
     }
 }
 
+struct PlanSoften;
+
+impl Effect for PlanSoften {
+    fn spec(&self) -> EffectSpec {
+        EffectSpec::new("plan-soften", "Plan Soften", "Probe")
+    }
+
+    fn layout(&self, cx: &Cx) -> Layout {
+        let mut plan = Plan::new();
+        let half = plan.scratch(cx.size.map(|side| side.div_ceil(2)));
+        let plan = plan
+            .pass(PlanPass::new("probe_down", PlanImage::Source, half).reach(2))
+            .pass(PlanPass::new("probe_tall_aux", PlanImage::Source, PlanImage::Output).aux(half).reach(1).aux_reach(4));
+        Layout::whole_frame().passes(plan)
+    }
+
+    fn pass(&self, cx: &Cx, pass: &Pass, out: &mut Frame) -> Result<()> {
+        Passes.pass(cx, pass, out)
+    }
+}
+
 const SOFTEN_PADDING: u32 = 4;
 
 struct GpuSoften;
@@ -1476,6 +1497,7 @@ fn make() -> Plugin {
         .effect(Lookout::default())
         .effect(AuxDepth)
         .effect(AuxUndeclared)
+        .effect(PlanSoften)
         .tool("stamp", "Stamp", Stamp::default())
         .options("stamp-options")
         .panel("counter", "Counter", Counter::default())

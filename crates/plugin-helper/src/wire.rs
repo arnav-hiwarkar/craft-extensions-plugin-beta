@@ -2,6 +2,7 @@ use std::io::{self, Read, Write};
 
 pub const JSON_LIMIT: usize = 64 << 20;
 pub const BULK_LIMIT: usize = 3 << 30;
+pub const HEADER: usize = 9;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -36,7 +37,7 @@ pub struct Header {
 }
 
 pub fn read_header(mut from: impl Read) -> io::Result<Header> {
-    let mut header = [0; 9];
+    let mut header = [0; HEADER];
     from.read_exact(&mut header)?;
     let [tag, a, b, c, d, e, f, g, h] = header;
     let header = Header { kind: tag.try_into()?, json: u32::from_le_bytes([a, b, c, d]) as usize, bulk: u32::from_le_bytes([e, f, g, h]) as usize };
@@ -57,7 +58,7 @@ pub fn read_bytes(from: impl Read, len: usize) -> io::Result<Vec<u8>> {
 pub fn write_message(mut to: impl Write, kind: Kind, json: &[u8], bulk: &[&[u8]]) -> io::Result<()> {
     let len = bulk.iter().try_fold(0usize, |total, bytes| total.checked_add(bytes.len())).ok_or_else(|| invalid("helper message is too large"))?;
     check_sizes(json.len(), len)?;
-    let mut header = [0; 9];
+    let mut header = [0; HEADER];
     header[0] = kind as u8;
     header[1..5].copy_from_slice(&(json.len() as u32).to_le_bytes());
     header[5..9].copy_from_slice(&(len as u32).to_le_bytes());

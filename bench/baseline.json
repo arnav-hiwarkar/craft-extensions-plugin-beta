@@ -6,6 +6,8 @@
         "bytes_to_plugin": 251,
         "fused_passes": 2,
         "gpu_steps": 1,
+        "helper_bytes": 0,
+        "helper_messages": 0,
         "helper_spawns": 0,
         "host_calls": {},
         "host_kernel_passes": 0,
@@ -30,6 +32,8 @@
         "bytes_to_plugin": 250,
         "fused_passes": 0,
         "gpu_steps": 0,
+        "helper_bytes": 0,
+        "helper_messages": 0,
         "helper_spawns": 0,
         "host_calls": {},
         "host_kernel_passes": 1,
@@ -54,6 +58,8 @@
         "bytes_to_plugin": 13552,
         "fused_passes": 0,
         "gpu_steps": 0,
+        "helper_bytes": 0,
+        "helper_messages": 0,
         "helper_spawns": 0,
         "host_calls": {
           "cache_has": 1000
@@ -77,10 +83,12 @@
     },
     "instantiate-cold": {
       "counters": {
-        "bytes_from_plugin": 87886,
+        "bytes_from_plugin": 88127,
         "bytes_to_plugin": 66081,
         "fused_passes": 0,
         "gpu_steps": 0,
+        "helper_bytes": 0,
+        "helper_messages": 0,
         "helper_spawns": 0,
         "host_calls": {},
         "host_kernel_passes": 0,
@@ -107,6 +115,8 @@
         "bytes_to_plugin": 66062,
         "fused_passes": 0,
         "gpu_steps": 0,
+        "helper_bytes": 0,
+        "helper_messages": 0,
         "helper_spawns": 0,
         "host_calls": {},
         "host_kernel_passes": 0,
@@ -126,12 +136,43 @@
       "pixels": "ff94c0152f81dcf5",
       "threads": 1
     },
-    "neighbourhood-bands-1080p": {
+    "native-host-calls-1000": {
+      "counters": {
+        "bytes_from_plugin": 31137,
+        "bytes_to_plugin": 13552,
+        "fused_passes": 0,
+        "gpu_steps": 0,
+        "helper_bytes": 62725,
+        "helper_messages": 2004,
+        "helper_spawns": 0,
+        "host_calls": {
+          "cache_has": 1000
+        },
+        "host_kernel_passes": 0,
+        "instantiations": 0,
+        "module_compiles": 0,
+        "module_loads": 0,
+        "pixels_from_plugin": 64,
+        "pixels_to_plugin": 64,
+        "plan_steps": 0,
+        "plugin_calls": {
+          "layout": 1,
+          "render": 1
+        },
+        "plugin_passes": 0,
+        "wgsl_builds": 0
+      },
+      "pixels": "3dbb780d7ab84115",
+      "threads": 1
+    },
+    "native-neighbourhood-bands-1080p": {
       "counters": {
         "bytes_from_plugin": 33177746,
         "bytes_to_plugin": 33363537,
         "fused_passes": 0,
         "gpu_steps": 0,
+        "helper_bytes": 133080893,
+        "helper_messages": 10,
         "helper_spawns": 0,
         "host_calls": {},
         "host_kernel_passes": 0,
@@ -151,12 +192,122 @@
       "pixels": "ad9d1f70b931bd57",
       "threads": 4
     },
+    "native-plan-passes-1080p": {
+      "counters": {
+        "bytes_from_plugin": 41472548,
+        "bytes_to_plugin": 117046740,
+        "fused_passes": 0,
+        "gpu_steps": 0,
+        "helper_bytes": 234090650,
+        "helper_messages": 18,
+        "helper_spawns": 0,
+        "host_calls": {},
+        "host_kernel_passes": 0,
+        "instantiations": 0,
+        "module_compiles": 0,
+        "module_loads": 0,
+        "pixels_from_plugin": 2592000,
+        "pixels_to_plugin": 7315200,
+        "plan_steps": 2,
+        "plugin_calls": {
+          "layout": 1,
+          "pass": 8
+        },
+        "plugin_passes": 2,
+        "wgsl_builds": 0
+      },
+      "pixels": "8f7bacf1716785e9",
+      "threads": 4
+    },
+    "native-pointwise-1080p": {
+      "counters": {
+        "bytes_from_plugin": 33177713,
+        "bytes_to_plugin": 33178146,
+        "fused_passes": 0,
+        "gpu_steps": 0,
+        "helper_bytes": 66355895,
+        "helper_messages": 4,
+        "helper_spawns": 0,
+        "host_calls": {},
+        "host_kernel_passes": 0,
+        "instantiations": 0,
+        "module_compiles": 0,
+        "module_loads": 0,
+        "pixels_from_plugin": 2073600,
+        "pixels_to_plugin": 2073600,
+        "plan_steps": 0,
+        "plugin_calls": {
+          "layout": 1,
+          "render": 1
+        },
+        "plugin_passes": 0,
+        "wgsl_builds": 0
+      },
+      "pixels": "bb174550529151a2",
+      "threads": 1
+    },
+    "neighbourhood-bands-1080p": {
+      "counters": {
+        "bytes_from_plugin": 33177746,
+        "bytes_to_plugin": 33363537,
+        "fused_passes": 0,
+        "gpu_steps": 0,
+        "helper_bytes": 0,
+        "helper_messages": 0,
+        "helper_spawns": 0,
+        "host_calls": {},
+        "host_kernel_passes": 0,
+        "instantiations": 0,
+        "module_compiles": 0,
+        "module_loads": 0,
+        "pixels_from_plugin": 2073600,
+        "pixels_to_plugin": 2085120,
+        "plan_steps": 0,
+        "plugin_calls": {
+          "layout": 1,
+          "render": 4
+        },
+        "plugin_passes": 0,
+        "wgsl_builds": 0
+      },
+      "pixels": "ad9d1f70b931bd57",
+      "threads": 4
+    },
+    "plan-passes-1080p": {
+      "counters": {
+        "bytes_from_plugin": 41472548,
+        "bytes_to_plugin": 75574740,
+        "fused_passes": 0,
+        "gpu_steps": 0,
+        "helper_bytes": 0,
+        "helper_messages": 0,
+        "helper_spawns": 0,
+        "host_calls": {},
+        "host_kernel_passes": 0,
+        "instantiations": 0,
+        "module_compiles": 0,
+        "module_loads": 0,
+        "pixels_from_plugin": 2592000,
+        "pixels_to_plugin": 4723200,
+        "plan_steps": 2,
+        "plugin_calls": {
+          "layout": 1,
+          "pass": 8
+        },
+        "plugin_passes": 2,
+        "wgsl_builds": 0
+      },
+      "pixels": "8f7bacf1716785e9",
+      "threads": 4
+    },
     "pointwise-1080p": {
       "counters": {
         "bytes_from_plugin": 33177713,
         "bytes_to_plugin": 33178146,
         "fused_passes": 0,
         "gpu_steps": 0,
+        "helper_bytes": 0,
+        "helper_messages": 0,
         "helper_spawns": 0,
         "host_calls": {},
         "host_kernel_passes": 0,
@@ -182,6 +333,8 @@
         "bytes_to_plugin": 631,
         "fused_passes": 0,
         "gpu_steps": 0,
+        "helper_bytes": 0,
+        "helper_messages": 0,
         "helper_spawns": 0,
         "host_calls": {},
         "host_kernel_passes": 0,

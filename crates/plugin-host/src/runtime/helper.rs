@@ -275,7 +275,7 @@ struct Process {
 impl Process {
     fn ready(&mut self, deadline: Instant, cancelled: Option<&dyn Fn() -> bool>) -> Result<Option<String>, PluginError> {
         let mut socket = Timed { socket: &self.socket, deadline, cancelled };
-        let header = wire::read_header(&mut socket).map_err(call_error)?;
+        let header = received(wire::read_header(&mut socket).map_err(call_error)?);
         if header.bulk != 0 {
             return Err(call_error(wire::invalid("unexpected startup data")));
         }
@@ -302,9 +302,10 @@ impl Process {
         let zeros = (0..blank).step_by(ZEROS.len()).map(|at| &ZEROS[..(blank - at).min(ZEROS.len())]);
         let payload: Vec<&[u8]> = parts.map(bytemuck::cast_slice::<Pixel, u8>).into_iter().chain(zeros).collect();
         let result: usize = payload.iter().map(|part| part.len()).sum();
+        sent(request.len(), result);
         wire::write_message(&mut socket, Kind::Call, request, &payload).map_err(call_error)?;
         loop {
-            let header = wire::read_header(&mut socket).map_err(call_error)?;
+            let header = received(wire::read_header(&mut socket).map_err(call_error)?);
             match header.kind {
                 Kind::Reply if header.bulk == result => {
                     let reply = wire::read_bytes(&mut socket, header.json).map_err(call_error)?;
@@ -335,6 +336,7 @@ impl Process {
                 answer
             }
         };
+        sent(reply.len(), bulk.bytes().len());
         wire::write_message(socket, Kind::HostReply, &reply, &[bulk.bytes()])
     }
 
@@ -347,6 +349,16 @@ impl Drop for Process {
     fn drop(&mut self) {
         self.kill();
     }
+}
+
+fn sent(json: usize, bulk: usize) {
+    crate::measure::add(|live| &live.helper_messages, 1);
+    crate::measure::add(|live| &live.helper_bytes, (wire::HEADER + json + bulk) as u64);
+}
+
+fn received(header: wire::Header) -> wire::Header {
+    sent(header.json, header.bulk);
+    header
 }
 
 fn receive_pixels(socket: &mut impl Read, total: usize, written: Option<(usize, &mut [Pixel])>) -> io::Result<()> {
