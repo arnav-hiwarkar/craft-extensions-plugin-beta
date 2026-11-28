@@ -73,7 +73,7 @@ fn restrict_syscalls() -> Result<(), Box<dyn std::error::Error>> {
         libc::SYS_chroot,
         libc::SYS_fchmod,
         libc::SYS_fchmodat,
-        libc::SYS_fchmodat2,
+        SYS_FCHMODAT2,
         libc::SYS_fchown,
         libc::SYS_fchownat,
         libc::SYS_utimensat,
@@ -122,3 +122,6 @@ fn restrict_syscalls() -> Result<(), Box<dyn std::error::Error>> {
     seccompiler::apply_filter(&no_processes)?;
     Ok(())
 }
+
+/// `fchmodat2` is number 452 on every Linux architecture, but `libc` does not export it for all of them.
+const SYS_FCHMODAT2: libc::c_long = 452;
