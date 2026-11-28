@@ -858,6 +858,36 @@ fn a_render_called_off_after_a_band_leaves_no_cache_entry_behind() {
 }
 
 #[test]
+fn a_render_called_off_during_a_host_callback_gets_no_more_answers_from_the_app() {
+    struct CallsOffInMasks(Arc<AtomicBool>, Arc<AtomicUsize>);
+    impl Host for CallsOffInMasks {
+        fn cancel(&self) -> Option<Arc<AtomicBool>> {
+            Some(self.0.clone())
+        }
+
+        fn masks(&mut self) -> Vec<craft_plugin::MaskPath> {
+            self.1.fetch_add(1, Ordering::Relaxed);
+            self.0.store(true, Ordering::Relaxed);
+            Vec::new()
+        }
+    }
+    each_kind(|kind| {
+        let loaded = load(kind, &[]);
+        let (cancel, asked) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
+        let mut cx = cx(1, 1);
+        cx.params.insert("calls".into(), craft_plugin::Value::Number(50.0));
+        let mut pixels: Vec<Pixel> = vec![[0.25, 0.25, 0.25, 1.0]];
+        let stopped = loaded
+            .plugin
+            .render("ask-masks", &cx, &Layout::whole_frame(), None, &mut pixels, || CallsOffInMasks(cancel.clone(), asked.clone()))
+            .unwrap_err();
+        assert!(matches!(stopped, PluginError::Cancelled), "{kind:?} {stopped:?}");
+        assert_eq!(asked.load(Ordering::Relaxed), 1, "{kind:?}: the app answered host calls after the render was called off");
+        assert_eq!(pixels, [[0.25, 0.25, 0.25, 1.0]], "{kind:?}");
+    });
+}
+
+#[test]
 fn an_installed_plugin_runs_only_after_the_user_approves_exactly_what_it_asks_for() {
     let (source, _) = bundle(Kind::Wasm, &["document.read"]);
     let root = tempfile::tempdir().unwrap();

@@ -96,6 +96,21 @@ impl Effect for HostCalls {
     }
 }
 
+struct AskMasks;
+
+impl Effect for AskMasks {
+    fn spec(&self) -> EffectSpec {
+        EffectSpec::new("ask-masks", "Ask Masks", "Probe").param(Param::slider("calls", "Calls", 0.0, 0.0..=1000.0))
+    }
+
+    fn render(&self, cx: &Cx, _frame: &mut Frame) -> Result<()> {
+        (0..cx.f("calls") as u64).for_each(|_| {
+            cx.masks();
+        });
+        Ok(())
+    }
+}
+
 struct Drift {
     declared: bool,
 }
@@ -1471,6 +1486,7 @@ fn make() -> Plugin {
         .effect(Spin)
         .effect(HalfDone)
         .effect(LateTrap)
+        .effect(AskMasks)
         .effect(MarkBand)
         .effect(Recurse)
         .effect(Memo)
