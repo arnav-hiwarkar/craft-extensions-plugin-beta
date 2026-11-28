@@ -292,8 +292,10 @@ version = "0.1.0"
 dependencies = [
  "craft-ext-core",
  "craft-ext-store",
+ "craft-plugin",
  "sha2 0.11.1",
  "tempfile",
+ "zip",
 ]
 
 [[package]]
@@ -302,6 +304,7 @@ version = "0.1.0"
 dependencies = [
  "craft-ext-core",
  "craft-plugin",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.11.1",
