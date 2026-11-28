@@ -94,7 +94,13 @@ impl Words {
                 }
                 self.menu(items);
             }
-            Widget::Separator | Widget::Space { .. } | Widget::Image { .. } | Widget::Gap { .. } | Widget::Focus { .. } | Widget::Frame { .. } => {}
+            Widget::Separator
+            | Widget::Space { .. }
+            | Widget::Image { .. }
+            | Widget::Gap { .. }
+            | Widget::Focus { .. }
+            | Widget::Frame { .. }
+            | Widget::Unknown => {}
         }
     }
 
