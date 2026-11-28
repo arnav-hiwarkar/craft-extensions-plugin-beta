@@ -135,6 +135,12 @@ pub fn validate(manifest: &Manifest, contributions: &Contributions) -> Result<()
     if manifest.id.starts_with("ec.") {
         return Err("plugin ids starting with `ec.` are reserved for built-in effects".into());
     }
+    if let Some(built) = contributions.api.filter(|built| *built > manifest.effective_api()) {
+        return Err(format!(
+            "plugin.json asks for api {}, but the plugin was built with the api {built} SDK; set \"api\": {built}",
+            manifest.effective_api()
+        ));
+    }
     match contributions.effects.iter().find(|e| !plain_id(&e.id)) {
         Some(effect) => Err(format!("effect id `{}` may only use lower case letters, digits, `-` and `_`", effect.id)),
         None => Ok(()),
@@ -962,6 +968,18 @@ mod tests {
         assert_eq!(copied_band_rows(frame, 256, 64, 100, 4, 1_064_960), 64, "four bands stage 1,064,960 bytes");
         assert_eq!(copied_band_rows(frame, 256, 64, 100, 4, 800_000), 128, "two bands stage 729,088 bytes");
         assert_eq!(copied_band_rows(frame, 256, 64, 100, 4, 1000), 256, "nothing fits: one band");
+    }
+
+    #[test]
+    fn a_manifest_that_asks_for_an_older_api_than_its_sdk_fails_validation() {
+        let manifest = |api: u32| {
+            Manifest::parse(&format!(r#"{{"id":"test.api","name":"Api","version":"1.0.0","api":{api},"entry":{{"wasm":"a.wasm"}}}}"#)).unwrap()
+        };
+        let built = |api: Option<u32>| Contributions { api, ..Contributions::default() };
+        assert_eq!(validate(&manifest(craft_plugin::API), &built(Some(craft_plugin::API))), Ok(()));
+        assert_eq!(validate(&manifest(1), &built(None)), Ok(()), "a plugin that does not report its SDK is taken at its manifest");
+        let lower = validate(&manifest(1), &built(Some(craft_plugin::API))).unwrap_err();
+        assert!(lower.contains("plugin.json asks for api 1") && lower.contains(&format!("\"api\": {}", craft_plugin::API)), "{lower}");
     }
 
     #[test]
