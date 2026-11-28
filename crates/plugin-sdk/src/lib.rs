@@ -31,9 +31,9 @@ pub mod prelude {
         AppEvent, AudioRequest, Aux, Axis, Bind, Blend, BlendMode, BlurShape, Camera, Canvas, Channel, Context, Cull, Cursor, Curve, Cx, Dab, Drag,
         Dropped, Effect, EffectSpec, Encoding, Error, FileErrorKind, Filter, Form, Frame, FrameRequest, Gap, Gradient, Handle, HostKernel, Image, Is,
         Item, Key, LayerParam, LayerPlacement, Layout, Light, LightKind, LogLevel, Mark, MaskPath, Measure, Menu, Modifiers, Negatives, Overlay,
-        Paint, Panel, PanelPlace, PanelSize, Param, Pass, Pen, PickFile, Picked, Pixel, Place, Plan, PlanData, PlanImage, PlanPass, Plugin, Pointer,
-        PointerPhase, Press, Rect, Result, Root, Rows, Scene, Space, Taps, Task, TaskState, TaskStatus, TextStyle, Tool, ToolEvent, ToolEventKind,
-        Topic, Ui, Value,
+        Paint, Panel, PanelPlace, PanelSize, Param, ParamChange, Pass, Pen, PickFile, Picked, Pixel, Place, Plan, PlanData, PlanImage, PlanPass,
+        Plugin, Pointer, PointerPhase, Press, Rect, Result, Root, Rows, Scene, Space, Taps, Task, TaskState, TaskStatus, TextStyle, Tool, ToolEvent,
+        ToolEventKind, Topic, Ui, Value,
     };
     pub use crate::{log, params};
     pub use serde_json::{self, json};

@@ -101,6 +101,47 @@ fn load(kind: Kind, permissions: &[&str]) -> Loaded {
     open(dir, bundle)
 }
 
+#[test]
+fn supervised_params_round_trip_through_the_wasm_probe_and_cache_formatting() {
+    use craft_plugin::{ParamChange, Value};
+    use std::collections::BTreeMap;
+
+    let loaded = load(Kind::Wasm, &[]);
+    let plugin = &loaded.plugin;
+    let effect = "supervised";
+    let radius = "Detail/radius";
+    let extra = "Detail/extra";
+    let values = BTreeMap::from([(String::from("mode"), Value::Bool(true)), (radius.into(), Value::Number(3.0))]);
+    assert_eq!(
+        plugin.param_changed(effect, "mode", values).unwrap(),
+        vec![
+            ParamChange::Show { param: radius.into() },
+            ParamChange::Enable { param: radius.into() },
+            ParamChange::Hide { param: extra.into() },
+            ParamChange::Range { param: radius.into(), min: 2.0, max: 20.0 },
+            ParamChange::Set { param: radius.into(), value: Value::Number(13.0) },
+        ]
+    );
+    assert_eq!(
+        plugin.param_changed(effect, "mode", BTreeMap::from([("mode".into(), Value::Bool(false))])).unwrap(),
+        vec![ParamChange::Disable { param: radius.into() }],
+    );
+    assert!(plugin.param_changed(effect, radius, BTreeMap::new()).unwrap().is_empty());
+    for n in [3.0, 13.0, 3.0] {
+        let value = Value::Number(n);
+        let text = plugin.format_value(effect, radius, &value).unwrap();
+        assert_eq!(text, format!("{n} px"));
+        assert_eq!(plugin.parse_value(effect, radius, &text).unwrap(), Some(value));
+    }
+    for _ in 0..2 {
+        assert_eq!(plugin.format_value(effect, radius, &Value::Number(0.0)), None);
+    }
+    assert_eq!(plugin.logs(0).iter().filter(|line| line.message.contains("probe formatting")).count(), 3);
+    assert!(plugin.parse_value(effect, radius, "bad").is_err());
+    assert_eq!(plugin.parse_value(effect, "mode", "bad").unwrap(), None);
+    assert_eq!(plugin.format_value(effect, "mode", &Value::Bool(true)), None);
+}
+
 fn load_before_regions() -> Loaded {
     let dir = tempfile::tempdir().unwrap();
     std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/fixtures/probe-before-regions.wasm"), dir.path().join("probe.wasm")).unwrap();

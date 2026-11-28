@@ -98,3 +98,37 @@ EffectSpec::new("glow", "@glow.name", "@category.light").param(Param::slider("am
 When the plugin loads, the app looks the key up in the table for its locale (`de-AT`), then its language (`de`), then
 `en`. A key found nowhere shows as the key without `@`. Apps set the locale once with
 `craft_plugin_host::set_locale("de")` before loading plugins.
+
+## Parameter supervision and display text
+
+Declare either capability on an effect parameter with `Param::supervises()` or
+`Param::format()`. In `params!`, use `#[supervises]` and `#[format]` on the
+corresponding fields. Both flags default to false.
+
+After Effects lets an effect react to a supervised control edit and update
+related controls. OpenFX tells an effect when an instance parameter changes and
+lets it update values or control properties during the edit. CLAP gives plugins
+dedicated callbacks for converting between a parameter's value and its display
+text.
+
+The Kit sends `Call::ParamChanged { effect, param, values }` to
+`Effect::param_changed` after a user edit. `values` includes the edited value
+and the current values of the effect's other parameters. Return
+`Vec<ParamChange>` with any combination of `Set`, `Show`, `Hide`, `Enable`,
+`Disable`, or `Range`. A range replaces a slider's bounds with finite,
+ordered endpoints. The host validates the reply before applying it. It groups
+the changes with the triggering edit and skips supervision for dependent
+writes, playback, and undo or redo.
+
+`Call::FormatValue { effect, param, value }` returns a string from
+`Effect::format_value`, such as `"3 px"`. The callback should depend only on
+the effect, parameter and value, since the host caches the result by those
+inputs. `Call::ParseValue { effect, param, text }` returns a `Value` from
+`Effect::parse_value`. Return an error when the text is invalid.
+
+Hosts use `craft_plugin_host::Plugin` methods with the same names. These
+methods check the opt-in flags and use the interactive call deadline.
+`format_value` returns `None` for the standard display when the formatter
+fails or times out. `parse_value` returns `Ok(None)` when no parser is
+declared. The host fits a successful parsed value to the active bounds
+before committing the edit.

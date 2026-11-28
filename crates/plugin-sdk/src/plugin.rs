@@ -268,6 +268,9 @@ impl Plugin {
     fn run(&self, call: Call, pixels: Pixels) -> Result<serde_json::Value> {
         match call {
             Call::Describe => json(&self.contributions()),
+            Call::ParamChanged { effect, param, values } => json(&self.find_effect(&effect)?.param_changed(&param, &values)?),
+            Call::FormatValue { effect, param, value } => json(&self.find_effect(&effect)?.format_value(&param, &value)?),
+            Call::ParseValue { effect, param, text } => json(&self.find_effect(&effect)?.parse_value(&param, &text)?),
             Call::Layout { effect, cx } => json(&self.find_effect(&effect)?.layout(&Cx::new(cx))),
             Call::Render { effect, cx, frame } => {
                 let (width, height) = (frame.width as usize, frame.height as usize);

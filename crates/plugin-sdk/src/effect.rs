@@ -8,8 +8,8 @@ use crate::host;
 use crate::ui::Ui;
 use crate::viewer::Overlay;
 use crate::wire::{
-    AuxDesc, Channel, EffectSpec, HostCall, ImageDesc, LayerPlacement, Layout, MaskPath, ParamsAt, Pixel, Rect, RenderCx, Rendered, Scene, Value,
-    applied_padding,
+    AuxDesc, Channel, EffectSpec, HostCall, ImageDesc, LayerPlacement, Layout, MaskPath, ParamChange, ParamsAt, Pixel, Rect, RenderCx, Rendered,
+    Scene, Value, applied_padding,
 };
 
 pub trait Effect: Send + Sync + 'static {
@@ -29,6 +29,18 @@ pub trait Effect: Send + Sync + 'static {
     }
 
     fn controls(&self, _instance: u64, _param: &str, _value: &mut String, _ui: &mut Ui) {}
+
+    fn param_changed(&self, _param: &str, _values: &BTreeMap<String, Value>) -> Result<Vec<ParamChange>> {
+        Ok(Vec::new())
+    }
+
+    fn format_value(&self, _param: &str, _value: &Value) -> Result<String> {
+        Err("this effect does not format parameter values".into())
+    }
+
+    fn parse_value(&self, _param: &str, _text: &str) -> Result<Value> {
+        Err("this effect does not parse parameter text".into())
+    }
 
     fn pass(&self, _cx: &Cx, pass: &Pass, _out: &mut Frame) -> Result<()> {
         Err(format!(

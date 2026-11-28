@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use craft_plugin::{
-    Call, Contributions, FrameDesc, HookKind, HookReply, Layout, LogLevel, Manifest, Outcome, Permission, Pixel, Plan, PlanImage, PlanPass, Rect,
-    RenderCx, Rendered, TaskState, Value, Window,
+    Call, Contributions, FrameDesc, HookKind, HookReply, Layout, LogLevel, Manifest, Outcome, Param, ParamChange, ParamKind, Permission, Pixel, Plan,
+    PlanImage, PlanPass, Rect, RenderCx, Rendered, TaskState, Value, Window,
 };
 use rayon::prelude::*;
 use serde::de::DeserializeOwned;
@@ -24,6 +24,16 @@ use crate::runtime::{Engine, Staged};
 const MIN_BAND_ROWS: usize = 64;
 const STAGED_BYTES: usize = 1 << 30;
 const SEPARATE_INSTANCES_LEVEL: u32 = 2;
+
+const FORMAT_CACHE_ENTRIES: usize = 256;
+const FORMAT_TEXT_BYTES: usize = 4096;
+
+#[derive(PartialEq, Eq, Hash)]
+struct FormatKey {
+    effect: String,
+    param: String,
+    value: Vec<u8>,
+}
 
 mod frames {
     use super::Pixel;
@@ -216,6 +226,7 @@ pub struct Plugin {
     limits: Limits,
     contributions: Contributions,
     warned_gradients: Mutex<HashMap<String, u64>>,
+    formatted_values: Mutex<HashMap<FormatKey, Option<String>>>,
 }
 
 struct NoHost;
@@ -257,7 +268,14 @@ impl Plugin {
     }
 
     fn described(manifest: Manifest, dir: &Path, engine: Arc<Engine>, limits: Limits) -> Result<Plugin, PluginError> {
-        let mut plugin = Plugin { manifest, engine, limits, contributions: Contributions::default(), warned_gradients: Mutex::default() };
+        let mut plugin = Plugin {
+            manifest,
+            engine,
+            limits,
+            contributions: Contributions::default(),
+            warned_gradients: Mutex::default(),
+            formatted_values: Mutex::default(),
+        };
         let kept = plugin.engine.described().and_then(|reply| parse::<Contributions>(&reply).ok().filter(|found| found.check().is_ok()));
         plugin.contributions = match kept {
             Some(contributions) => contributions,
@@ -336,6 +354,64 @@ impl Plugin {
 
     pub fn contributions(&self) -> &Contributions {
         &self.contributions
+    }
+
+    fn param(&self, effect: &str, param: &str) -> Option<&Param> {
+        self.contributions.effects.iter().find(|spec| spec.id == effect)?.params.iter().find(|spec| spec.id == param)
+    }
+
+    pub fn param_changed(&self, effect: &str, param: &str, values: BTreeMap<String, Value>) -> Result<Vec<ParamChange>, PluginError> {
+        if !self.param(effect, param).is_some_and(|p| p.supervises) {
+            return Ok(Vec::new());
+        }
+        let call = Call::ParamChanged { effect: effect.into(), param: param.into(), values };
+        let changes: Vec<ParamChange> = self.call(&call, None, &mut NoHost)?;
+        for change in &changes {
+            let param = change.param();
+            let target =
+                self.param(effect, param).ok_or_else(|| PluginError::Protocol(format!("supervision targets unknown parameter `{param}`")))?;
+            match change {
+                ParamChange::Set { value, .. } => {
+                    target.fit(value.clone()).map_err(PluginError::Protocol)?;
+                }
+                ParamChange::Range { min, max, .. }
+                    if !matches!(target.kind, ParamKind::Slider { .. }) || !min.is_finite() || !max.is_finite() || min > max =>
+                {
+                    return Err(PluginError::Protocol(format!("supervision requires finite ordered slider bounds for `{param}`")));
+                }
+                _ => {}
+            }
+        }
+        Ok(changes)
+    }
+
+    pub fn format_value(&self, effect: &str, param: &str, value: &Value) -> Option<String> {
+        if !self.param(effect, param)?.format {
+            return None;
+        }
+        let key = FormatKey { effect: effect.into(), param: param.into(), value: serde_json::to_vec(value).ok()? };
+        if let Some(text) = self.formatted_values.lock().ok()?.get(&key) {
+            return text.clone();
+        }
+        let call = Call::FormatValue { effect: effect.into(), param: param.into(), value: value.clone() };
+        let text = self.call::<String>(&call, None, &mut NoHost).ok().filter(|text| text.len() <= FORMAT_TEXT_BYTES);
+        if key.value.len() <= FORMAT_TEXT_BYTES
+            && let Ok(mut values) = self.formatted_values.lock()
+        {
+            if values.len() >= FORMAT_CACHE_ENTRIES {
+                values.clear();
+            }
+            values.insert(key, text.clone());
+        }
+        text
+    }
+
+    pub fn parse_value(&self, effect: &str, param: &str, text: &str) -> Result<Option<Value>, PluginError> {
+        let Some(target) = self.param(effect, param).filter(|p| p.format) else { return Ok(None) };
+        let call = Call::ParseValue { effect: effect.into(), param: param.into(), text: text.into() };
+        let value: Value = self.call(&call, None, &mut NoHost)?;
+        target.fit(value.clone()).map_err(PluginError::Protocol)?;
+        Ok(Some(value))
     }
 
     /// Asks the plugin before a save or export to `path`. A plugin that did not declare `kind` is not called.
@@ -712,6 +788,9 @@ impl Plugin {
             | Call::Overlay { .. }
             | Call::Drag { .. }
             | Call::Migrate { .. }
+            | Call::ParamChanged { .. }
+            | Call::FormatValue { .. }
+            | Call::ParseValue { .. }
             | Call::Tool { .. } => self.limits.interactive,
             Call::Render { .. } | Call::Pass { .. } | Call::Command { .. } | Call::Button { .. } | Call::Task { .. } | Call::Hook { .. } => {
                 self.limits.work
@@ -855,6 +934,9 @@ fn what(call: &Call) -> String {
         Call::Tool { tool, .. } => format!("tool `{tool}`"),
         Call::Button { effect, param, .. } => format!("button `{param}` of effect `{effect}`"),
         Call::Migrate { effect, from, .. } => format!("migration of effect `{effect}` from state version {from}"),
+        Call::ParamChanged { effect, param, .. } => format!("supervision by `{param}` in effect `{effect}`"),
+        Call::FormatValue { effect, param, .. } => format!("formatting of `{param}` in effect `{effect}`"),
+        Call::ParseValue { effect, param, .. } => format!("parsing of `{param}` in effect `{effect}`"),
         Call::Hook { kind, path } => format!("{kind:?} hook for `{path}`"),
     }
 }
@@ -868,6 +950,9 @@ fn origin(call: &Call, level: u32) -> (Origin, Instance) {
         | Call::Command { .. }
         | Call::Button { .. }
         | Call::Migrate { .. }
+        | Call::ParamChanged { .. }
+        | Call::FormatValue { .. }
+        | Call::ParseValue { .. }
         | Call::Hook { .. } => (Origin::Interactive, Instance::Main),
         Call::Tool { .. } => (Origin::Interactive, Instance::Tool),
         Call::Overlay { .. } | Call::Drag { .. } => (Origin::Interactive, Instance::Pooled),

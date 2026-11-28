@@ -30,6 +30,33 @@ pub enum Call {
     Button { effect: String, param: String, instance: u64, layer: u64 },
     Migrate { effect: String, from: u32, values: BTreeMap<String, Value> },
     Hook { kind: HookKind, path: String },
+    ParamChanged { effect: String, param: String, values: BTreeMap<String, Value> },
+    FormatValue { effect: String, param: String, value: Value },
+    ParseValue { effect: String, param: String, text: String },
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "change", rename_all = "snake_case")]
+pub enum ParamChange {
+    Set { param: String, value: Value },
+    Show { param: String },
+    Hide { param: String },
+    Enable { param: String },
+    Disable { param: String },
+    Range { param: String, min: f64, max: f64 },
+}
+
+impl ParamChange {
+    pub fn param(&self) -> &str {
+        match self {
+            Self::Set { param, .. }
+            | Self::Show { param }
+            | Self::Hide { param }
+            | Self::Enable { param }
+            | Self::Disable { param }
+            | Self::Range { param, .. } => param,
+        }
+    }
 }
 
 /// A moment in the app a plugin can be asked about first. Declared in [`Contributions::hooks`].
@@ -450,6 +477,10 @@ pub struct Param {
     pub visible_when: Option<When>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled_when: Option<When>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supervises: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub format: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -538,11 +569,21 @@ pub enum ParamKind {
 
 impl Param {
     fn new(id: &str, name: &str, kind: ParamKind) -> Self {
-        Param { id: id.into(), name: name.into(), kind, visible_when: None, enabled_when: None }
+        Param { id: id.into(), name: name.into(), kind, visible_when: None, enabled_when: None, supervises: false, format: false }
     }
 
     pub fn button(id: &str, name: &str) -> Self {
         Param::new(id, name, ParamKind::Button)
+    }
+
+    pub fn supervises(mut self) -> Self {
+        self.supervises = true;
+        self
+    }
+
+    pub fn format(mut self) -> Self {
+        self.format = true;
+        self
     }
 
     pub fn visible_when(mut self, param: &str, is: Is) -> Self {

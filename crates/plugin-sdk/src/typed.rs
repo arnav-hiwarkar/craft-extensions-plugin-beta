@@ -351,11 +351,11 @@ macro_rules! params {
     (@munch $head:tt [$($done:tt)*] $group:literal { $($inner:tt)* } $($rest:tt)*) => {
         $crate::params!(@group $head [$($done)*] $group [$($rest)*] $($inner)*);
     };
-    (@munch $head:tt [$($done:tt)*] $fvis:vis $field:ident $(as $id:literal)? : $ty:ty = $kind:ident ( $($arg:tt)* ) $(. $method:ident ( $($method_arg:tt)* ))* $(, $($rest:tt)*)?) => {
-        $crate::params!(@munch $head [$($done)* ($fvis, $field, $ty, $crate::params!(@id $field $($id)?), $kind, ($($arg)*), ($(. $method ( $($method_arg)* ))*))] $($($rest)*)?);
+    (@munch $head:tt [$($done:tt)*] $(#[$flag:ident])* $fvis:vis $field:ident $(as $id:literal)? : $ty:ty = $kind:ident ( $($arg:tt)* ) $(. $method:ident ( $($method_arg:tt)* ))* $(, $($rest:tt)*)?) => {
+        $crate::params!(@munch $head [$($done)* ($fvis, $field, $ty, $crate::params!(@id $field $($id)?), $kind, ($($arg)*), ($(.$flag())* $(. $method ( $($method_arg)* ))*))] $($($rest)*)?);
     };
-    (@group $head:tt [$($done:tt)*] $group:literal [$($rest:tt)*] $fvis:vis $field:ident $(as $id:literal)? : $ty:ty = $kind:ident ( $($arg:tt)* ) $(. $method:ident ( $($method_arg:tt)* ))* $(, $($inner:tt)*)?) => {
-        $crate::params!(@group $head [$($done)* ($fvis, $field, $ty, ::core::concat!($group, "/", $crate::params!(@id $field $($id)?)), $kind, ($($arg)*), ($(. $method ( $($method_arg)* ))*))] $group [$($rest)*] $($($inner)*)?);
+    (@group $head:tt [$($done:tt)*] $group:literal [$($rest:tt)*] $(#[$flag:ident])* $fvis:vis $field:ident $(as $id:literal)? : $ty:ty = $kind:ident ( $($arg:tt)* ) $(. $method:ident ( $($method_arg:tt)* ))* $(, $($inner:tt)*)?) => {
+        $crate::params!(@group $head [$($done)* ($fvis, $field, $ty, ::core::concat!($group, "/", $crate::params!(@id $field $($id)?)), $kind, ($($arg)*), ($(.$flag())* $(. $method ( $($method_arg)* ))*))] $group [$($rest)*] $($($inner)*)?);
     };
     (@group $head:tt [$($done:tt)*] $group:literal [$($rest:tt)*]) => {
         $crate::params!(@munch $head [$($done)*] $($rest)*);

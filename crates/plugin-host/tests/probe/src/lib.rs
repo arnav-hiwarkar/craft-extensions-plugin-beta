@@ -798,6 +798,59 @@ impl Effect for Switches {
     }
 }
 
+params! {
+    struct SupervisedParams {
+        #[supervises]
+        mode: bool = checkbox("Advanced", false),
+        "Detail" {
+            #[format]
+            radius: f64 = slider("Radius", 1.0, 0.0..=10.0),
+            extra: bool = checkbox("Extra", false),
+        }
+    }
+}
+
+struct Supervised;
+
+impl Effect for Supervised {
+    fn spec(&self) -> EffectSpec {
+        EffectSpec::new("supervised", "Supervised", "Probe").params(SupervisedParams::params())
+    }
+
+    fn param_changed(&self, param: &str, values: &BTreeMap<String, Value>) -> Result<Vec<ParamChange>> {
+        if param != "mode" {
+            return Err("unexpected supervisor".into());
+        }
+        let param = SupervisedParams::IDS[1].to_string();
+        let extra = SupervisedParams::IDS[2].to_string();
+        let current = SupervisedParams::read(&Cx::new(craft_plugin::RenderCx { params: values.clone(), ..Default::default() }));
+        if current.mode {
+            Ok(vec![
+                ParamChange::Show { param: param.clone() },
+                ParamChange::Enable { param: param.clone() },
+                ParamChange::Hide { param: extra },
+                ParamChange::Range { param: param.clone(), min: 2.0, max: 20.0 },
+                ParamChange::Set { param, value: Value::Number(current.radius + 10.0) },
+            ])
+        } else {
+            Ok(vec![ParamChange::Disable { param }])
+        }
+    }
+
+    fn format_value(&self, param: &str, value: &Value) -> Result<String> {
+        log!(info, "probe formatting {param}");
+        match value {
+            Value::Number(n) if *n > 0.0 => Ok(format!("{n} px")),
+            _ => Err("expected a positive radius".into()),
+        }
+    }
+
+    fn parse_value(&self, _param: &str, text: &str) -> Result<Value> {
+        let number = text.strip_suffix(" px").and_then(|n| n.parse::<f64>().ok()).filter(|n| n.is_finite()).ok_or("expected a radius in px")?;
+        Ok(Value::Number(number))
+    }
+}
+
 struct Tuned;
 
 impl Effect for Tuned {
@@ -1473,6 +1526,7 @@ fn make() -> Plugin {
         .effect(Aim)
         .effect(Tuned)
         .effect(Switches)
+        .effect(Supervised)
         .effect(Lookout::default())
         .effect(AuxDepth)
         .effect(AuxUndeclared)
