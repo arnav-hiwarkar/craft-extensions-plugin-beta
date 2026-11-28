@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::RwLock;
 
-use craft_plugin::{Contributions, Manifest};
+use craft_plugin::Manifest;
 
 static LOCALE: RwLock<String> = RwLock::new(String::new());
 
@@ -17,11 +17,21 @@ fn locale() -> String {
     LOCALE.read().map(|locale| locale.clone()).unwrap_or_default()
 }
 
-/// Replaces `"@key"` labels with the text from the plugin's string table for the app's locale, then its language,
-/// then `en`, then the key itself. Returns a warning for each table that could not be read.
-pub(crate) fn localise(manifest: &Manifest, dir: &Path, contributions: &mut Contributions) -> Vec<String> {
+/// A plugin's string tables for the app's locale, then its language, then `en`.
+#[derive(Default)]
+pub(crate) struct Strings(Vec<BTreeMap<String, String>>);
+
+impl Strings {
+    /// The text for `key`, or `None` when no table has it; a `"@key"` label then shows the key itself.
+    pub(crate) fn word(&self, key: &str) -> Option<&str> {
+        self.0.iter().find_map(|table| table.get(key)).map(String::as_str)
+    }
+}
+
+/// Reads the plugin's string tables. Returns a warning for each table that could not be read.
+pub(crate) fn read(manifest: &Manifest, dir: &Path) -> (Strings, Vec<String>) {
     if manifest.strings.is_empty() {
-        return Vec::new();
+        return (Strings::default(), Vec::new());
     }
     let locale = locale();
     let language = locale.split(['-', '_']).next().unwrap_or_default().to_string();
@@ -39,8 +49,7 @@ pub(crate) fn localise(manifest: &Manifest, dir: &Path, contributions: &mut Cont
             }
         })
         .collect();
-    contributions.localise(|key| tables.iter().find_map(|table| table.get(key)).map(String::as_str));
-    warnings
+    (Strings(tables), warnings)
 }
 
 fn read_table(path: &Path) -> Result<BTreeMap<String, String>, String> {

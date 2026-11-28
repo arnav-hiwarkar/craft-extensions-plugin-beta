@@ -278,8 +278,11 @@ impl Plugin {
                 contributions
             }
         };
+        plugin.contributions.check_settings(plugin.manifest.settings.as_deref()).map_err(PluginError::Load)?;
         plugin.engine.know_tasks(plugin.contributions.tasks.iter().map(|task| task.id.clone()).collect());
-        let unread = crate::locale::localise(&plugin.manifest, dir, &mut plugin.contributions);
+        let (strings, unread) = crate::locale::read(&plugin.manifest, dir);
+        plugin.contributions.localise(|key| strings.word(key));
+        plugin.engine.keep_strings(strings);
         plugin.contributions.warnings().into_iter().chain(unread).for_each(|warning| plugin.warn(warning));
         Ok(plugin)
     }

@@ -159,6 +159,7 @@ impl Engine {
             picked: Mutex::new(Vec::new()),
             images: Images::new(IMAGE_BUDGET),
             journal: Default::default(),
+            strings: Default::default(),
         };
         Arc::new(Engine { identity, kind, work_budget })
     }
@@ -200,6 +201,10 @@ impl Engine {
             Kind::Wasm { module, .. } => module.kept.as_ref().map(|(_, reply)| reply.clone()),
             _ => None,
         }
+    }
+
+    pub(crate) fn keep_strings(&self, strings: crate::locale::Strings) {
+        let _ = self.identity.strings.set(strings);
     }
 
     pub fn keep_described(&self, reply: &[u8]) {

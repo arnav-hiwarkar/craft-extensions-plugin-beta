@@ -28,6 +28,7 @@ pub(crate) struct Identity {
     pub picked: Mutex<Vec<Picked>>,
     pub images: Images,
     pub journal: crate::journal::Journal,
+    pub strings: std::sync::OnceLock<crate::locale::Strings>,
 }
 
 pub(crate) struct Picked {
@@ -381,8 +382,11 @@ fn answer(cx: &mut HostCx, call: HostCall, bulk: &[u8]) -> Result<(Value, Bulk),
             }
             plain(json!(chosen.map(|path| path.to_string_lossy().into_owned())))
         }
-        HostCall::Form { form } => {
+        HostCall::Form { mut form } => {
             form.check()?;
+            if let Some(strings) = cx.plugin.strings.get() {
+                form.localise(|key| strings.word(key));
+            }
             let started = Instant::now();
             let answer = cx.host.form(&form);
             cx.paused += started.elapsed();
@@ -571,6 +575,7 @@ mod tests {
             picked: Mutex::new(Vec::new()),
             images: Images::new(IMAGE_BUDGET),
             journal: Default::default(),
+            strings: Default::default(),
         }
     }
 

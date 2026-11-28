@@ -177,21 +177,12 @@ impl Contributions {
 
     /// Replaces each label written as `"@key"` with `words(key)`, or with `key` when `words` has no text for it.
     pub fn localise<'a>(&mut self, words: impl Fn(&str) -> Option<&'a str>) {
-        let swap = |label: &mut String| {
-            if let Some(key) = label.strip_prefix('@') {
-                *label = words(key).unwrap_or(key).to_string();
-            }
-        };
+        let swap = |label: &mut String| localised(label, &words);
         for effect in &mut self.effects {
             swap(&mut effect.name);
             swap(&mut effect.category);
             effect.presets.iter_mut().for_each(|preset| swap(&mut preset.name));
-            for param in &mut effect.params {
-                swap(&mut param.name);
-                if let ParamKind::Popup { options, .. } = &mut param.kind {
-                    options.iter_mut().for_each(swap);
-                }
-            }
+            effect.params.iter_mut().for_each(|param| param.localise(&words));
         }
         self.panels.iter_mut().for_each(|panel| swap(&mut panel.title));
         for command in &mut self.commands {
@@ -214,6 +205,21 @@ impl Contributions {
                 format!("{kind} `{id}` names icon `{icon}`, which is not in craft_plugin::ICONS, so the app draws a letter; pick a name from ICONS")
             })
             .collect()
+    }
+}
+
+fn localised<'a>(label: &mut String, words: &impl Fn(&str) -> Option<&'a str>) {
+    if let Some(key) = label.strip_prefix('@') {
+        *label = words(key).unwrap_or(key).to_string();
+    }
+}
+
+impl Param {
+    fn localise<'a>(&mut self, words: &impl Fn(&str) -> Option<&'a str>) {
+        localised(&mut self.name, words);
+        if let ParamKind::Popup { options, .. } = &mut self.kind {
+            options.iter_mut().for_each(|option| localised(option, words));
+        }
     }
 }
 
@@ -1573,6 +1579,12 @@ impl Form {
             .iter()
             .try_for_each(|field| field.check_conditions("field", &self.fields))
             .map_err(|error| format!("form `{}`: {error}", self.title))
+    }
+
+    /// Replaces the title, field labels and popup options written as `"@key"`, as [`Contributions::localise`] does.
+    pub fn localise<'a>(&mut self, words: impl Fn(&str) -> Option<&'a str>) {
+        localised(&mut self.title, &words);
+        self.fields.iter_mut().for_each(|field| field.localise(&words));
     }
 
     pub fn defaults(&self) -> BTreeMap<String, Value> {

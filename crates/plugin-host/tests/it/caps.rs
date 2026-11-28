@@ -129,3 +129,38 @@ fn localised_labels_use_the_app_locale_then_its_language_then_english_then_the_k
     assert_eq!(shown, ["glow", "light", "amount", "hello"]);
     assert!(logs.iter().any(|line| line.starts_with("string table `strings/en.json` was not read: ")), "{logs:?}");
 }
+
+#[derive(Default)]
+struct Asked(Vec<craft_plugin::Form>);
+
+impl Host for Asked {
+    fn form(&mut self, form: &craft_plugin::Form) -> Result<Option<BTreeMap<String, Value>>, String> {
+        self.0.push(form.clone());
+        Ok(None)
+    }
+}
+
+#[test]
+fn a_form_shows_its_labels_from_the_plugins_string_table() {
+    craft_plugin_host::set_locale("de");
+    let mut manifest = manifest("test.localform");
+    manifest["strings"] = json!({"de": "strings/de.json"});
+    let ask = || {
+        let form = craft_plugin::Form::new("@title").field(Param::popup("mode", "@mode", &["@soft", "Hard"], 0)).field(Param::slider(
+            "size",
+            "@size",
+            1.0,
+            0.0..=2.0,
+        ));
+        craft_plugin::host::form(form).map(drop)
+    };
+    let table = r#"{"title": "Einstellungen", "mode": "Modus", "soft": "Weich"}"#;
+    let (_dir, loaded) = load(manifest, craft_plugin::Plugin::new().command("ask", "Ask", ask), &[("strings/de.json", table)]);
+    let mut asked = Asked::default();
+    loaded.unwrap().call::<()>(&craft_plugin::Call::Command { command: "ask".into() }, None, &mut asked).unwrap();
+    let form = &asked.0[0];
+    assert_eq!(form.title, "Einstellungen");
+    assert_eq!([form.fields[0].name.as_str(), form.fields[1].name.as_str()], ["Modus", "size"]);
+    assert!(matches!(&form.fields[0].kind, craft_plugin::ParamKind::Popup { options, .. } if options == &["Weich", "Hard"]));
+    assert_eq!([form.fields[0].id.as_str(), form.fields[1].id.as_str()], ["mode", "size"], "ids stay as the plugin wrote them");
+}
