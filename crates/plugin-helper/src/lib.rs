@@ -9,6 +9,8 @@ pub mod launch;
 mod native;
 #[cfg(all(feature = "native", any(target_os = "linux", target_os = "macos")))]
 mod sandbox;
+#[cfg(all(any(feature = "launch", feature = "native"), any(target_os = "linux", target_os = "macos")))]
+pub mod shared;
 #[cfg(feature = "testing")]
 pub mod testing;
 #[cfg(all(feature = "wasm-cache", not(target_family = "wasm")))]

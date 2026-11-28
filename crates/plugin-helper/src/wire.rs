@@ -56,24 +56,39 @@ pub fn read_bytes(from: impl Read, len: usize) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// How a call's pixel bytes are laid out: the sent bytes, then `blank` zero bytes the helper adds itself, and the
-/// byte range of that whole buffer the helper sends back in its reply.
+/// How a call's pixel bytes are laid out: `sent` bytes from the app, then `blank` zero bytes the helper adds itself.
+/// The helper returns the bytes in `returned`. A `shared` call keeps the whole buffer in the lane's shared memory
+/// and sends no pixels on the socket either way.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Staging {
+    pub shared: bool,
+    pub sent: usize,
     pub blank: usize,
     pub returned: Range<usize>,
 }
 
-pub const STAGING: usize = 24;
+impl Staging {
+    pub fn total(&self) -> usize {
+        self.sent + self.blank
+    }
+
+    /// The pixel bytes each side puts on the socket.
+    pub fn on_socket(&self) -> [usize; 2] {
+        if self.shared { [0, 0] } else { [self.sent, self.returned.len()] }
+    }
+}
+
+pub const STAGING: usize = 40;
 
 pub fn write_message(to: impl Write, kind: Kind, json: &[u8], bulk: &[&[u8]]) -> io::Result<()> {
     write_framed(to, kind, &[], json, bulk)
 }
 
-/// Writes a [`Kind::Call`] whose reply returns `staging.returned` of the staged pixels.
+/// Writes a [`Kind::Call`]; `bulk` holds the sent bytes unless the call is shared.
 pub fn write_call(to: impl Write, request: &[u8], bulk: &[&[u8]], staging: &Staging) -> io::Result<()> {
     let mut frame = [0; STAGING];
-    for (at, value) in [staging.blank, staging.returned.start, staging.returned.end].into_iter().enumerate() {
+    let words = [usize::from(staging.shared), staging.sent, staging.blank, staging.returned.start, staging.returned.end];
+    for (at, value) in words.into_iter().enumerate() {
         frame[at * 8..at * 8 + 8].copy_from_slice(&(value as u64).to_le_bytes());
     }
     write_framed(to, Kind::Call, &frame, request, bulk)
@@ -83,15 +98,19 @@ pub fn write_call(to: impl Write, request: &[u8], bulk: &[&[u8]], staging: &Stag
 pub fn read_staging(mut from: impl Read, bulk: usize) -> io::Result<Staging> {
     let mut frame = [0; STAGING];
     from.read_exact(&mut frame)?;
-    let [blank, start, end] = std::array::from_fn(|at| {
+    let [shared, sent, blank, start, end] = std::array::from_fn(|at| {
         let word: [u8; 8] = frame[at * 8..at * 8 + 8].try_into().unwrap_or_default();
         usize::try_from(u64::from_le_bytes(word)).unwrap_or(usize::MAX)
     });
-    let total = bulk.checked_add(blank).filter(|&total| total <= BULK_LIMIT).ok_or_else(|| invalid("helper message is too large"))?;
+    let staging = Staging { shared: shared == 1, sent, blank, returned: start..end };
+    let total = sent.checked_add(blank).filter(|&total| total <= BULK_LIMIT).ok_or_else(|| invalid("helper message is too large"))?;
+    if shared > 1 || staging.on_socket()[0] != bulk {
+        return Err(invalid("the call's pixels do not match its staging"));
+    }
     if start > end || end > total {
         return Err(invalid("the call returns pixels outside its staged buffer"));
     }
-    Ok(Staging { blank, returned: start..end })
+    Ok(staging)
 }
 
 fn write_framed(mut to: impl Write, kind: Kind, frame: &[u8], json: &[u8], bulk: &[&[u8]]) -> io::Result<()> {

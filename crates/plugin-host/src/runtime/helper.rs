@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use craft_plugin::Pixel;
 use craft_plugin_helper::launch::{self, Launched};
+use craft_plugin_helper::shared::Shared;
 use craft_plugin_helper::wire::{self, Kind};
 use serde::de::DeserializeOwned;
 
@@ -24,6 +25,7 @@ const QUARANTINED: &str = "its native helper stopped four times";
 const CANCELLATION_POLL: Duration = Duration::from_millis(50);
 const MAX_LANES: usize = 16;
 const SOCKET_BUFFER: usize = 4 << 20;
+const SHARED_BYTES: usize = 1 << 30;
 
 pub(super) struct Helper {
     bundle: Bundle,
@@ -48,8 +50,11 @@ struct State {
     crashes: u8,
 }
 
+type Lanes = Vec<(UnixStream, Option<Shared>)>;
+
 struct Lane {
     socket: UnixStream,
+    shared: Option<Shared>,
     generation: u64,
 }
 
@@ -109,15 +114,17 @@ impl Helper {
         let result = (|| {
             if lease.lane.is_none() {
                 let (child, mut lanes) = self.spawn()?;
-                let first = lanes.remove(0);
-                let warning = ready(&first, deadline()?, cancelled)?;
+                let (warning, mapped) = ready(&lanes[0].0, deadline()?, cancelled)?;
                 if let Some(warning) = warning {
                     cx.plugin.journal.push(craft_plugin::LogLevel::Warn, warning);
                 }
-                lease.lane = Some(self.started(child, first, lanes)?);
+                if !mapped {
+                    lanes.iter_mut().for_each(|(_, shared)| *shared = None);
+                }
+                lease.lane = Some(self.started(child, lanes)?);
             }
-            let lane = lease.lane.as_ref().ok_or_else(|| PluginError::Trap("the helper is unavailable".into()))?;
-            exchange(&lane.socket, request, pixels, cx, deadline()?, cancelled, self)
+            let lane = lease.lane.as_mut().ok_or_else(|| PluginError::Trap("the helper is unavailable".into()))?;
+            exchange(lane, request, pixels, cx, deadline()?, cancelled, self)
         })();
         if let Err(error) = &result {
             lease.failed = true;
@@ -126,15 +133,17 @@ impl Helper {
         result
     }
 
-    fn started(&self, child: Launched, first: UnixStream, more: Vec<UnixStream>) -> Result<Lane, PluginError> {
+    fn started(&self, child: Launched, lanes: Lanes) -> Result<Lane, PluginError> {
         let mut state = self.state.lock().map_err(|_| stopped())?;
         state.generation += 1;
         let generation = state.generation;
         state.child = Some(child);
-        state.free = more.into_iter().map(|socket| Lane { socket, generation }).collect();
+        let mut lanes = lanes.into_iter().map(|(socket, shared)| Lane { socket, shared, generation });
+        let first = lanes.next().ok_or_else(|| PluginError::Trap("the helper has no lanes".into()))?;
+        state.free = lanes.collect();
         state.starting = false;
         self.available.notify_all();
-        Ok(Lane { socket: first, generation })
+        Ok(first)
     }
 
     fn acquire(&self, cancelled: Option<&dyn Fn() -> bool>, budget: Duration, on_task_thread: bool) -> Result<Lease<'_>, PluginError> {
@@ -172,7 +181,7 @@ impl Helper {
         }
     }
 
-    fn spawn(&self) -> Result<(Launched, Vec<UnixStream>), PluginError> {
+    fn spawn(&self) -> Result<(Launched, Lanes), PluginError> {
         crate::measure::add(|live| &live.helper_spawns, 1);
         let entry = self.run.entry_path().map_err(|error| PluginError::Load(error.to_string()))?;
         let (entry, bundle, data) = paths(&entry, &self.run.dir, &self.data, &self.protected, self.bundle.roots()).map_err(load_error)?;
@@ -186,13 +195,22 @@ impl Helper {
             lanes.push(socket);
             ends.push(OwnedFd::from(child_socket));
         }
+        let regions: Option<Vec<Shared>> = (0..count).map(|_| Shared::create(SHARED_BYTES).ok()).collect();
+        let shares: Option<Vec<OwnedFd>> = regions.iter().flatten().map(|region| region.share().ok()).collect();
+        let (regions, shares) = match shares {
+            Some(shares) if regions.is_some() => (regions, shares),
+            _ => (None, Vec::new()),
+        };
+        let shared_bytes = if regions.is_some() { SHARED_BYTES } else { 0 };
         let first = ends.remove(0);
+        ends.extend(shares);
         let mut command = sandboxed_command(&helper, &bundle, &data);
         command
             .arg("--craft-plugin-helper")
             .args([&entry, &bundle, &data])
             .arg(std::process::id().to_string())
             .arg(count.to_string())
+            .arg(shared_bytes.to_string())
             .env_clear()
             .current_dir(&data)
             .stdin(Stdio::from(first))
@@ -200,7 +218,8 @@ impl Helper {
             .stderr(Stdio::null());
         launch::pass_fds(&mut command, ends);
         let child = launch::spawn(command).map_err(|error| PluginError::Load(format!("{}: {error}", helper.display())))?;
-        Ok((child, lanes))
+        let mut regions = regions.unwrap_or_default().into_iter().map(Some);
+        Ok((child, lanes.into_iter().map(|socket| (socket, regions.next().flatten())).collect()))
     }
 
     fn waiting_for_task_host(&self, on_task_thread: bool, waiting: bool) {
@@ -328,7 +347,7 @@ impl Drop for Lease<'_> {
     }
 }
 
-fn ready(socket: &UnixStream, deadline: Instant, cancelled: Option<&dyn Fn() -> bool>) -> Result<Option<String>, PluginError> {
+fn ready(socket: &UnixStream, deadline: Instant, cancelled: Option<&dyn Fn() -> bool>) -> Result<(Option<String>, bool), PluginError> {
     let mut socket = Timed { socket, deadline, cancelled };
     let header = received(wire::read_header(&mut socket).map_err(call_error)?);
     if header.bulk != 0 {
@@ -343,7 +362,7 @@ fn ready(socket: &UnixStream, deadline: Instant, cancelled: Option<&dyn Fn() -> 
 }
 
 fn exchange(
-    socket: &UnixStream,
+    Lane { socket, shared, .. }: &mut Lane,
     request: &[u8],
     pixels: Io<'_>,
     cx: &mut HostCx<'_>,
@@ -357,15 +376,34 @@ fn exchange(
     let (parts, blank) = pixels.parts(false);
     let payload = parts.map(bytemuck::cast_slice::<Pixel, u8>);
     let returned = pixels.returned();
-    let staging = wire::Staging { blank, returned: returned.start * PIXEL..returned.end * PIXEL };
-    sent(wire::STAGING + request.len(), payload.iter().map(|part| part.len()).sum());
-    wire::write_call(&mut socket, request, &payload, &staging).map_err(call_error)?;
+    let sent_bytes = payload.iter().map(|part| part.len()).sum();
+    let region = shared.as_mut().filter(|region| sent_bytes + blank <= region.len());
+    let mut staging = wire::Staging { shared: region.is_some(), sent: sent_bytes, blank, returned: returned.start * PIXEL..returned.end * PIXEL };
+    let [to_helper, from_helper] = staging.on_socket();
+    sent(wire::STAGING + request.len(), to_helper);
+    match region {
+        Some(region) => {
+            let mut at = 0;
+            for part in payload {
+                region.bytes()[at..at + part.len()].copy_from_slice(part);
+                at += part.len();
+            }
+            wire::write_call(&mut socket, request, &[], &staging).map_err(call_error)?;
+        }
+        None => {
+            staging.shared = false;
+            wire::write_call(&mut socket, request, &payload, &staging).map_err(call_error)?;
+        }
+    }
     loop {
         let header = received(wire::read_header(&mut socket).map_err(call_error)?);
         match header.kind {
-            Kind::Reply if header.bulk == staging.returned.len() => {
+            Kind::Reply if header.bulk == from_helper => {
                 let reply = wire::read_bytes(&mut socket, header.json).map_err(call_error)?;
-                receive_pixels(&mut socket, returned.start, header.bulk, pixels.written(&reply)).map_err(call_error)?;
+                match shared.as_mut().filter(|_| staging.shared) {
+                    Some(region) => copy_out(region, staging.total(), pixels.written(&reply)).map_err(call_error)?,
+                    None => receive_pixels(&mut socket, returned.start, header.bulk, pixels.written(&reply)).map_err(call_error)?,
+                }
                 return Ok(reply);
             }
             Kind::HostCall if header.bulk <= BUDGET => answer_host(&mut socket, header, cx, helper).map_err(call_error)?,
@@ -404,6 +442,15 @@ fn sent(json: usize, bulk: usize) {
 fn received(header: wire::Header) -> wire::Header {
     sent(header.json, header.bulk);
     header
+}
+
+fn copy_out(region: &mut Shared, total: usize, written: Option<(usize, &mut [Pixel])>) -> io::Result<()> {
+    let Some((first, output)) = written else { return Ok(()) };
+    let output: &mut [u8] = bytemuck::cast_slice_mut(output);
+    let start = first * size_of::<Pixel>();
+    let staged = region.bytes().get(start..start + output.len()).filter(|_| start + output.len() <= total);
+    output.copy_from_slice(staged.ok_or_else(|| wire::invalid("the helper's reply is missing pixels"))?);
+    Ok(())
 }
 
 fn receive_pixels(socket: &mut impl Read, from: usize, total: usize, written: Option<(usize, &mut [Pixel])>) -> io::Result<()> {
