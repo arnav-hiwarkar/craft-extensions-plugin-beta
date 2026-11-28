@@ -96,6 +96,21 @@ impl Effect for HostCalls {
     }
 }
 
+struct AskMasks;
+
+impl Effect for AskMasks {
+    fn spec(&self) -> EffectSpec {
+        EffectSpec::new("ask-masks", "Ask Masks", "Probe").param(Param::slider("calls", "Calls", 0.0, 0.0..=1000.0))
+    }
+
+    fn render(&self, cx: &Cx, _frame: &mut Frame) -> Result<()> {
+        (0..cx.f("calls") as u64).for_each(|_| {
+            cx.masks();
+        });
+        Ok(())
+    }
+}
+
 struct Drift {
     declared: bool,
 }
@@ -1117,6 +1132,22 @@ impl Effect for HalfDone {
     }
 }
 
+struct LateTrap;
+
+impl Effect for LateTrap {
+    fn spec(&self) -> EffectSpec {
+        EffectSpec::new("late-trap", "Late Trap", "Probe")
+    }
+
+    fn render(&self, cx: &Cx, frame: &mut Frame) -> Result<()> {
+        frame.pixels.fill([9.0; 4]);
+        if frame.origin[1] + frame.height < cx.size[1] as usize {
+            return Ok(());
+        }
+        panic!("gave up half way")
+    }
+}
+
 struct MarkBand;
 
 impl Effect for MarkBand {
@@ -1458,6 +1489,8 @@ fn make() -> Plugin {
         .effect(SceneLater)
         .effect(Spin)
         .effect(HalfDone)
+        .effect(LateTrap)
+        .effect(AskMasks)
         .effect(MarkBand)
         .effect(Recurse)
         .effect(Memo)
