@@ -23,6 +23,17 @@ pub trait Live: Send + Sync + 'static {
     fn stopped(&self) -> bool;
 }
 
+#[cfg(not(target_family = "wasm"))]
+impl Live for crate::lifecycle::Loaded {
+    fn plugin(&self) -> &str {
+        &self.bundle.manifest.id
+    }
+
+    fn stopped(&self) -> bool {
+        crate::lifecycle::Loaded::stopped(self)
+    }
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
