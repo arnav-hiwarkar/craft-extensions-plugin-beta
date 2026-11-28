@@ -24,12 +24,24 @@ pub enum Incompatible {
     Older { app: String, needs: String },
     #[error("Needs {app} {needs}; this is {has}")]
     Range { app: String, needs: String, has: String },
+    #[error("Made for particular versions of {app}, and this caller did not say which version it is")]
+    Unversioned { app: String },
 }
 
 impl App {
     /// `id` at `version`, hosting this build's plugin API.
     pub fn new(id: &str, name: &str, version: &str) -> App {
         App { id: id.to_string(), name: name.to_string(), version: version.to_string(), api: API }
+    }
+
+    /// `id` when the caller does not know the app's version: it runs only releases that name no app versions.
+    pub fn unversioned(id: &str) -> App {
+        App { id: id.to_string(), name: id.to_string(), version: String::new(), api: API }
+    }
+
+    /// Whether the version is known, so the store may remember it for other apps' changes.
+    pub fn is_versioned(&self) -> bool {
+        !self.version.is_empty()
     }
 
     /// Whether this app runs `manifest`, and if not, why.
@@ -49,6 +61,9 @@ impl App {
         }
         let app = self.name.clone();
         let range = apps.get(&self.id).ok_or_else(|| Incompatible::NotFor { app: app.clone() })?;
+        if !self.is_versioned() {
+            return Err(Incompatible::Unversioned { app });
+        }
         let unmet = || Incompatible::Range { app: app.clone(), needs: range.clone(), has: self.version.clone() };
         let req = semver::VersionReq::parse(range).map_err(|_| unmet())?;
         let version = semver::Version::parse(&self.version).map_err(|_| unmet())?;
@@ -98,5 +113,13 @@ mod tests {
         assert_eq!(other.to_string(), "Not made for EffectCraft");
         let api = ec.runs_release(API + 1, &BTreeMap::new()).unwrap_err();
         assert_eq!(api.to_string(), format!("Built for a newer plugin API ({}; this app has {API})", API + 1));
+    }
+
+    #[test]
+    fn an_unversioned_app_runs_only_releases_that_name_no_app_versions() {
+        let unknown = App::unversioned("effectcraft");
+        assert_eq!(unknown.runs_release(1, &BTreeMap::new()), Ok(()));
+        assert_eq!(unknown.runs_release(1, &ranges(&[("effectcraft", "*")])), Err(Incompatible::Unversioned { app: "effectcraft".into() }));
+        assert!(matches!(unknown.runs_release(API + 1, &BTreeMap::new()), Err(Incompatible::Api { .. })));
     }
 }

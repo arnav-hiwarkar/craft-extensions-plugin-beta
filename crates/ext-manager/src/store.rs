@@ -276,9 +276,11 @@ impl StoreBackend {
     }
 
     /// Downloads the newest release an app in scope can run into a private file, checks it, installs exactly that
-    /// file (with `bind`, as one update that moves covered apps that can run it), and keeps a copy for rollback.
-    /// Refused with the reason when the only releases newer than `above` are ones no app in scope can run.
-    fn fetch_release(&mut self, id: &str, bind: bool, above: Option<Version>) -> Result<(), String> {
+    /// file (for an update, as one change that moves covered apps that can run it, and only while the installed
+    /// one it updates is still current), and keeps a copy for rollback. An update is refused with the reason when
+    /// the only newer releases are ones no app in scope can run.
+    fn fetch_release(&mut self, id: &str, update: Option<&Bundle>) -> Result<(), String> {
+        let above = update.map(|bundle| Version::parse(&bundle.manifest.version).map_err(|e| e.to_string())).transpose()?;
         let eid = eid(id)?;
         let index = self.install_index()?;
         self.load_revocations()?;
@@ -299,11 +301,12 @@ impl StoreBackend {
             return Err(format!("the download is {} {}, not {id} {}", manifest.id, manifest.version, release.version));
         }
         let origin = Origin::store(&download.archive_sha256, &row.vendor);
-        if bind {
-            self.shared().install_and_rebind(download.path(), origin).map_err(|e| e.to_string())?;
-        } else {
-            self.shared().install_from_store(download.path(), origin).map_err(|e| e.to_string())?;
+        match update.and_then(Bundle::installation) {
+            Some(installation) => self.shared().update_from_store(download.path(), origin, installation).map(|_| ()),
+            None if update.is_some() => return Err(format!("{id} is not installed")),
+            None => self.shared().install_from_store(download.path(), origin).map(|_| ()),
         }
+        .map_err(|e| e.to_string())?;
         self.keep(id, &manifest.version, download.path())?;
         self.reload();
         Ok(())
@@ -467,7 +470,7 @@ impl Backend for StoreBackend {
         self.reload();
         match source {
             Source::Catalogue(id) => {
-                self.fetch_release(&id, false, None)?;
+                self.fetch_release(&id, None)?;
                 Ok(id)
             }
             Source::File(path) => {
@@ -536,8 +539,8 @@ impl Backend for StoreBackend {
 
     fn update(&mut self, id: &str) -> Result<(), String> {
         self.reload();
-        let have = self.bundle(id).ok().and_then(|b| Version::parse(&b.manifest.version).ok());
-        self.fetch_release(id, true, have)
+        let installed = self.bundle(id)?;
+        self.fetch_release(id, Some(&installed))
     }
 
     /// Points the store back at the newest version older than the current one: a version still installed (an app

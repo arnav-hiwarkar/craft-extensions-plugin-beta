@@ -245,8 +245,8 @@ fn every_change_rereads_the_cached_revocations_and_a_damaged_cache_refuses_it() 
     assert_eq!(enabled_apps(&mut store), vec!["effectcraft"]);
 }
 
-fn running_version(world: &World, app: &str) -> Option<String> {
-    let registry = craft_ext_store::Registry::for_app(world.suite.path(), app);
+fn running_version(world: &World, app: &App) -> Option<String> {
+    let registry = craft_ext_store::Registry::for_app_at(world.suite.path(), app);
     let bundle = registry.bundle(ID)?;
     registry.approved(&bundle).ok().map(|approved| approved.bundle.manifest.version)
 }
@@ -266,8 +266,8 @@ fn a_wider_update_waits_for_each_apps_approval_and_only_the_app_that_consents_mo
     let waiting = later.installed().remove(0);
     assert_eq!(waiting.card.version, "3.0.0", "the manager shows the update waiting for approval");
     assert_eq!(waiting.enabled.iter().map(|e| e.version.as_str()).collect::<Vec<_>>(), ["1.0.0", "1.0.0"]);
-    assert_eq!(running_version(&world, "effectcraft").as_deref(), Some("1.0.0"));
-    assert_eq!(running_version(&world, "photocraft").as_deref(), Some("1.0.0"));
+    assert_eq!(running_version(&world, &ec("1.0.0")).as_deref(), Some("1.0.0"));
+    assert_eq!(running_version(&world, &pc("1.0.0")).as_deref(), Some("1.0.0"));
 
     let app = |id: &str| AppInfo { id: id.to_string(), name: id.to_string(), version: "1.0.0".to_string() };
     let mut model = Model::new(Scope::Suite { apps: vec![app("effectcraft"), app("photocraft")] });
@@ -277,15 +277,15 @@ fn a_wider_update_waits_for_each_apps_approval_and_only_the_app_that_consents_mo
     model.apply_sync(&mut later, Action::Fix { plugin: ID.to_string(), app: Some("effectcraft".to_string()), fix: Fix::Review });
     assert_eq!(model.consent().and_then(|c| c.digest.clone()), waiting.digest, "the sheet is bound to the waiting version");
     model.apply_sync(&mut later, Action::Allow);
-    assert_eq!(running_version(&world, "effectcraft").as_deref(), Some("3.0.0"));
-    assert_eq!(running_version(&world, "photocraft").as_deref(), Some("1.0.0"), "an app without consent stays on its version");
+    assert_eq!(running_version(&world, &ec("1.0.0")).as_deref(), Some("3.0.0"));
+    assert_eq!(running_version(&world, &pc("1.0.0")).as_deref(), Some("1.0.0"), "an app without consent stays on its version");
     let photocraft = craft_ext_store::Registry::for_app(world.suite.path(), "photocraft");
     assert_eq!(photocraft.pending(ID).and_then(|b| b.folder_digest()), waiting.digest);
     assert_eq!(photocraft.versions(ID).iter().map(|b| b.manifest.version.as_str()).collect::<Vec<_>>(), ["1.0.0", "3.0.0"]);
 
     later.rollback(ID).unwrap();
     assert_eq!(later.installed()[0].card.version, "1.0.0", "the version an app still runs is the rollback target");
-    assert_eq!(running_version(&world, "effectcraft").as_deref(), Some("1.0.0"));
+    assert_eq!(running_version(&world, &ec("1.0.0")).as_deref(), Some("1.0.0"));
     assert_eq!(photocraft.versions(ID).len(), 1, "the newer version nobody uses is collected");
 
     later.uninstall(ID).unwrap();
@@ -316,7 +316,7 @@ fn compat_an_update_for_a_newer_app_keeps_the_installed_release_and_names_the_ve
     assert_eq!((updates.len(), &updates[0].card.held), (1, &plugin.card.held), "Updates lists it with its reason");
     model.apply_sync(&mut later, Action::UpdateAll);
     assert_eq!(later.update(ID).unwrap_err(), format!("{ID} 2.0.0: {NEEDS_NEWER_EC}"));
-    assert_eq!(running_version(&world, "effectcraft").as_deref(), Some("1.0.0"));
+    assert_eq!(running_version(&world, &ec("0.9.0")).as_deref(), Some("1.0.0"));
     assert_eq!(later.installed()[0].card.version, "1.0.0");
 
     let file = world.dist.path().join("assets/glow-2.0.0.craftplugin");
@@ -324,7 +324,7 @@ fn compat_an_update_for_a_newer_app_keeps_the_installed_release_and_names_the_ve
     assert!(refused.ends_with(NEEDS_NEWER_EC), "{refused}");
 
     world.open_as(vec![ec("0.10.0")]).update(ID).unwrap();
-    assert_eq!(running_version(&world, "effectcraft").as_deref(), Some("2.0.0"), "the app that can run it moves");
+    assert_eq!(running_version(&world, &ec("0.10.0")).as_deref(), Some("2.0.0"), "the app that can run it moves");
 }
 
 #[test]
@@ -344,8 +344,8 @@ fn compat_in_the_launcher_an_update_moves_and_turns_on_only_the_apps_that_can_ru
     world.publish_releases(2, &[("1.0.0", ""), ("2.0.0", r#""apps":{"effectcraft":">=0.10","photocraft":">=1"}"#)]);
     let mut later = open();
     later.update(ID).unwrap();
-    assert_eq!(running_version(&world, "photocraft").as_deref(), Some("2.0.0"));
-    assert_eq!(running_version(&world, "effectcraft").as_deref(), Some("1.0.0"), "an app that cannot run the update keeps its release");
+    assert_eq!(running_version(&world, &pc("1.2.0")).as_deref(), Some("2.0.0"));
+    assert_eq!(running_version(&world, &ec("0.9.0")).as_deref(), Some("1.0.0"), "an app that cannot run the update keeps its release");
     let effectcraft = craft_ext_store::Registry::for_app_at(world.suite.path(), &ec("0.9.0"));
     assert!(effectcraft.pending(ID).is_none(), "it is not an update waiting for approval");
 
