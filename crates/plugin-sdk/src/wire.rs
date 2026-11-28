@@ -1614,6 +1614,7 @@ pub enum HostCall {
     ShowPanel { panel: String, instance: Option<String> },
     CommandState { command: String, enabled: bool, checked: Option<bool> },
     ClosePanel { panel: String, instance: Option<String> },
+    Locale,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
