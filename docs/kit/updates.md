@@ -9,16 +9,19 @@ Installed releases never change. All store metadata is in one file, written by o
 | `<suite>/plugins/<id>/<digest>/` | One installed release, named by its bundle digest. Holds `.leases/`, which is outside the digest. |
 | `<suite>/plugins/.tmp/` | Unpacking and deleting happen here. Anything left in it is garbage. |
 | `<suite>/plugins/.data/<id>/` | The plugin's data. One folder per id, shared by all its releases. |
-| `<suite>/store.json` | All metadata. Per plugin: the current digest and every recorded release (`{digest: {version, origins}}`). Per app: each plugin's approved version and digest, grants, the full-access choice and enabled. Plus quarantine records keyed by (app, id, digest) and the generation counter. |
+| `<suite>/store.json` | All metadata. It has a required `schema` (1). Per plugin: an installation id (new for every install after an uninstall), the current digest and every recorded release (`{digest: {version, origins}}`). Per app: each plugin's approved version and digest, grants, the full-access choice and enabled. Plus quarantine records keyed by (app, id, digest) and the generation counter. |
 | `<suite>/store.lock` | The one store lock. |
+| `<suite>/store.created` | Written once the store exists, so a missing `store.json` is an error, never a new store. |
 | `<suite>/apps/<app>/.runs/` | Crash markers for the app's running processes. |
 
 ## Rules
 
 1. **One change.** Every operation takes the store lock exclusively and reads `store.json`. It changes the
    store in memory, collects garbage, and writes the file back: a temporary file in the same folder, fsync,
-   rename, fsync of the folder. Then it releases the lock. Nothing is written if the operation fails or if
-   `store.json` cannot be read. There are no intents, no replay and no other metadata files.
+   rename, fsync of the folder. Then it releases the lock. Nothing is written, and nothing is collected, if the
+   operation fails or if `store.json` is unreadable, invalid, lacks its schema, or is missing after
+   `store.created` was written. The first change writes an empty store (and `store.created`) before it
+   publishes anything. There are no intents, no replay and no other metadata files.
 2. **Publish before naming.** An install unpacks or copies into `.tmp/<random>/`, then hashes and checks
    those bytes. It syncs every file and folder, creates and syncs `<id>/` when needed, renames to
    `<id>/<digest>/`, and syncs `<id>/`. Only then does the same change record the release, add its origin to
@@ -26,8 +29,8 @@ Installed releases never change. All store metadata is in one file, written by o
    leaves an orphan folder that no metadata names. The next change collects it. Installing the same bytes
    again only adds the new origin.
 3. **Approve.** In one change, the store reads the digest folder and checks that its files hash to its name
-   (and to the digest the sheet showed). It checks that the plugin is still installed and that the digest is
-   one of its recorded releases. It checks revocations against every recorded origin. Then it writes the
+   (and to the digest the sheet showed). It checks that the plugin is still installed, in the installation the
+   sheet showed, and that the digest is one of its recorded releases. It checks revocations against every recorded origin. Then it writes the
    consent and the full-access choice together and clears this app's quarantine for the plugin.
 4. **Load.** `Registry::approved` takes the store lock shared and reads `store.json` for a fresh consent.
    It checks that the plugin is still installed, takes the lease under that lock, then releases it. Next it
@@ -44,20 +47,25 @@ Installed releases never change. All store metadata is in one file, written by o
    onto it, in one change. If no older release is recorded, the manager reinstalls the verified kept
    download with `install_and_rebind`.
 7. **Collect.** In every change, the store deletes each digest folder that no consent and no current release
-   names and that no held lease protects. Its record leaves `store.json` in the same write, and the folder is
-   deleted after the write by renaming it into `.tmp/`. A lease file nobody holds a lock on is stale and does
-   not count. If any lease cannot be read, nothing is deleted.
+   names and that no held lease protects. Its record leaves `store.json` in the same write, together with
+   quarantine records for it, and the folder is deleted after the write by renaming it into `.tmp/`. A lease
+   file nobody holds a lock on is stale and does not count. Every lease of every folder, named or not, is read
+   first. If any of them cannot be read, nothing is deleted.
 8. **Uninstall.** One change removes the plugin's record, every app's consent for it and its quarantine
-   records. A sheet shown before the uninstall then finds nothing to approve. A reinstall starts with no
-   consents. A folder a running app still leases stays on disk but is invisible. A later change collects it.
-9. **Quarantine.** A helper that keeps crashing, or a run that ended without a clean quit, quarantines exactly
-   (app, id, digest) in `store.json`. Crash markers record each unsandboxed plugin with its approved digest.
-10. **Convert.** If `store.json` is missing and an older layout exists, the store converts it once under the
-    store lock. It moves the mutable `<plugins>/<id>/` folders through `.convert-<random>` into
+   records. A sheet shown before the uninstall then finds nothing to approve. A reinstall starts a new
+   installation with no consents, so that sheet stays refused even when the same bytes come back. A folder a running app still leases stays on disk but is invisible. A later change collects it.
+9. **Quarantine.** A helper that keeps crashing quarantines exactly (app, id, the digest it loaded). A run that
+   ended without a clean quit quarantines each unsandboxed plugin at the digest its marker recorded. The same
+   commit records the marker as consumed, so a marker left by a crash after the commit is not counted again.
+10. **Convert.** The store converts an older layout once, under the store lock. It only does so when no store
+    was ever created here and there is positive evidence of an old layout: a per-app `state.json`, a
+    `<plugins>/<id>/.current`, a mutable `<plugins>/<id>/plugin.json`, or folders an old install or
+    conversion left. Bare digest folders never count. It moves the mutable `<plugins>/<id>/` folders through `.convert-<random>` into
     `<id>/<digest>/`. It then reads the per-app `state.json` files, `.current`, `.origin.json` (one record or
     a list) and old quarantines, and writes `store.json` last. Only after that does it delete the old files.
-    Old `.intent.json` files are dropped, not replayed. A conversion stopped early runs again from what is on
-    disk.
+    Each converted id gets a `.current` right after its folder is published, so a rerun still finds it. Any
+    failed move, sync or read stops the conversion: nothing is committed, the old files stay, and the next
+    change tries again. Old `.intent.json` files are dropped, not replayed.
 
 ## API (`craft_ext_store::Registry`)
 
@@ -68,7 +76,9 @@ Installed releases never change. All store metadata is in one file, written by o
 - `origins(id)`, `origin(id)`: where the current release came from.
 - `pending(id)`: the current release, when this app approved another one and its consent does not cover the
   current one.
-- `approve(&bundle)`, `approve_digest(&bundle, shown)`, `approve_choosing(&bundle, shown, unsandboxed)`.
+- `approve(&bundle)`, `approve_digest(&bundle, shown)`, `approve_choosing(&bundle, shown, unsandboxed)`: the
+  bundle must come from this registry (`current`, `version`, `bundle`, `pending`, an install) or carry the
+  installation its sheet showed (`Bundle::shown_in`); `Bundle::installation()` reads it.
 - `install`, `install_from_store`, `install_and_rebind(archive, origin)`, `rebind(id)`,
   `roll_back(id, digest)`, `uninstall(id)`, `disable(id)`.
 - `approved(&bundle)`: the load check. It holds a lease. `revocation_of(&bundle)` uses the origins recorded

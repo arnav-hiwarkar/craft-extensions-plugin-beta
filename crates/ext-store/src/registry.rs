@@ -42,6 +42,8 @@ pub const DOWNLOADS_DIR: &str = "downloads";
 /// `<suite>/catalogue/`: the verified catalogue cache.
 pub const CATALOGUE_DIR: &str = "catalogue";
 const STORE_LOCK: &str = "store.lock";
+const STORE_CREATED: &str = "store.created";
+const STORE_SCHEMA: u32 = 1;
 const STORE_NEW: &str = "store.json.new";
 const LEASES_DIR: &str = ".leases";
 const TMP_DIR: &str = ".tmp";
@@ -182,6 +184,7 @@ pub struct Bundle {
     roots: Option<Roots>,
     quarantine: Option<Quarantine>,
     lease: Option<Arc<Lease>>,
+    installation: Option<String>,
 }
 
 /// The folders a registry designates for a running bundle.
@@ -201,7 +204,7 @@ impl Bundle {
 
     fn new(dir: &Path, manifest: Manifest) -> Bundle {
         let mode = manifest.mode(false);
-        Bundle { dir: dir.to_path_buf(), manifest, mode, protected_paths: None, roots: None, quarantine: None, lease: None }
+        Bundle { dir: dir.to_path_buf(), manifest, mode, protected_paths: None, roots: None, quarantine: None, lease: None, installation: None }
     }
 
     pub fn protected_paths(&self) -> Option<&[PathBuf]> {
@@ -218,20 +221,32 @@ impl Bundle {
         self.lease.is_some()
     }
 
+    /// The installation this bundle was read from: a new one begins with every install after an uninstall.
+    pub fn installation(&self) -> Option<&str> {
+        self.installation.as_deref()
+    }
+
+    /// This bundle as the person was shown it, in `installation`; an approval of it is refused once the
+    /// plugin was uninstalled and installed again.
+    pub fn shown_in(mut self, installation: &str) -> Bundle {
+        self.installation = Some(installation.to_string());
+        self
+    }
+
     /// The digest this bundle's folder is named by, for a folder in a registry.
     pub fn folder_digest(&self) -> Option<String> {
         self.dir.file_name().and_then(|name| name.to_str()).filter(|name| is_digest(name)).map(str::to_string)
     }
 
-    /// Records a quarantine for exactly the approval this bundle was loaded under (app, id and digest).
+    /// Records a quarantine for exactly the digest this bundle was loaded from, in the app that loaded it.
     pub fn quarantine(&self, reason: &str) -> Result<(), BundleError> {
         let Some(approval) = &self.quarantine else { return Ok(()) };
         let mut registry = Registry::with(approval.paths.clone());
         let (app, id, digest) = (&approval.paths.app, &approval.id, &approval.digest);
         registry.change(|_, store| {
-            let approved = store.apps.get(app).and_then(|consents| consents.get(id)).and_then(|consent| consent.approved.as_ref());
+            let recorded = store.plugins.get(id).is_some_and(|plugin| plugin.versions.contains_key(digest));
             let known = store.quarantined.iter().any(|q| &q.app == app && &q.id == id && &q.digest == digest);
-            if approved.is_some_and(|approved| &approved.digest == digest) && !known {
+            if recorded && !known {
                 store.quarantined.push(Quarantined { app: app.clone(), id: id.clone(), digest: digest.clone(), reason: reason.to_owned() });
             }
             Ok(())
@@ -345,9 +360,10 @@ pub struct ApprovedBundle {
 
 type Consents = BTreeMap<String, Consent>;
 
-/// Everything `store.json` holds.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+/// Everything `store.json` holds. `schema` is required, so an empty object is not a store.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 struct Store {
+    schema: u32,
     #[serde(default)]
     generation: u64,
     #[serde(default)]
@@ -356,11 +372,16 @@ struct Store {
     apps: BTreeMap<String, Consents>,
     #[serde(default)]
     quarantined: Vec<Quarantined>,
+    /// Run markers already turned into quarantines, as `<app>/<file name>`, so a marker left by a crash
+    /// after the commit is not counted twice.
+    #[serde(default)]
+    consumed: BTreeSet<String>,
 }
 
 /// One installed plugin: the digest the store offers and every recorded release.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 struct Installed {
+    installation: String,
     current: String,
     #[serde(default)]
     versions: BTreeMap<String, Release>,
@@ -383,6 +404,17 @@ struct Quarantined {
 }
 
 impl Store {
+    fn fresh() -> Store {
+        Store {
+            schema: STORE_SCHEMA,
+            generation: 0,
+            plugins: BTreeMap::new(),
+            apps: BTreeMap::new(),
+            quarantined: Vec::new(),
+            consumed: BTreeSet::new(),
+        }
+    }
+
     fn consents(&self, app: &str) -> Consents {
         let mut consents = self.apps.get(app).cloned().unwrap_or_default();
         for (id, consent) in &mut consents {
@@ -484,13 +516,27 @@ impl Registry {
     fn needs_tidy(&self) -> bool {
         let tmp = std::fs::read_dir(self.paths.root.join(TMP_DIR)).is_ok_and(|mut inside| inside.next().is_some());
         let leftovers = self.entries().iter().any(|(name, _)| [OLD_UNPACKING_DIR, OLD_INSTALLING_DIR].iter().any(|prefix| name.starts_with(prefix)));
-        tmp || leftovers || (!self.store_file().exists() && self.has_old_layout())
+        tmp || leftovers || self.must_convert()
     }
 
-    fn has_old_layout(&self) -> bool {
+    fn created(&self) -> bool {
+        self.paths.meta.join(STORE_CREATED).exists() || self.store_file().exists()
+    }
+
+    /// Conversion runs only for a store never created, and only on positive evidence of an older layout:
+    /// a per-app `state.json`, a `<plugins>/<id>/.current`, a mutable `<plugins>/<id>/plugin.json` or the
+    /// folders an interrupted old install or conversion left. Bare digest folders are never evidence.
+    fn must_convert(&self) -> bool {
+        if self.created() {
+            return false;
+        }
         let content = self.entries().iter().any(|(name, path)| {
-            path.is_dir()
-                && (!name.starts_with('.') || name == OLD_ORIGINS_DIR || name.starts_with(OLD_CONVERTING_DIR) || name.starts_with(OLD_REPLACED_DIR))
+            let marked = |file: &str| !name.starts_with('.') && path.join(file).is_file();
+            marked(MANIFEST_FILE)
+                || marked(OLD_CURRENT_FILE)
+                || name == OLD_ORIGINS_DIR
+                || name.starts_with(OLD_CONVERTING_DIR)
+                || name.starts_with(OLD_REPLACED_DIR)
         });
         content || !self.old_states().is_empty()
     }
@@ -500,17 +546,35 @@ impl Registry {
         &self.paths.root
     }
 
+    /// The store, validated. A missing `store.json` is an empty store only while no store was ever created
+    /// here; any other missing, unreadable or invalid file is an error that blocks writes and collection.
     fn read_store(&self) -> Result<Store, BundleError> {
         let file = self.store_file();
+        let invalid = |why: String| BundleError::Io(file.clone(), std::io::Error::new(std::io::ErrorKind::InvalidData, why));
         match std::fs::read(&file) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| BundleError::Io(file, std::io::Error::new(std::io::ErrorKind::InvalidData, e))),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Store::default()),
+            Ok(bytes) => {
+                let store: Store = serde_json::from_slice(&bytes).map_err(|e| invalid(e.to_string()))?;
+                if store.schema != STORE_SCHEMA {
+                    return Err(invalid(format!("store schema {} is not {STORE_SCHEMA}", store.schema)));
+                }
+                Ok(store)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !self.paths.meta.join(STORE_CREATED).exists() => Ok(Store::fresh()),
             Err(e) => Err(BundleError::Io(file, e)),
         }
     }
 
     fn snapshot(&self) -> Store {
-        self.read_store().unwrap_or_default()
+        self.read_store().unwrap_or_else(|_| Store::fresh())
+    }
+
+    /// Records durably that a store exists here, so a later missing `store.json` is never taken for a new one.
+    fn mark_created(&self) -> Result<(), BundleError> {
+        let marker = self.paths.meta.join(STORE_CREATED);
+        if marker.exists() {
+            return Ok(());
+        }
+        File::create(&marker).and_then(|file| file.sync_all()).and_then(|()| sync_dir(&self.paths.meta)).map_err(|e| BundleError::Io(marker, e))
     }
 
     fn write_store(&self, store: &Store) -> Result<(), BundleError> {
@@ -538,18 +602,27 @@ impl Registry {
             .and_then(|held| (if shared { held.lock_shared() } else { held.lock() }).map(|()| held))
             .map_err(|e| BundleError::Io(lock, e))?;
         if !shared {
-            self.tidy();
+            self.tidy()?;
         }
         Ok(held)
     }
 
     /// One locked change: read `store.json`, apply `change`, collect garbage, write it back by one rename.
-    /// Nothing is written when `change` fails or the file cannot be read.
+    /// Nothing is written when `change` fails or the file cannot be read. A new store is first written empty,
+    /// so a crash during the first install never leaves folders without a store.
     fn change<T>(&mut self, change: impl FnOnce(&Self, &mut Store) -> Result<T, BundleError>) -> Result<T, BundleError> {
         let held = self.lock(false)?;
         let mut store = self.read_store()?;
+        if !self.store_file().exists() {
+            self.write_store(&store)?;
+        }
+        self.mark_created()?;
         let result = change(self, &mut store)?;
         let doomed = self.doomed(&mut store);
+        if doomed.is_some() {
+            let Store { plugins, quarantined, .. } = &mut store;
+            quarantined.retain(|q| plugins.get(&q.id).is_some_and(|plugin| plugin.versions.contains_key(&q.digest)));
+        }
         store.generation = store.generation.saturating_add(1);
         self.write_store(&store)?;
         for folder in doomed.unwrap_or_default() {
@@ -564,18 +637,17 @@ impl Registry {
     }
 
     /// The digest folders to delete: named by no consent and no current version, and leased by nobody.
-    /// Their records leave `store` before the write, so no metadata names a deleted folder. Nothing when
-    /// any lease cannot be read.
+    /// Their records leave `store` before the write, so no metadata names a deleted folder. Every lease of
+    /// every folder, named or not, is read first; nothing is deleted when any of them cannot be read.
     fn doomed(&self, store: &mut Store) -> Option<Vec<PathBuf>> {
         let named = store.named();
         let mut doomed = Vec::new();
         for (id, dir) in self.entries().into_iter().filter(|(name, path)| !name.starts_with('.') && path.is_dir()) {
             for digest in digest_folders(&dir) {
-                if named.get(id.as_str()).is_some_and(|digests| digests.contains(digest.as_str())) {
-                    continue;
-                }
                 let folder = dir.join(&digest);
-                if !leased(&folder)? {
+                let held = leased(&folder)?;
+                let kept = named.get(id.as_str()).is_some_and(|digests| digests.contains(digest.as_str()));
+                if !kept && !held {
                     doomed.push((id.clone(), digest, folder));
                 }
             }
@@ -600,7 +672,7 @@ impl Registry {
         found
     }
 
-    fn tidy(&self) {
+    fn tidy(&self) -> Result<(), BundleError> {
         if let Ok(entries) = std::fs::read_dir(self.paths.root.join(TMP_DIR)) {
             for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
                 let _ = remove_any(&path);
@@ -612,9 +684,7 @@ impl Registry {
                 let _ = remove_any(&path);
             }
         }
-        if !self.store_file().exists() && self.has_old_layout() {
-            let _ = self.convert();
-        }
+        if self.must_convert() { self.convert() } else { Ok(()) }
     }
 
     /// The state files of the layouts before `store.json`, with their app ids.
@@ -636,48 +706,54 @@ impl Registry {
         }
     }
 
-    /// Converts the mutable `<plugins>/<id>/` layout and the per-app `state.json`, `.current`, `.origin.json`
-    /// and `.intent.json` layout into digest folders and `store.json`. Folders move first, each step can run
-    /// again, and `store.json` is written last, so a stopped conversion runs again from what is on disk.
+    /// Converts the mutable `<plugins>/<id>/` layout and the per-app `state.json`, `.current` and `.origin.json`
+    /// layout into digest folders and `store.json`. Folders move first and each converted id gets a `.current`
+    /// as evidence for a rerun; every failure stops the conversion with the old files kept; `store.json` is
+    /// written last and the old files are deleted only after it is.
     fn convert(&self) -> Result<(), BundleError> {
         for (name, path) in self.entries() {
             if name.starts_with(OLD_REPLACED_DIR) {
-                self.finish_swap(&path);
+                self.finish_swap(&path)?;
             }
         }
         for (name, path) in self.entries() {
             if !name.starts_with('.') && path.join(MANIFEST_FILE).is_file() {
-                self.move_aside(&path);
+                self.move_aside(&path)?;
             }
         }
         for (name, path) in self.entries() {
             if name.starts_with(OLD_CONVERTING_DIR) {
-                self.publish_converted(&path);
+                self.publish_converted(&path)?;
             }
         }
-        let mut store = Store { generation: read_number(&self.paths.meta.join(GENERATION_FILE)).saturating_add(1), ..Store::default() };
-        for (id, dir) in self.entries().into_iter().filter(|(name, path)| !name.starts_with('.') && path.is_dir()) {
+        let mut store = Store::fresh();
+        store.generation = read_number(&self.paths.meta.join(GENERATION_FILE)).saturating_add(1);
+        for (id, dir) in self.entries().into_iter().filter(|(name, path)| !name.starts_with('.') && path.join(OLD_CURRENT_FILE).is_file()) {
             let mut versions = BTreeMap::new();
             for digest in digest_folders(&dir) {
                 let folder = dir.join(&digest);
-                if let Some(bundle) = Bundle::open(&folder).ok().filter(|bundle| bundle.manifest.id == id) {
-                    versions.insert(digest, Release { version: bundle.manifest.version, origins: old_origins(&folder) });
+                let bundle = Bundle::open(&folder)?;
+                if bundle.manifest.id == id {
+                    versions.insert(digest, Release { version: bundle.manifest.version, origins: old_origins(&folder)? });
                 }
             }
-            let named = std::fs::read_to_string(dir.join(OLD_CURRENT_FILE)).ok().map(|text| text.trim().to_string());
+            let file = dir.join(OLD_CURRENT_FILE);
+            let named = std::fs::read_to_string(&file).map_err(|e| BundleError::Io(file, e))?.trim().to_string();
             let newest = || {
                 versions
                     .iter()
                     .max_by_key(|(digest, release)| (Version::parse(&release.version).ok(), modified(&dir.join(digest))))
                     .map(|(digest, _)| digest.clone())
             };
-            if let Some(current) = named.filter(|digest| versions.contains_key(digest)).or_else(newest) {
-                store.plugins.insert(id, Installed { current, versions });
+            if let Some(current) = Some(named).filter(|digest| versions.contains_key(digest)).or_else(newest) {
+                store.plugins.insert(id, Installed { installation: new_installation(), current, versions });
             }
         }
         for (app, dir) in self.old_states() {
+            let file = dir.join(OLD_STATE_FILE);
+            let bytes = std::fs::read(&file).map_err(|e| BundleError::Io(file.clone(), e))?;
             let consents: Consents =
-                std::fs::read(dir.join(OLD_STATE_FILE)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+                serde_json::from_slice(&bytes).map_err(|e| BundleError::Io(file, std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
             for (id, mut consent) in consents.into_iter().filter(|(id, _)| store.plugins.contains_key(id)) {
                 if let (Some(reason), Some(approved)) = (consent.quarantined.take(), &consent.approved) {
                     store.quarantined.push(Quarantined { app: app.clone(), id: id.clone(), digest: approved.digest.clone(), reason });
@@ -686,6 +762,7 @@ impl Registry {
             }
         }
         self.write_store(&store)?;
+        self.mark_created()?;
         for (name, dir) in self.entries() {
             if !name.starts_with('.') {
                 for old in [OLD_CURRENT_FILE, OLD_INTENT_FILE] {
@@ -710,50 +787,76 @@ impl Registry {
 
     /// An old-layout swap interrupted after the live folder was retired: the retired folder goes back
     /// when the live one is missing or unreadable, otherwise it is removed.
-    fn finish_swap(&self, retired: &Path) {
-        let live = Bundle::open(retired).ok().map(|bundle| self.paths.root.join(bundle.manifest.id));
-        match live.filter(|live| digest_folders(live).is_empty() && Bundle::open(live).is_err()) {
-            Some(live) => {
-                let _ = remove_any(&live);
-                let _ = std::fs::rename(retired, &live);
+    fn finish_swap(&self, retired: &Path) -> Result<(), BundleError> {
+        let io = |path: &Path| {
+            let path = path.to_path_buf();
+            move |e| BundleError::Io(path, e)
+        };
+        let live = self.paths.root.join(Bundle::open(retired)?.manifest.id);
+        if digest_folders(&live).is_empty() && Bundle::open(&live).is_err() {
+            if live.symlink_metadata().is_ok() {
+                remove_any(&live).map_err(io(&live))?;
             }
-            None => {
-                let _ = remove_any(retired);
-            }
+            std::fs::rename(retired, &live).map_err(io(&live))?;
+        } else {
+            remove_any(retired).map_err(io(retired))?;
         }
+        sync_dir(&self.paths.root).map_err(io(&self.paths.root))
     }
 
     /// Moves an old mutable bundle `<plugins>/<id>/` to `.convert-<random>`, carrying its old origin record.
-    fn move_aside(&self, old: &Path) {
-        let Ok(bundle) = Bundle::open(old) else {
-            self.discard(old);
-            return;
+    fn move_aside(&self, old: &Path) -> Result<(), BundleError> {
+        let io = |path: &Path| {
+            let path = path.to_path_buf();
+            move |e| BundleError::Io(path, e)
         };
+        let bundle = Bundle::open(old)?;
         let record = old.join(OLD_ORIGIN_FILE);
-        if !record.is_file()
-            && let Ok(text) = std::fs::read(self.paths.root.join(OLD_ORIGINS_DIR).join(format!("{}.json", bundle.manifest.id)))
-        {
-            let _ = std::fs::write(&record, text);
+        let legacy = self.paths.root.join(OLD_ORIGINS_DIR).join(format!("{}.json", bundle.manifest.id));
+        if !record.is_file() {
+            match std::fs::read(&legacy) {
+                Ok(text) => std::fs::write(&record, text).map_err(io(&record))?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(BundleError::Io(legacy, e)),
+            }
         }
-        let _ = std::fs::rename(old, self.paths.root.join(format!("{OLD_CONVERTING_DIR}{}", unique())));
-        let _ = sync_dir(&self.paths.root);
+        let moving = self.paths.root.join(format!("{OLD_CONVERTING_DIR}{}", unique()));
+        std::fs::rename(old, &moving).map_err(io(old))?;
+        sync_dir(&self.paths.root).map_err(io(&self.paths.root))
     }
 
-    fn publish_converted(&self, moving: &Path) {
-        let Ok((bundle, digest)) = Bundle::read(moving) else {
-            self.discard(moving);
-            return;
+    /// Publishes a moved old bundle as `<id>/<digest>/` and gives the id a `.current`, the evidence a rerun
+    /// of a stopped conversion needs.
+    fn publish_converted(&self, moving: &Path) -> Result<(), BundleError> {
+        let io = |path: &Path| {
+            let path = path.to_path_buf();
+            move |e| BundleError::Io(path, e)
         };
+        let (bundle, digest) = Bundle::read(moving)?;
         let target = self.folder(&bundle.manifest.id, &digest);
         if target.exists() {
             self.discard(moving);
-            return;
+        } else {
+            if moving.join(LEASES_DIR).symlink_metadata().is_ok() {
+                remove_any(&moving.join(LEASES_DIR)).map_err(io(moving))?;
+            }
+            std::fs::create_dir(moving.join(LEASES_DIR)).and_then(|()| sync_tree(moving)).map_err(io(moving))?;
+            self.publish_folder(moving, &target).map_err(io(&target))?;
         }
-        let _ = remove_any(&moving.join(LEASES_DIR));
-        let _ = std::fs::create_dir(moving.join(LEASES_DIR)).and_then(|()| sync_tree(moving)).and_then(|()| self.publish_folder(moving, &target));
+        let dir = self.paths.root.join(&bundle.manifest.id);
+        if !dir.join(OLD_CURRENT_FILE).is_file() {
+            let staging = dir.join(format!("{OLD_CURRENT_FILE}.new"));
+            File::create(&staging)
+                .and_then(|mut file| file.write_all(digest.as_bytes()).and_then(|()| file.sync_all()))
+                .and_then(|()| std::fs::rename(&staging, dir.join(OLD_CURRENT_FILE)))
+                .and_then(|()| sync_dir(&dir))
+                .map_err(io(&dir))?;
+        }
+        Ok(())
     }
 
-    /// Publishes the synced folder `staging` as `target` by one rename, creating and syncing `<id>/` first.
+    /// Publishes the synced folder `staging` as `target` by one rename, creating and syncing `<id>/` first,
+    /// then syncs both parents.
     fn publish_folder(&self, staging: &Path, target: &Path) -> std::io::Result<()> {
         let dir = target.parent().unwrap_or(&self.paths.root);
         if !dir.is_dir() {
@@ -761,7 +864,8 @@ impl Registry {
             sync_dir(&self.paths.root)?;
         }
         std::fs::rename(staging, target)?;
-        sync_dir(dir)
+        sync_dir(dir)?;
+        sync_dir(staging.parent().unwrap_or(&self.paths.root))
     }
 
     /// Moves `path` into `.tmp/` and deletes it there, so a half-deleted folder never keeps its name.
@@ -785,7 +889,7 @@ impl Registry {
             Some(apps) => vec![apps.clone(), meta.join(DOWNLOADS_DIR), meta.join(CATALOGUE_DIR)],
             None => vec![self.paths.runs.clone(), meta.join(OLD_STATE_FILE)],
         };
-        paths.extend([STORE_FILE, STORE_LOCK, STORE_NEW, GENERATION_FILE].iter().map(|name| meta.join(name)));
+        paths.extend([STORE_FILE, STORE_LOCK, STORE_NEW, STORE_CREATED, GENERATION_FILE].iter().map(|name| meta.join(name)));
         paths.push(self.paths.root.clone());
         paths.sort();
         paths.dedup();
@@ -858,7 +962,9 @@ impl Registry {
 
     /// The version of `id` the store offers: the one installed last, or the one a rollback chose.
     pub fn current(&self, id: &str) -> Option<Bundle> {
-        Bundle::open(&self.folder(id, &self.snapshot().plugins.get(id)?.current)).ok()
+        let store = self.snapshot();
+        let plugin = store.plugins.get(id)?;
+        Bundle::open(&self.folder(id, &plugin.current)).ok().map(|bundle| bundle.shown_in(&plugin.installation))
     }
 
     /// Every recorded version of `id`, oldest first.
@@ -869,6 +975,7 @@ impl Registry {
             .versions
             .keys()
             .filter_map(|digest| Bundle::open(&self.folder(id, digest)).ok())
+            .map(|bundle| bundle.shown_in(&plugin.installation))
             .map(|bundle| (Version::parse(&bundle.manifest.version).ok(), modified(&bundle.dir), bundle))
             .collect();
         found.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
@@ -877,18 +984,19 @@ impl Registry {
 
     /// The recorded version of `id` with this bundle digest.
     pub fn version(&self, id: &str, digest: &str) -> Result<Bundle, BundleError> {
-        let recorded = self.snapshot().plugins.get(id).is_some_and(|plugin| plugin.versions.contains_key(digest));
-        if !is_digest(digest) || !recorded {
-            return Err(BundleError::NotInstalled(id.to_string()));
-        }
-        Bundle::open(&self.folder(id, digest)).map_err(|_| BundleError::NotInstalled(id.to_string()))
+        let store = self.snapshot();
+        let plugin = store.plugins.get(id).filter(|plugin| is_digest(digest) && plugin.versions.contains_key(digest));
+        let Some(plugin) = plugin else { return Err(BundleError::NotInstalled(id.to_string())) };
+        Bundle::open(&self.folder(id, digest))
+            .map(|bundle| bundle.shown_in(&plugin.installation))
+            .map_err(|_| BundleError::NotInstalled(id.to_string()))
     }
 
     fn loaded_in(&self, store: &Store, id: &str) -> Option<Bundle> {
         let plugin = store.plugins.get(id)?;
         let approved = store.apps.get(&self.paths.app).and_then(|consents| consents.get(id)).and_then(|consent| consent.approved.as_ref());
         let approved = approved.map(|approved| approved.digest.as_str()).filter(|digest| is_digest(digest) && self.folder(id, digest).is_dir());
-        Bundle::open(&self.folder(id, approved.unwrap_or(&plugin.current))).ok()
+        Bundle::open(&self.folder(id, approved.unwrap_or(&plugin.current))).ok().map(|bundle| bundle.shown_in(&plugin.installation))
     }
 
     /// The version of `id` this app loads: the one it approved while that is installed, otherwise the
@@ -904,7 +1012,8 @@ impl Registry {
         let consents = store.consents(&self.paths.app);
         let consent = consents.get(id)?;
         let approved = consent.approved.as_ref()?;
-        let current = Bundle::open(&self.folder(id, &store.plugins.get(id)?.current)).ok()?;
+        let plugin = store.plugins.get(id)?;
+        let current = Bundle::open(&self.folder(id, &plugin.current)).ok()?.shown_in(&plugin.installation);
         (current.folder_digest().as_deref() != Some(approved.digest.as_str()) && !consent.covers(&current.manifest)).then_some(current)
     }
 
@@ -1105,13 +1214,18 @@ impl Registry {
             self.publish_folder(staging, &target).map_err(io(&target))?;
         }
         let version = manifest.version.clone();
-        let plugin = store.plugins.entry(id.clone()).or_insert_with(|| Installed { current: digest.clone(), versions: BTreeMap::new() });
+        let plugin = store.plugins.entry(id.clone()).or_insert_with(|| Installed {
+            installation: new_installation(),
+            current: digest.clone(),
+            versions: BTreeMap::new(),
+        });
+        let installation = plugin.installation.clone();
         let release = plugin.versions.entry(digest.clone()).or_insert_with(|| Release { version, origins: Vec::new() });
         if !release.origins.contains(origin) {
             release.origins.push(origin.clone());
         }
         plugin.current = digest.clone();
-        let installed = Bundle::open(&target)?;
+        let installed = Bundle::open(&target)?.shown_in(&installation);
         let moved = if bind { self.bind_apps(store, &installed, &digest)? } else { Vec::new() };
         Ok((installed, moved))
     }
@@ -1167,15 +1281,20 @@ impl Registry {
         Ok((bundle, digest))
     }
 
-    /// Approval checks, in the same snapshot it writes, that the plugin is still installed and that the digest
-    /// is a recorded version of it: a sheet shown before an uninstall finds nothing to approve.
+    /// Approval checks, in the same snapshot it writes, that the plugin is still installed, in the installation
+    /// `shown` was read from, and that the digest is a recorded version of it: a sheet shown before an
+    /// uninstall finds nothing to approve, even after the same bytes are installed again.
     fn approve_expecting(&mut self, shown: &Bundle, expected: Option<&str>, choice: Option<bool>) -> Result<(), BundleError> {
         self.change(|this, store| {
             let (bundle, digest) = this.verified(&shown.dir)?;
             let manifest = &bundle.manifest;
             let id = manifest.id.clone();
-            let release =
-                store.plugins.get(&id).and_then(|plugin| plugin.versions.get(&digest)).ok_or_else(|| BundleError::NotInstalled(id.clone()))?;
+            let plugin = store.plugins.get(&id).ok_or_else(|| BundleError::NotInstalled(id.clone()))?;
+            if shown.installation.as_deref() != Some(plugin.installation.as_str()) {
+                let why = "it was removed and installed again since it was shown".to_string();
+                return Err(BundleError::Refused(id, Refusal::Changed(why)));
+            }
+            let release = plugin.versions.get(&digest).ok_or_else(|| BundleError::NotInstalled(id.clone()))?;
             if let Some(expected) = expected.filter(|expected| *expected != digest) {
                 let why = format!("shown {expected:.12}, found {digest:.12}");
                 return Err(BundleError::Refused(id, Refusal::Changed(why)));
@@ -1287,11 +1406,19 @@ impl Registry {
     /// when the app still approves that exact digest. Returns the plugin ids quarantined.
     pub fn recover(&mut self) -> Result<Vec<String>, BundleError> {
         let Ok(entries) = std::fs::read_dir(&self.paths.runs) else { return Ok(Vec::new()) };
+        let consumed = self.snapshot().consumed;
+        let app = self.paths.app.clone();
+        let key = move |path: &Path| format!("{app}/{}", path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default());
         let mut ended = Vec::new();
         let mut markers = Vec::new();
         for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
             let Ok(file) = File::open(&path) else { continue };
             if file.try_lock().is_err() {
+                continue;
+            }
+            if consumed.contains(&key(&path)) {
+                drop(file);
+                let _ = std::fs::remove_file(&path);
                 continue;
             }
             match serde_json::from_reader(&file).unwrap_or(Run::Ids(Vec::new())) {
@@ -1303,8 +1430,13 @@ impl Registry {
         if markers.is_empty() {
             return Ok(Vec::new());
         }
+        let keys: Vec<String> = markers.iter().map(|(path, _)| key(path)).collect();
+        let prefix = format!("{}/", self.paths.app);
         let quarantined = self.change(|this, store| {
             let app = &this.paths.app;
+            let runs = &this.paths.runs;
+            store.consumed.retain(|kept| kept.strip_prefix(&prefix).is_none_or(|name| runs.join(name).exists()));
+            store.consumed.extend(keys);
             let mut quarantined = Vec::new();
             for (id, digest) in &ended {
                 let approved = store.apps.get(app).and_then(|consents| consents.get(id)).and_then(|consent| consent.approved.clone());
@@ -1405,14 +1537,26 @@ fn digest_folders(dir: &Path) -> Vec<String> {
     found
 }
 
-/// The origins an older layout kept inside a digest or bundle folder: a list or a single record.
-fn old_origins(dir: &Path) -> Vec<Origin> {
-    let Ok(text) = std::fs::read_to_string(dir.join(OLD_ORIGIN_FILE)) else { return vec![Origin::file()] };
-    serde_json::from_str::<Vec<Origin>>(&text)
+/// The origins an older layout kept inside a digest or bundle folder: a list or a single record. A folder
+/// without one came from a file.
+fn old_origins(dir: &Path) -> Result<Vec<Origin>, BundleError> {
+    let file = dir.join(OLD_ORIGIN_FILE);
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![Origin::file()]),
+        Err(e) => return Err(BundleError::Io(file, e)),
+    };
+    let origins = serde_json::from_str::<Vec<Origin>>(&text)
         .or_else(|_| serde_json::from_str::<Origin>(&text).map(|one| vec![one]))
-        .ok()
-        .filter(|origins| !origins.is_empty())
-        .unwrap_or_else(|| vec![Origin::file()])
+        .map_err(|e| BundleError::Io(file, std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
+    Ok(if origins.is_empty() { vec![Origin::file()] } else { origins })
+}
+
+/// A new installation id: different for every install after an uninstall, on this machine.
+fn new_installation() -> String {
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_nanos()).unwrap_or(0);
+    let seed = format!("{}-{nanos}-{:?}", unique(), std::thread::current().id());
+    Sha256::digest(seed.as_bytes()).iter().take(16).map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn read_number(path: &Path) -> u64 {

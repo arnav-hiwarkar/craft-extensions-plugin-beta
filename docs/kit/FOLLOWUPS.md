@@ -16,7 +16,7 @@
 - EC packaging/CI must build `effectcraft-plugin-helper` and ship `craft-plugin-helper` beside the app executable.
 - Kit: expose catalogue dir + cached-revocations reader; manager action to search Discover by exact id.
 - Build infra: worktrees sharing one target dir can pick up stale artifacts; final runs use one checkout per repo.
-- Store: an update asking for more permissions replaces the bundle in place, so the plugin is off in apps until they consent again (fails safe; design wanted the old version kept). Needs side-by-side versions or a staged update.
+- Store (Windows): `store.json` and digest-folder publishes rely on rename-replace, which Windows provides, but directory fsync is skipped there, so a power cut can lose the last committed change; lease files also cannot be deleted while open. Revisit when Windows is a target.
 - EC: a revocation change still restarts every plugin; each store change re-hashes every installed bundle (fine for a few plugins).
 - EC: CLI test runs leave one temp folder behind; no test for applying the language before plugin start.
 - EC: plugin names saved as an optional `name` on project `plugins` entries (not in `plugin_refs`).

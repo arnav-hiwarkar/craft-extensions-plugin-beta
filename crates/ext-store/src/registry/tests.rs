@@ -551,7 +551,12 @@ fn the_per_app_state_and_marker_file_layout_converts_once_into_the_store() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(OLD_STATE_FILE), serde_json::json!({GLOW: old_consent(&second, None)}).to_string()).unwrap();
 
+    let gone = "io.github.bob.gone";
+    let leftover = bundle("1.0.0", &[]);
+    copy_dir(leftover.path(), &plugins.join(gone).join(digest(&leftover))).unwrap();
+
     let ec = Registry::for_app(suite.path(), "effectcraft");
+    assert!(ec.current(gone).is_none(), "an uninstalled folder without .current is not brought back");
     assert_eq!(ec.current(GLOW).and_then(|b| b.folder_digest()), Some(first.clone()), "the old .current is kept");
     assert_eq!(digests(&ec), [first, second.clone()]);
     assert_eq!(ec.bundle(GLOW).and_then(|b| b.folder_digest()), Some(second), "the app keeps the version it approved");
@@ -560,4 +565,105 @@ fn the_per_app_state_and_marker_file_layout_converts_once_into_the_store() {
     assert!(!plugins.join(GLOW).join(OLD_INTENT_FILE).exists(), "an old intent is dropped, not replayed");
     assert!(!dir.join(OLD_STATE_FILE).exists());
     assert_eq!(Registry::for_app(suite.path(), "photocraft").bundles().len(), 1);
+}
+
+#[test]
+fn a_first_install_that_stopped_after_publishing_leaves_an_orphan_and_never_triggers_a_conversion() {
+    let suite = TempDir::new().unwrap();
+    let mut ec = Registry::for_app(suite.path(), "effectcraft");
+    assert!(matches!(ec.disable(GLOW), Err(BundleError::NotInstalled(_))));
+    assert!(suite.path().join(STORE_FILE).is_file(), "the first change writes the store before anything is published");
+    let source = bundle("1.0.0", &[]);
+    let orphan = ec.root().join(GLOW).join(Bundle::open(source.path()).unwrap().digest().unwrap());
+    copy_dir(source.path(), &orphan).unwrap();
+
+    let reopened = Registry::for_app(suite.path(), "effectcraft");
+    assert!(reopened.bundles().is_empty(), "a published folder the store never recorded is not adopted");
+    let fresh = TempDir::new().unwrap();
+    copy_dir(source.path(), &fresh.path().join("plugins").join(GLOW).join(orphan.file_name().unwrap())).unwrap();
+    assert!(Registry::for_app(fresh.path(), "effectcraft").bundles().is_empty(), "bare digest folders are no evidence of an old layout");
+    assert!(!fresh.path().join(STORE_FILE).exists());
+
+    let mut other = bundle("1.0.0", &[]);
+    let manifest = serde_json::json!({"id": "io.github.bob.other", "name": "Other", "version": "1.0.0", "entry": {"wasm": "glow.wasm"}});
+    std::fs::write(other.path().join(MANIFEST_FILE), manifest.to_string()).unwrap();
+    ec.install(other.path()).unwrap();
+    assert!(!orphan.exists(), "the next change collects it");
+    other = bundle("1.0.0", &[]);
+    let installed = ec.install(other.path()).unwrap();
+    assert_eq!(ec.origins(GLOW), [Origin::file()]);
+    assert!(installed.installation().is_some());
+}
+
+#[test]
+fn a_conversion_that_fails_writes_no_store_and_keeps_the_old_files() {
+    let suite = TempDir::new().unwrap();
+    let plugins = suite.path().join("plugins");
+    let source = bundle("1.0.0", &["clipboard"]);
+    let digest = Bundle::open(source.path()).unwrap().digest().unwrap();
+    copy_dir(source.path(), &plugins.join(GLOW)).unwrap();
+    let state = suite.path().join(APPS_DIR).join("effectcraft").join(OLD_STATE_FILE);
+    std::fs::create_dir_all(state.parent().unwrap()).unwrap();
+    std::fs::write(&state, b"{ damaged").unwrap();
+
+    let mut ec = Registry::for_app(suite.path(), "effectcraft");
+    assert!(!suite.path().join(STORE_FILE).exists(), "a failed conversion commits nothing");
+    assert!(state.is_file(), "and deletes no old file");
+    assert!(ec.install(bundle("2.0.0", &[]).path()).is_err(), "nothing is written until the conversion succeeds");
+    assert!(!suite.path().join(STORE_FILE).exists());
+
+    std::fs::write(&state, serde_json::json!({GLOW: old_consent(&digest, None)}).to_string()).unwrap();
+    let ec = Registry::for_app(suite.path(), "effectcraft");
+    let converted = ec.bundle(GLOW).unwrap();
+    assert_eq!(converted.dir, plugins.join(GLOW).join(&digest));
+    assert_eq!(ec.grants(&converted), Ok(BTreeSet::from([Permission::Clipboard])));
+    assert!(!state.exists());
+}
+
+#[test]
+fn a_sheet_from_before_an_uninstall_cannot_approve_the_same_bytes_installed_again() {
+    let suite = TempDir::new().unwrap();
+    let (mut ec, mut pc) = apps(suite.path());
+    let shown = ec.install(bundle("1.0.0", &[]).path()).unwrap();
+    pc.uninstall(GLOW).unwrap();
+    let again = pc.install(bundle("1.0.0", &[]).path()).unwrap();
+    assert_eq!(again.dir, shown.dir);
+    assert_ne!(again.installation(), shown.installation(), "every install after an uninstall is a new installation");
+    let digest = shown.folder_digest().unwrap();
+    let refused = ec.approve_digest(&shown, &digest);
+    assert!(matches!(refused, Err(BundleError::Refused(_, Refusal::Changed(_)))), "{refused:?}");
+    assert_eq!(Registry::for_app(suite.path(), "effectcraft").consent(GLOW), None);
+    ec.approve_digest(&again, &digest).unwrap();
+    assert_eq!(ec.grants(&again), Ok(BTreeSet::new()));
+}
+
+#[test]
+fn a_store_without_its_schema_or_missing_after_creation_blocks_every_write_and_collection() {
+    let suite = TempDir::new().unwrap();
+    let mut ec = Registry::for_app(suite.path(), "effectcraft");
+    let first = ec.install(bundle("1.0.0", &[]).path()).unwrap();
+    ec.approve(&first).unwrap();
+    let second = ec.install(bundle("2.0.0", &[]).path()).unwrap();
+    let store = suite.path().join(STORE_FILE);
+    let good = std::fs::read(&store).unwrap();
+
+    std::fs::write(&store, b"{}").unwrap();
+    assert!(matches!(ec.install(bundle("3.0.0", &[]).path()), Err(BundleError::Io(..))), "an empty object is not a store");
+    assert_eq!(std::fs::read(&store).unwrap(), b"{}");
+    std::fs::remove_file(&store).unwrap();
+    assert!(matches!(ec.install(bundle("3.0.0", &[]).path()), Err(BundleError::Io(..))), "a store that existed is never recreated empty");
+    assert!(!store.exists());
+    assert!(first.dir.is_dir() && second.dir.is_dir());
+
+    std::fs::write(&store, good).unwrap();
+    let leases = first.dir.join(LEASES_DIR);
+    std::fs::remove_dir_all(&leases).unwrap();
+    std::fs::write(&leases, b"not a folder").unwrap();
+    Registry::for_app(suite.path(), "effectcraft").disable(GLOW).unwrap();
+    ec.install(bundle("3.0.0", &[]).path()).unwrap();
+    assert!(second.dir.is_dir(), "an unreadable lease on a named folder still stops all collection");
+    std::fs::remove_file(&leases).unwrap();
+    ec.install(bundle("3.0.0", &[]).path()).unwrap();
+    assert!(!second.dir.exists());
+    assert!(first.dir.is_dir(), "the approved folder stays");
 }

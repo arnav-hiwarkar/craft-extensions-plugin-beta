@@ -357,7 +357,8 @@ impl StoreBackend {
                 problems.push(PluginProblem { app: Some(app.clone()), message, fix });
             }
         }
-        Plugin { card, previous_version, update, settings_panel: manifest.settings.clone(), digest, enabled, problems }
+        let installation = bundle.installation().map(str::to_string);
+        Plugin { card, previous_version, update, settings_panel: manifest.settings.clone(), digest, installation, enabled, problems }
     }
 }
 
@@ -435,10 +436,29 @@ impl Backend for StoreBackend {
     /// Approves exactly the version with `digest` for `app`, the one the consent sheet showed; the store refuses
     /// it unless that folder's files still hash to it.
     fn enable_seen(&mut self, id: &str, app: &str, grants: &[String], full_access: bool, digest: Option<&str>) -> Result<(), String> {
+        self.enable_shown(id, app, grants, full_access, digest, None)
+    }
+
+    /// Approves exactly the version with `digest` in the `installation` the sheet showed (the current one when the
+    /// caller has none); the store refuses it unless that folder's files still hash to it and the plugin was not
+    /// removed and installed again since.
+    fn enable_shown(
+        &mut self,
+        id: &str,
+        app: &str,
+        grants: &[String],
+        full_access: bool,
+        digest: Option<&str>,
+        installation: Option<&str>,
+    ) -> Result<(), String> {
         let digest = digest.ok_or(UNREADABLE)?;
         self.reload();
         self.load_revocations()?;
         let bundle = self.shared().version(id, digest).map_err(|e| e.to_string())?;
+        let bundle = match installation {
+            Some(shown) => bundle.shown_in(shown),
+            None => bundle,
+        };
         let manifest = &bundle.manifest;
         if !manifest.permissions.iter().all(|p| grants.iter().any(|g| g == p.name())) {
             return Err("A plugin is turned on with every permission it asks for, or not at all".to_string());

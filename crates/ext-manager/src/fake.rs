@@ -33,7 +33,16 @@ impl FakeBackend {
 
     /// An installed plugin that is turned on nowhere.
     pub fn plugin(card: Card) -> Plugin {
-        Plugin { card, previous_version: None, update: None, settings_panel: None, digest: None, enabled: Vec::new(), problems: Vec::new() }
+        Plugin {
+            card,
+            previous_version: None,
+            update: None,
+            settings_panel: None,
+            digest: None,
+            installation: None,
+            enabled: Vec::new(),
+            problems: Vec::new(),
+        }
     }
 
     fn find(&mut self, id: &str) -> Result<&mut Plugin, String> {
