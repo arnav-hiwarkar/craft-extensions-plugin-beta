@@ -174,6 +174,8 @@ fn needs_the_app(call: &HostCall) -> bool {
             | HostCall::ShowPanel { .. }
             | HostCall::ClosePanel { .. }
             | HostCall::CommandState { .. }
+            | HostCall::DocRead { .. }
+            | HostCall::DocEdit { .. }
     )
 }
 
@@ -404,6 +406,8 @@ fn answer(cx: &mut HostCx, call: HostCall, bulk: &[u8]) -> Result<(Value, Bulk),
             cx.host.set_data(&cx.plugin.id, place, &key, (!remove).then(|| bulk.to_vec()))?;
             plain(Value::Null)
         }
+        HostCall::DocRead { reads } => super::doc::read(cx.host, &reads).map(|answers| (json!(answers), Bulk::None)),
+        HostCall::DocEdit { edit } => super::doc::edit(cx.host, &edit).map(|made| (json!(made), Bulk::None)),
     }
 }
 

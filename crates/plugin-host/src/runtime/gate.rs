@@ -55,6 +55,7 @@ fn access(call: &HostCall, host: &dyn Host, plugin: &Identity, origin: Origin) -
         HostCall::ParamsAt { .. } | HostCall::RemoveImage { .. } => Access::Free,
         HostCall::ClipboardRead | HostCall::ClipboardWrite { .. } => Access::Needs(vec![Permission::Clipboard]),
         HostCall::Command { id, params } => host.access(id, params),
+        HostCall::DocRead { .. } | HostCall::DocEdit { .. } => super::doc::access(call, host, origin),
         HostCall::ReadFile { root: Root::User, .. } | HostCall::ListFiles { root: Root::User, .. } => Access::Needs(vec![Permission::FilesRead]),
         HostCall::WriteFile { root: Root::User, .. } => Access::Needs(vec![Permission::FilesWrite]),
         HostCall::WriteFile { root: Root::Bundle, .. } => Access::Refused("the plugin folder is read-only".into()),

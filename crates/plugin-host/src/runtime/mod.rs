@@ -1,3 +1,4 @@
+mod doc;
 mod gate;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod helper;
