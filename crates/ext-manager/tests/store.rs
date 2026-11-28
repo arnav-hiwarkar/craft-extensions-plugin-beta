@@ -235,12 +235,17 @@ fn every_change_rereads_the_cached_revocations_and_a_damaged_cache_refuses_it() 
     world.open().catalogue().unwrap();
     let grants = ["document.read".to_string()];
     assert!(store.enable(ID, "effectcraft", &grants, false).is_err(), "a withdrawal another app cached applies at once");
-    let cache = world.suite.path().join("catalogue").join(craft_ext_market::SNAPSHOT);
+    let folders: Vec<_> = std::fs::read_dir(world.suite.path().join("catalogue")).unwrap().map(|e| e.unwrap().path()).collect();
+    let [folder] = folders.as_slice() else { panic!("one catalogue cache folder, found {folders:?}") };
+    let cache = folder.join(craft_ext_market::SNAPSHOT);
     std::fs::write(&cache, b"damaged").unwrap();
     let damaged = "the plugin catalogue cache is damaged; refresh it";
     assert_eq!(store.enable(ID, "effectcraft", &grants, false).unwrap_err(), damaged);
     assert_eq!(store.install(Source::File(world.dist.path().join("assets/glow-1.0.0.craftplugin"))).unwrap_err(), damaged);
     std::fs::remove_file(&cache).unwrap();
+    assert_eq!(store.enable(ID, "effectcraft", &grants, false).unwrap_err(), damaged, "a deleted cache is not an empty one");
+    world.publish(3, &["1.0.0"], "");
+    world.open().catalogue().unwrap();
     store.enable(ID, "effectcraft", &grants, false).unwrap();
     assert_eq!(enabled_apps(&mut store), vec!["effectcraft"]);
 }

@@ -1,7 +1,7 @@
 use craft_ext_core::catalogue::{Index, PackageFile, Release, Severity};
 use craft_ext_core::id::{AppId, ExtensionId};
 use craft_ext_core::signature::{PublicKey, SecretKey, verify};
-use craft_ext_market::{Catalogue, Curl, index_url, keys, sha256_hex};
+use craft_ext_market::{Catalogue, Curl, MarketError, index_url, keys, sha256_hex};
 use craft_ext_store::location::{Os, root_for};
 use craft_ext_store::{App, Origin, Registry, Source};
 use std::collections::BTreeMap;
@@ -75,8 +75,10 @@ impl<'a> Args<'a> {
         let app = self.app()?;
         let suite = self.suite()?;
         let mut registry = Registry::for_app_at(&suite, &app);
-        if let Ok(index) = catalogue(self, &suite).cached() {
-            registry.set_revocations(index.revocations);
+        match catalogue(self, &suite).cached() {
+            Ok(index) => registry.set_revocations(index.revocations),
+            Err(MarketError::NoCache) => {}
+            Err(e) => return Err(format!("the plugin catalogue cache is damaged, so its revocations are unknown; refresh it ({e})")),
         }
         Ok(registry)
     }
