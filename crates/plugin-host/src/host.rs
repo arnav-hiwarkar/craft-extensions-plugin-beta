@@ -84,6 +84,10 @@ pub trait Host {
         Vec::new()
     }
 
+    fn mask_coverage(&mut self, _mask: Option<u32>, _rows: Option<[u32; 2]>, _size: Option<[u32; 2]>) -> Result<Option<crate::Coverage>, String> {
+        Ok(None)
+    }
+
     fn aux(&mut self, _channels: &[Channel], _rows: Option<[u32; 2]>, _size: Option<[u32; 2]>) -> Result<Option<AuxPlanes>, String> {
         Ok(None)
     }

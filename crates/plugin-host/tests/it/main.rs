@@ -10,7 +10,7 @@ use craft_plugin::{
     TaskState, TaskStatus, UiEvent, UiEventKind, UiInput, Widget, native_target,
 };
 use craft_plugin_host::testing::probe_dir;
-use craft_plugin_host::{Access, AuxPlanes, Bundle, Host, Limits, Memo, Pixels, Plugin, PluginError, Rect, Refusal, Registry, Retained};
+use craft_plugin_host::{Access, AuxPlanes, Bundle, Coverage, Host, Limits, Memo, Pixels, Plugin, PluginError, Rect, Refusal, Registry, Retained};
 use serde_json::{Value, json};
 
 mod caps;
@@ -196,7 +196,7 @@ impl Host for Recorder {
     }
 
     fn masks(&mut self) -> Vec<MaskPath> {
-        vec![MaskPath { name: "m".into(), points: vec![[0.0, 0.0], [42.0, 7.0]], closed: true, inverted: false }]
+        vec![MaskPath::polyline("m", &[[0.0, 0.0], [42.0, 7.0]], true)]
     }
 
     fn frame(&mut self, request: &craft_plugin::FrameRequest) -> Result<Pixels, String> {
@@ -2097,5 +2097,49 @@ fn a_list_of_a_hundred_thousand_rows_builds_only_its_view_and_activating_a_row_o
         files.push(vec![UiEvent { id, kind: UiEventKind::List(craft_plugin::ListEvent::Activate(50_010)) }], "");
         frame(&mut files, &mut host, 2);
         assert_eq!(host.panels, vec![("inspector".to_string(), true)], "{kind:?}");
+    });
+}
+
+type CoverAsked = (Option<u32>, Option<[u32; 2]>, Option<[u32; 2]>);
+
+#[derive(Clone, Default)]
+struct CoverGrid(Arc<Mutex<Vec<CoverAsked>>>);
+
+impl Host for CoverGrid {
+    fn mask_coverage(&mut self, mask: Option<u32>, rows: Option<[u32; 2]>, size: Option<[u32; 2]>) -> Result<Option<Coverage>, String> {
+        self.0.lock().unwrap().push((mask, rows, size));
+        let [width, height] = size.unwrap_or([3, 600]);
+        let [first, count] = rows.unwrap_or([0, height]);
+        let values = (first..first + count).flat_map(|y| (0..width).map(move |_| y as f32)).collect();
+        Ok(Some(Coverage { width, height: count, values }))
+    }
+}
+
+#[test]
+fn mask_coverage_follows_the_band_rows_like_aux() {
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+    let (width, height) = (3u32, 600u32);
+    each_kind(|kind| {
+        let loaded = load(kind, &[]);
+        let mut cx = cx(width, height);
+        cx.params.insert("path".into(), craft_plugin::Value::Number(2.0));
+        let asked = CoverGrid::default();
+        let mut pixels = vec![[0.0; 4]; (width * height) as usize];
+        pool.install(|| loaded.plugin.render("mask-cover", &cx, &Layout::pointwise(), None, &mut pixels, || asked.clone())).unwrap();
+        let mut asked = asked.0.lock().unwrap().clone();
+        asked.sort_by_key(|(_, rows, _)| *rows);
+        assert!(asked.len() > 1, "{kind:?}: the render ran in one band");
+        let mut covered = 0;
+        for (mask, rows, size) in &asked {
+            let [first, count] = rows.expect("a band asks for its rows");
+            assert_eq!((*mask, first, *size), (Some(1), covered, None), "{kind:?}");
+            covered += count;
+        }
+        assert_eq!(covered, height, "{kind:?}");
+        for y in [0, 149, 150, 599] {
+            let pixel = pixels[(y * width + 2) as usize];
+            assert_eq!(pixel[0], y as f32, "{kind:?}: row {y} reads its own coverage");
+            assert!(pixel[1] <= y as f32 && (y as f32) < pixel[1] + pixel[2], "{kind:?}: row {y} lies in the band it read");
+        }
     });
 }

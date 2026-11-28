@@ -394,6 +394,11 @@ impl Host for TestHost<'_> {
         self.masks.to_vec()
     }
 
+    fn mask_coverage(&mut self, mask: Option<u32>, rows: Option<[u32; 2]>, size: Option<[u32; 2]>) -> Result<Option<crate::Coverage>, String> {
+        let frame = self.source.map_or([0, 0], |source| [source.width, source.height]);
+        Ok(crate::combine_masks(self.masks, mask, frame, rows, size))
+    }
+
     fn aux(&mut self, channels: &[Channel], rows: Option<[u32; 2]>, size: Option<[u32; 2]>) -> Result<Option<AuxPlanes>, String> {
         let Some(aux) = self.aux else { return Ok(None) };
         let [width, height] = size.unwrap_or([aux.width, aux.height]);
@@ -748,7 +753,12 @@ impl Render<'_> {
     }
 
     pub fn mask(mut self, points: &[[f64; 2]], closed: bool) -> Self {
-        self.masks.push(MaskPath { name: format!("Mask {}", self.masks.len() + 1), points: points.to_vec(), closed, inverted: false });
+        self.masks.push(MaskPath::polyline(&format!("Mask {}", self.masks.len() + 1), points, closed));
+        self
+    }
+
+    pub fn mask_path(mut self, mask: MaskPath) -> Self {
+        self.masks.push(mask);
         self
     }
 
@@ -899,9 +909,18 @@ impl Render<'_> {
         let masks: Vec<MaskPath> = self
             .masks
             .iter()
-            .map(|mask| MaskPath {
-                points: mask.points.iter().map(|p| [p[0] * self.scale + shift[0], p[1] * self.scale + shift[1]]).collect(),
-                ..mask.clone()
+            .map(|mask| {
+                let placed =
+                    |points: &[[f64; 2]], by: [f64; 2]| points.iter().map(|p| [p[0] * self.scale + by[0], p[1] * self.scale + by[1]]).collect();
+                MaskPath {
+                    points: placed(&mask.points, shift),
+                    vertices: placed(&mask.vertices, shift),
+                    ins: placed(&mask.ins, [0.0; 2]),
+                    outs: placed(&mask.outs, [0.0; 2]),
+                    feather: mask.feather.map(|side| side * self.scale),
+                    expansion: mask.expansion * self.scale,
+                    ..mask.clone()
+                }
             })
             .collect();
         let cx = self.cx(spec, &unpadded, [source.width, source.height], shift)?;
