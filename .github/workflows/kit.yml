@@ -27,7 +27,7 @@ jobs:
         with:
           toolchain: stable
           components: clippy, rustfmt
-          targets: wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown, aarch64-unknown-linux-gnu, riscv64gc-unknown-linux-gnu
       - uses: step-security/rust-cache@8871c8ba063416da7c32246932ea6ae08700453e # v2.9.2
         with:
           save-if: ${{ github.ref == 'refs/heads/kit' }}
@@ -35,6 +35,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo check --locked --target wasm32-unknown-unknown -p craft-plugin -p craft-ext-core -p craft-ext-store -p craft-ext-market
       - run: cargo check --locked --target wasm32-unknown-unknown -p craft-ext-manager --no-default-features --features ui
+      - run: cargo check --locked -p craft-plugin-helper --target aarch64-unknown-linux-gnu
+      - run: cargo check --locked -p craft-plugin-helper --target riscv64gc-unknown-linux-gnu
 
   test:
     name: test (${{ matrix.os }})
