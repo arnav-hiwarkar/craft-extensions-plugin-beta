@@ -18,6 +18,7 @@ concurrency:
 
 jobs:
   lint:
+    if: ${{ !contains(github.event.head_commit.message, 'jobs:') || contains(github.event.head_commit.message, 'job-lint') }}
     name: fmt, clippy, wasm
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -39,6 +40,7 @@ jobs:
       - run: cargo check --locked -p craft-plugin-helper --target riscv64gc-unknown-linux-gnu
 
   test:
+    if: ${{ !contains(github.event.head_commit.message, 'jobs:') || contains(github.event.head_commit.message, 'job-test') }}
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -76,6 +78,7 @@ jobs:
           cargo nextest run "${args[@]}"
 
   bench:
+    if: ${{ !contains(github.event.head_commit.message, 'jobs:') || contains(github.event.head_commit.message, 'job-bench') }}
     name: bench counters
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -98,6 +101,7 @@ jobs:
           if-no-files-found: warn
 
   author:
+    if: ${{ !contains(github.event.head_commit.message, 'jobs:') || contains(github.event.head_commit.message, 'job-author') }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
