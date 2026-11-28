@@ -119,6 +119,7 @@ fn build_packages_the_wasm_artifact_reported_by_cargo() {
     fs::write(&cargo, r#"#!/bin/sh
 test "$1|$2|$3|$4|$5|$6|$7" = "build|--target|wasm32-unknown-unknown|--release|--lib|--message-format=json-render-diagnostics|--manifest-path" || exit 2
 test "$8" = "$PWD/Cargo.toml" || exit 3
+case "$CARGO_ENCODED_RUSTFLAGS" in *target-feature=+simd128,*) ;; *) exit 4 ;; esac
 cat "$CRAFT_EXT_TEST_CARGO_REPORT"
 "#).unwrap();
     fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
