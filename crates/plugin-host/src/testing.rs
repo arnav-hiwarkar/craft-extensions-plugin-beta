@@ -10,6 +10,9 @@ use craft_plugin::{
 };
 pub use serde_json::json;
 
+mod doc;
+pub use doc::{FakeDoc, FakeProp};
+
 use crate::panel::walk;
 use crate::{Access, AuxPlanes, Bundle, Host, Limits, Pixels, Plugin, Retained};
 
@@ -303,6 +306,7 @@ struct Recorder {
     data: Vec<(Place, crate::data::Data)>,
     panels: Vec<PanelRequest>,
     command_states: Vec<CommandState>,
+    doc: FakeDoc,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -457,6 +461,19 @@ impl Host for TestHost<'_> {
         let keys = recorder.data.iter_mut().find(|(at, _)| *at == place).map(|(_, keys)| keys).ok_or("the test host lost a place")?;
         crate::data::write(keys, elsewhere, key, value)
     }
+
+    fn doc_read(&mut self, reads: &[craft_plugin::doc::DocRead]) -> Result<Vec<craft_plugin::doc::DocInfo>, String> {
+        self.recorder.lock().map_err(|_| "the test host panicked earlier")?.doc.read(reads)
+    }
+
+    fn doc_edit(&mut self, edit: &craft_plugin::doc::DocEdit) -> Result<Vec<craft_plugin::doc::DocMade>, String> {
+        let mut recorder = self.recorder.lock().map_err(|_| "the test host panicked earlier")?;
+        let Recorder { doc, commands, answers, .. } = &mut *recorder;
+        doc.edit(edit, |id, params| {
+            commands.push((id.to_string(), params.clone()));
+            answers.get(id).map_or(Ok(serde_json::Value::Null), |reply| reply(params))
+        })
+    }
 }
 
 pub struct TestPlugin {
@@ -547,6 +564,17 @@ impl TestPlugin {
 
     pub fn set_data(&self, place: Place, key: &str, value: &[u8]) -> Result<(), String> {
         TestHost::bare(&self.recorder).set_data("", place, key, Some(value.to_vec()))
+    }
+
+    /// The document the plugin reads and edits through `craft_plugin::doc`.
+    pub fn doc(&self) -> FakeDoc {
+        self.recorder.lock().map(|recorder| recorder.doc.clone()).unwrap_or_default()
+    }
+
+    pub fn set_doc(&self, doc: FakeDoc) {
+        if let Ok(mut recorder) = self.recorder.lock() {
+            recorder.doc = doc;
+        }
     }
 
     pub fn commands(&self) -> Vec<(String, serde_json::Value)> {

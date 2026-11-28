@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use craft_plugin::doc::{DocEdit, DocInfo, DocMade, DocRead};
 use craft_plugin::{
     AudioRequest, Channel, EffectSpec, Form, FrameRequest, LayerPlacement, MaskPath, ParamsAt, Permission, PickFile, Pixel, Place, Scene,
 };
@@ -156,5 +157,16 @@ pub trait Host {
 
     fn set_data(&mut self, _plugin: &str, _place: Place, _key: &str, _value: Option<Vec<u8>>) -> Result<(), String> {
         Err("this app keeps no plugin data here".into())
+    }
+
+    /// Answers each read in order. The kit has checked the plugin may read the document.
+    fn doc_read(&mut self, _reads: &[DocRead]) -> Result<Vec<DocInfo>, String> {
+        Err("this app has no document API".into())
+    }
+
+    /// Applies every step as one undo step named `edit.label`, or none of them, and says what each step made.
+    /// The kit has checked permissions, each nested command's access, and that every `{"made": n}` names an earlier step of the right kind.
+    fn doc_edit(&mut self, _edit: &DocEdit) -> Result<Vec<DocMade>, String> {
+        Err("this app has no document API".into())
     }
 }
