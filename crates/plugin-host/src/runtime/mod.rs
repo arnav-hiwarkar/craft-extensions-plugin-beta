@@ -159,9 +159,17 @@ impl Engine {
             picked: Mutex::new(Vec::new()),
             images: Images::new(IMAGE_BUDGET),
             journal: Default::default(),
-            strings: Default::default(),
+            words: OnceLock::new(),
         };
         Arc::new(Engine { identity, kind, work_budget })
+    }
+
+    pub fn keep_words(&self, words: craft_plugin::Words) {
+        let _ = self.identity.words.set(words);
+    }
+
+    pub fn words(&self) -> Option<&craft_plugin::Words> {
+        self.identity.words.get()
     }
 
     pub fn journal(&self) -> &crate::journal::Journal {
@@ -201,10 +209,6 @@ impl Engine {
             Kind::Wasm { module, .. } => module.kept.as_ref().map(|(_, reply)| reply.clone()),
             _ => None,
         }
-    }
-
-    pub(crate) fn keep_strings(&self, strings: crate::locale::Strings) {
-        let _ = self.identity.strings.set(strings);
     }
 
     pub fn keep_described(&self, reply: &[u8]) {
