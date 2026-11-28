@@ -7,7 +7,9 @@ use craft_ext_core::signature::PublicKey;
 use craft_ext_core::tier::Tier as CoreTier;
 use craft_ext_core::version::Version;
 use craft_ext_market::{Catalogue, Curl, MarketError, index_url, keys, sha256_reader};
-use craft_ext_store::{Bundle, CATALOGUE_DIR, DOWNLOADS_DIR, Origin, Refusal, Registry, Source as OriginSource, location, package};
+use craft_ext_store::{
+    App, Bundle, CATALOGUE_DIR, DOWNLOADS_DIR, Incompatible, Origin, Refusal, Registry, Source as OriginSource, location, package,
+};
 use craft_plugin::{Manifest, native_target};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -25,12 +27,36 @@ const DAMAGED_CACHE: &str = "the plugin catalogue cache is damaged; refresh it";
 /// `<suite>/downloads/<id>/<version>.craftplugin` so a rollback needs no network.
 pub struct StoreBackend {
     suite: PathBuf,
-    apps: Vec<String>,
+    apps: Vec<App>,
     registries: Vec<(String, Registry)>,
     catalogue: Catalogue<Curl>,
     revocations: Vec<craft_ext_core::catalogue::Revocation>,
     index: Option<(Instant, Index)>,
     packages: BTreeMap<String, (String, PackageFile)>,
+}
+
+/// The releases of one package file this machine may get: the newest that an app in scope can run, and the newest
+/// of all when it is newer and none of them can run it, with why.
+struct Offer<'a> {
+    best: Option<&'a Release>,
+    held: Option<(&'a Release, Incompatible)>,
+}
+
+impl From<&crate::AppInfo> for App {
+    fn from(info: &crate::AppInfo) -> App {
+        App::new(&info.id, &info.name, &info.version)
+    }
+}
+
+fn release_apps(release: &Release) -> BTreeMap<String, String> {
+    release.apps.iter().map(|(app, range)| (app.as_str().to_string(), range.to_string())).collect()
+}
+
+/// The first app's reason when none of `apps` can run it.
+fn none_runs(apps: &[App], runs: impl Fn(&App) -> Result<(), Incompatible>) -> Option<Incompatible> {
+    let mut reasons = apps.iter().map(runs);
+    let first = reasons.next()?.err()?;
+    reasons.all(|r| r.is_err()).then_some(first)
 }
 
 fn now() -> u64 {
@@ -79,19 +105,20 @@ fn catalogue_error(e: MarketError) -> CatalogueError {
 }
 
 impl StoreBackend {
-    /// The store under `suite_root` for these apps, with the published catalogue and the pinned keys.
-    pub fn open(suite_root: PathBuf, apps: Vec<String>) -> Result<Self, String> {
+    /// The store under `suite_root` for these apps at their versions, with the published catalogue and the pinned
+    /// keys. It offers, installs, updates and turns on only releases an app can run.
+    pub fn open(suite_root: PathBuf, apps: Vec<App>) -> Result<Self, String> {
         Self::open_with(suite_root, apps, &index_url(), keys())
     }
 
     /// The store in this machine's default suite folder.
-    pub fn open_default(apps: Vec<String>) -> Result<Self, String> {
+    pub fn open_default(apps: Vec<App>) -> Result<Self, String> {
         let root = location::default_root().map_err(|e| e.to_string())?;
         Self::open(root, apps)
     }
 
     /// Like [`StoreBackend::open`] with another catalogue address and keys, for tests and local catalogues.
-    pub fn open_with(suite_root: PathBuf, apps: Vec<String>, index_url: &str, keys: Vec<PublicKey>) -> Result<Self, String> {
+    pub fn open_with(suite_root: PathBuf, apps: Vec<App>, index_url: &str, keys: Vec<PublicKey>) -> Result<Self, String> {
         if apps.is_empty() {
             return Err("the store needs at least one app".to_string());
         }
@@ -113,9 +140,10 @@ impl StoreBackend {
             .apps
             .iter()
             .map(|app| {
-                let mut registry = Registry::for_app(&self.suite, app);
+                let mut registry = Registry::for_app_at(&self.suite, app);
+                registry.know_apps(&self.apps);
                 registry.set_revocations(self.revocations.clone());
-                (app.clone(), registry)
+                (app.id.clone(), registry)
             })
             .collect();
     }
@@ -197,21 +225,30 @@ impl StoreBackend {
         if sha != &row.file_sha256 {
             return None;
         }
-        let value = self.newest(file, index)?.manifest.as_ref()?;
+        let offer = self.offer(file, index);
+        let value = offer.best.or(offer.held.map(|(r, _)| r))?.manifest.as_ref()?;
         Manifest::parse(&value.to_string()).ok()
     }
 
-    fn newest<'a>(&self, file: &'a PackageFile, index: &Index) -> Option<&'a Release> {
+    fn unrunnable(&self, release: &Release) -> Option<Incompatible> {
+        let apps = release_apps(release);
+        none_runs(&self.apps, |app| app.runs_release(release.api, &apps))
+    }
+
+    fn offer<'a>(&self, file: &'a PackageFile, index: &Index) -> Offer<'a> {
         let platform = native_target();
-        file.releases
+        let candidates: Vec<&Release> = file
+            .releases
             .iter()
-            .filter(|r| r.apps.is_empty() || self.apps.iter().any(|app| r.apps.keys().any(|k| k.as_str() == app)))
             .filter(|r| r.asset_for(&platform).is_some())
             .filter(|r| {
                 let sha = r.asset_for(&platform).map(|a| a.sha256.as_str());
                 index.revocation(&file.id, r.version, sha).is_none_or(|v| v.severity < Severity::BlockNew)
             })
-            .max_by_key(|r| r.version)
+            .collect();
+        let best = candidates.iter().copied().filter(|r| self.unrunnable(r).is_none()).max_by_key(|r| r.version);
+        let newest = candidates.into_iter().filter(|r| best.is_none_or(|b| r.version > b.version)).max_by_key(|r| r.version);
+        Offer { best, held: newest.and_then(|r| self.unrunnable(r).map(|why| (r, why))) }
     }
 
     fn archive_path(&self, id: &str, version: &str) -> PathBuf {
@@ -238,15 +275,22 @@ impl StoreBackend {
         Ok(dest)
     }
 
-    /// Downloads the newest release into a private file, checks it, installs exactly that file (with `bind`,
-    /// as one update that moves covered apps), and keeps a copy for rollback.
-    fn fetch_release(&mut self, id: &str, bind: bool) -> Result<PathBuf, String> {
+    /// Downloads the newest release an app in scope can run into a private file, checks it, installs exactly that
+    /// file (with `bind`, as one update that moves covered apps that can run it), and keeps a copy for rollback.
+    /// Refused with the reason when the only releases newer than `above` are ones no app in scope can run.
+    fn fetch_release(&mut self, id: &str, bind: bool, above: Option<Version>) -> Result<(), String> {
         let eid = eid(id)?;
         let index = self.install_index()?;
         self.load_revocations()?;
         let row = index.package(&eid).cloned().ok_or_else(|| format!("{id} is not in the catalogue"))?;
         let file = self.package_file(&row).ok_or_else(|| format!("could not read the catalogue entry for {id}"))?;
-        let release = self.newest(&file, &index).cloned().ok_or_else(|| format!("{id} has no release for these apps on this computer"))?;
+        let offer = self.offer(&file, &index);
+        let release = match (offer.best.filter(|r| above.is_none_or(|have| r.version > have)), offer.held) {
+            (Some(release), _) => release.clone(),
+            (None, Some((held, why))) => return Err(format!("{id} {}: {why}", held.version)),
+            (None, None) if above.is_some() => return Ok(()),
+            (None, None) => return Err(format!("{id} has no release for these apps on this computer")),
+        };
         let asset = release.asset_for(&native_target()).ok_or_else(|| format!("{id} has no file for this computer"))?;
         let download = self.catalogue.download(asset, &row.repo, &self.suite.join(DOWNLOADS)).map_err(|e| e.to_string())?;
         let manifest =
@@ -260,9 +304,9 @@ impl StoreBackend {
         } else {
             self.shared().install_from_store(download.path(), origin).map_err(|e| e.to_string())?;
         }
-        let kept = self.keep(id, &manifest.version, download.path())?;
+        self.keep(id, &manifest.version, download.path())?;
         self.reload();
-        Ok(kept)
+        Ok(())
     }
 
     /// A copy of a kept download in a file only this process opens, so what is checked is what is unpacked.
@@ -313,26 +357,33 @@ impl StoreBackend {
             full_access: needs_full_access(manifest),
             apps: manifest.apps.keys().cloned().collect(),
             revocation: self.registries[0].1.revocation_of(bundle).map(revocation),
+            incompatible: none_runs(&self.apps, |app| app.runs(manifest)).map(|why| why.to_string()),
+            held: None,
         }
     }
 
     fn plugin(&mut self, bundle: &Bundle, digest: Option<String>, index: Option<&Index>) -> Plugin {
         let manifest = &bundle.manifest;
         let origin = self.registries[0].1.origin(&manifest.id).unwrap_or_else(Origin::file);
-        let card = self.card(bundle, index, &origin);
+        let mut card = self.card(bundle, index, &origin);
         let installed = Version::parse(&manifest.version).ok();
         let present = self.registries[0].1.versions(&manifest.id).into_iter().filter_map(|b| Version::parse(&b.manifest.version).ok());
         let previous_version = installed
             .and_then(|have| self.cached_versions(&manifest.id).into_iter().map(|(v, _)| v).chain(present).filter(|v| *v < have).max())
             .map(|v| v.to_string());
-        let update = match (index, installed, ExtensionId::new(&manifest.id)) {
+        let (update, held) = match (index, installed, ExtensionId::new(&manifest.id)) {
             (Some(index), Some(have), Ok(id)) if origin.source == OriginSource::Store => {
-                let row = index.package(&id).cloned();
-                row.and_then(|row| self.package_file(&row)).and_then(|file| self.newest(&file, index).map(|r| r.version)).filter(|v| *v > have)
+                let file = index.package(&id).cloned().and_then(|row| self.package_file(&row));
+                let offer = file.as_ref().map(|file| self.offer(file, index));
+                let update = offer.as_ref().and_then(|o| o.best).map(|r| r.version).filter(|v| *v > have);
+                let held = offer.and_then(|o| o.held).filter(|(r, _)| r.version > have);
+                (update, held.map(|(r, why)| Held { version: r.version.to_string(), reason: why.to_string() }))
             }
-            _ => None,
-        }
-        .map(|v| v.to_string());
+            _ => (None, None),
+        };
+        let update = update.map(|v| v.to_string());
+        card.held = held;
+        let cannot_run = self.apps.iter().filter_map(|app| app.runs(manifest).err().map(|why| (app.id.clone(), why.to_string()))).collect();
         let mut enabled = Vec::new();
         let mut problems = Vec::new();
         for (app, registry) in &self.registries {
@@ -358,7 +409,7 @@ impl StoreBackend {
             }
         }
         let installation = bundle.installation().map(str::to_string);
-        Plugin { card, previous_version, update, settings_panel: manifest.settings.clone(), digest, installation, enabled, problems }
+        Plugin { card, previous_version, update, settings_panel: manifest.settings.clone(), digest, installation, enabled, problems, cannot_run }
     }
 }
 
@@ -386,11 +437,17 @@ impl Backend for StoreBackend {
             .packages
             .iter()
             .map(|row| {
+                let file = self.package_file(row);
+                let offer = file.as_ref().map(|file| self.offer(file, &index));
+                let best = offer.as_ref().and_then(|o| o.best);
+                let held = offer.as_ref().and_then(|o| o.held.as_ref());
+                let version = best.or(held.map(|(r, _)| *r)).map_or(row.latest, |r| r.version);
+                let reason = |(_, why): &(&Release, Incompatible)| why.to_string();
                 let known = self.listed_manifest(row, &index);
                 Card {
                     id: row.id.as_str().to_string(),
                     name: row.name.clone(),
-                    version: row.latest.to_string(),
+                    version: version.to_string(),
                     author: index.vendor(&row.vendor).map_or_else(|| row.vendor.clone(), |v| v.name.clone()),
                     tier: tier(index.tier_of(&row.id)),
                     summary: row.summary.clone(),
@@ -398,7 +455,9 @@ impl Backend for StoreBackend {
                     permissions_known: known.is_some(),
                     full_access: row.native,
                     apps: row.apps.iter().map(|a| a.as_str().to_string()).collect(),
-                    revocation: index.revocation(&row.id, row.latest, None).map(revocation),
+                    revocation: index.revocation(&row.id, version, None).map(revocation),
+                    incompatible: held.filter(|_| best.is_none()).map(reason),
+                    held: held.filter(|_| best.is_some()).map(|h| Held { version: h.0.version.to_string(), reason: reason(h) }),
                 }
             })
             .collect())
@@ -408,7 +467,7 @@ impl Backend for StoreBackend {
         self.reload();
         match source {
             Source::Catalogue(id) => {
-                self.fetch_release(&id, false)?;
+                self.fetch_release(&id, false, None)?;
                 Ok(id)
             }
             Source::File(path) => {
@@ -477,7 +536,8 @@ impl Backend for StoreBackend {
 
     fn update(&mut self, id: &str) -> Result<(), String> {
         self.reload();
-        self.fetch_release(id, true).map(|_| ())
+        let have = self.bundle(id).ok().and_then(|b| Version::parse(&b.manifest.version).ok());
+        self.fetch_release(id, true, have)
     }
 
     /// Points the store back at the newest version older than the current one: a version still installed (an app

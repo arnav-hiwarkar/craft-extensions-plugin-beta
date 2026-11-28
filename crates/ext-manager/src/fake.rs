@@ -28,6 +28,8 @@ impl FakeBackend {
             full_access: false,
             apps: Vec::new(),
             revocation: None,
+            incompatible: None,
+            held: None,
         }
     }
 
@@ -42,6 +44,7 @@ impl FakeBackend {
             installation: None,
             enabled: Vec::new(),
             problems: Vec::new(),
+            cannot_run: BTreeMap::new(),
         }
     }
 

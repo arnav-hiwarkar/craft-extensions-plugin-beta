@@ -29,6 +29,7 @@ use craft_ext_core::version::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::compat::{App, Incompatible};
 use crate::package::{self, PackageError};
 
 pub const PLUGINS_DIR: &str = "plugins";
@@ -115,6 +116,8 @@ pub enum Refusal {
     Revoked(Severity),
     #[error("its id `{0}` cannot be checked against the store's withdrawals")]
     Unchecked(String),
+    #[error("{0}")]
+    Incompatible(Incompatible),
 }
 
 fn revoked_text(severity: Severity) -> &'static str {
@@ -376,6 +379,10 @@ struct Store {
     /// after the commit is not counted twice.
     #[serde(default)]
     consumed: BTreeSet<String>,
+    /// Each app's version and plugin API as it last told the store, so a change made by another app or the
+    /// launcher never moves it onto a release it cannot run.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    seen: BTreeMap<String, App>,
 }
 
 /// One installed plugin: the digest the store offers and every recorded release.
@@ -412,6 +419,7 @@ impl Store {
             apps: BTreeMap::new(),
             quarantined: Vec::new(),
             consumed: BTreeSet::new(),
+            seen: BTreeMap::new(),
         }
     }
 
@@ -474,6 +482,8 @@ enum Run {
 /// The installed plugins and one app's consents.
 pub struct Registry {
     paths: Paths,
+    app: Option<App>,
+    known: Vec<App>,
     consents: Consents,
     revocations: Vec<Revocation>,
     run: Option<(PathBuf, File)>,
@@ -500,8 +510,22 @@ impl Registry {
         Registry::with(paths)
     }
 
+    /// Like [`Registry::for_app`] for `app` at its version: install, update and approval refuse a release it
+    /// cannot run, and the store remembers the version so other apps' changes never move it onto one.
+    pub fn for_app_at(suite_root: &Path, app: &App) -> Registry {
+        let mut registry = Registry::for_app(suite_root, &app.id);
+        registry.app = Some(app.clone());
+        registry
+    }
+
+    /// Tells the store the versions of other apps the caller knows (the launcher knows them all), so an
+    /// install made here is refused only when none of them can run it, and an update moves only the apps that can.
+    pub fn know_apps(&mut self, apps: &[App]) {
+        self.known = apps.to_vec();
+    }
+
     fn with(paths: Paths) -> Registry {
-        let mut registry = Registry { paths, consents: Consents::new(), revocations: Vec::new(), run: None };
+        let mut registry = Registry { paths, app: None, known: Vec::new(), consents: Consents::new(), revocations: Vec::new(), run: None };
         if registry.needs_tidy() {
             let _ = registry.lock(false);
         }
@@ -618,6 +642,9 @@ impl Registry {
         }
         self.mark_created()?;
         let result = change(self, &mut store)?;
+        if let Some(app) = &self.app {
+            store.seen.insert(app.id.clone(), app.clone());
+        }
         let doomed = self.doomed(&mut store);
         if doomed.is_some() {
             let Store { plugins, quarantined, .. } = &mut store;
@@ -952,6 +979,35 @@ impl Registry {
         }
     }
 
+    /// App `app` as this registry knows it: itself, an app the caller named, or the version it last recorded.
+    fn target(&self, store: &Store, app: &str) -> Option<App> {
+        self.app.iter().chain(&self.known).find(|known| known.id == app).cloned().or_else(|| store.seen.get(app).cloned())
+    }
+
+    /// Whether `app` runs `manifest`: `Ok(true)` when it does, `Ok(false)` when the manifest names app versions
+    /// and the app's version is not known, and why when it cannot.
+    fn fits(&self, store: &Store, app: &str, manifest: &Manifest) -> Result<bool, Incompatible> {
+        if let Some(target) = self.target(store, app) {
+            return target.runs(manifest).map(|()| true);
+        }
+        if manifest.apps.is_empty() {
+            return Ok(true);
+        }
+        if !app.is_empty() && !manifest.apps.contains_key(app) {
+            return Err(Incompatible::NotFor { app: app.to_string() });
+        }
+        Ok(false)
+    }
+
+    /// Refuses `manifest` when this registry knows the apps it installs for and none of them can run it.
+    fn refuse_unrunnable(&self, manifest: &Manifest) -> Result<(), Refusal> {
+        let mut reasons = self.app.iter().chain(&self.known).map(|app| app.runs(manifest));
+        match reasons.next() {
+            Some(Err(first)) if reasons.all(|r| r.is_err()) => Err(Refusal::Incompatible(first)),
+            _ => Ok(()),
+        }
+    }
+
     fn folder(&self, id: &str, digest: &str) -> PathBuf {
         self.paths.root.join(id).join(digest)
     }
@@ -1001,8 +1057,8 @@ impl Registry {
         self.loaded_in(&self.snapshot(), id)
     }
 
-    /// The current version of `id`, when this app approved another one and its consent does not cover the
-    /// current one: an update waiting for this app's approval.
+    /// The current version of `id`, when this app approved another one, its consent does not cover the current
+    /// one and it is not known to be unable to run it: an update waiting for this app's approval.
     pub fn pending(&self, id: &str) -> Option<Bundle> {
         let store = self.snapshot();
         let consents = store.consents(&self.paths.app);
@@ -1010,6 +1066,7 @@ impl Registry {
         let approved = consent.approved.as_ref()?;
         let plugin = store.plugins.get(id)?;
         let current = Bundle::open(&self.folder(id, &plugin.current)).ok()?.shown_in(&plugin.installation);
+        self.fits(&store, &self.paths.app, &current.manifest).ok()?;
         (current.folder_digest().as_deref() != Some(approved.digest.as_str()) && !consent.covers(&current.manifest)).then_some(current)
     }
 
@@ -1180,6 +1237,7 @@ impl Registry {
         }
         let id = manifest.id.clone();
         self.refuse_revoked(manifest, std::slice::from_ref(origin), Severity::BlockNew).map_err(|r| BundleError::Refused(id.clone(), r))?;
+        self.refuse_unrunnable(manifest).map_err(|r| BundleError::Refused(id.clone(), r))?;
         let current_origins = store.plugins.get(&id).map(|plugin| store.origins(&id, &plugin.current)).unwrap_or_default();
         if origin.source == Source::File && current_origins.iter().any(|o| o.source == Source::Store) {
             return Err(BundleError::WouldReplaceStorePackage(id));
@@ -1303,6 +1361,7 @@ impl Registry {
                 return Err(BundleError::NoNativeBuild(id));
             }
             this.refuse_revoked(manifest, &release.origins, Severity::BlockNew).map_err(|r| BundleError::Refused(id.clone(), r))?;
+            this.fits(store, &this.paths.app, manifest).map_err(|why| BundleError::Refused(id.clone(), Refusal::Incompatible(why)))?;
             let app = this.paths.app.clone();
             let consents = store.apps.entry(app.clone()).or_default();
             let kept = consents.get(&id).and_then(|consent| consent.unsandboxed.clone()).filter(|version| version == &manifest.version);
@@ -1318,19 +1377,20 @@ impl Registry {
         })
     }
 
-    /// Moves every app whose enabled consent covers `bundle` (the digest folder `digest`) onto it, after
-    /// checking revocations against the origins recorded for that digest.
+    /// Moves every app whose enabled consent covers `bundle` (the digest folder `digest`) and that is known to
+    /// run it onto it, after checking revocations against the origins recorded for that digest.
     fn bind_apps(&self, store: &mut Store, bundle: &Bundle, digest: &str) -> Result<Vec<String>, BundleError> {
         let manifest = &bundle.manifest;
         let id = &manifest.id;
         self.refuse_revoked(manifest, &store.origins(id, digest), Severity::BlockNew).map_err(|r| BundleError::Refused(id.clone(), r))?;
+        let runs: BTreeSet<String> = store.apps.keys().filter(|app| self.fits(store, app, manifest) == Ok(true)).cloned().collect();
         let Store { apps, quarantined, .. } = store;
         let mut moved = Vec::new();
         for (app, consents) in apps.iter_mut() {
             let Some(consent) = consents.get_mut(id) else { continue };
             let Some(from) = consent.approved.as_ref().map(|approved| approved.digest.clone()) else { continue };
             let stopped = quarantined.iter().any(|q| &q.app == app && &q.id == id && q.digest == from);
-            if from == digest || !consent.enabled || stopped || !consent.covers(manifest) {
+            if from == digest || !consent.enabled || stopped || !consent.covers(manifest) || !runs.contains(app) {
                 continue;
             }
             let full = needs_native(manifest) || (consent.unsandboxed.is_some() && manifest.can_choose_unsandboxed());

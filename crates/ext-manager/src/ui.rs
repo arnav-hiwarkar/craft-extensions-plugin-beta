@@ -207,7 +207,9 @@ fn card(model: &Model, row: &Row, ui: &mut egui::Ui, theme: &Theme, words: Words
         }
         ui.horizontal(|ui| match model.tab() {
             Tab::Discover if !row.installed => {
-                if ui.button(words(Word::Install)).clicked() {
+                if let Some(why) = &row.card.incompatible {
+                    ui.colored_label(theme.warn, why);
+                } else if ui.button(words(Word::Install)).clicked() {
                     actions.push(Action::Install(id.clone()));
                 }
             }
@@ -215,8 +217,13 @@ fn card(model: &Model, row: &Row, ui: &mut egui::Ui, theme: &Theme, words: Words
                 ui.label(words(Word::TabInstalled));
             }
             Tab::Updates => {
-                if ui.button(format!("{} {}", words(Word::Update), row.update.clone().unwrap_or_default())).clicked() {
+                if let Some(v) = &row.update
+                    && ui.button(format!("{} {v}", words(Word::Update))).clicked()
+                {
                     actions.push(Action::Update(id.clone()));
+                }
+                if let Some(held) = &row.card.held {
+                    ui.colored_label(theme.warn, held_line(words, held));
                 }
             }
             _ => {
@@ -248,6 +255,12 @@ fn details(model: &Model, d: &Detail, ui: &mut egui::Ui, theme: &Theme, words: W
         });
         ui.label(format!("{}: {}   {}: {}", words(Word::Version), d.card.version, words(Word::By), d.card.author));
         ui.label(&d.card.summary);
+        if let Some(why) = &d.card.incompatible {
+            ui.colored_label(theme.warn, why);
+        }
+        if let Some(held) = &d.card.held {
+            ui.colored_label(theme.warn, held_line(words, held));
+        }
         if let Some(r) = &d.card.revocation {
             let word = match r.kind {
                 RevocationKind::Warn => Word::RevokedWarn,
@@ -277,6 +290,10 @@ fn details(model: &Model, d: &Detail, ui: &mut egui::Ui, theme: &Theme, words: W
                     Scope::Suite { apps } => {
                         for app in apps {
                             let on = p.enabled.iter().any(|e| e.app == app.id);
+                            if let Some(why) = p.cannot_run.get(&app.id).filter(|_| !on) {
+                                ui.label(RichText::new(format!("{}: {why}", app.name)).color(theme.muted));
+                                continue;
+                            }
                             let word = if on { Word::TurnOff } else { Word::TurnOn };
                             if ui.button(format!("{} {}", words(word), app.name)).clicked() {
                                 let (plugin, app) = (id.clone(), Some(app.id.clone()));
@@ -305,7 +322,7 @@ fn details(model: &Model, d: &Detail, ui: &mut egui::Ui, theme: &Theme, words: W
                     actions.push(Action::Uninstall(id.clone()));
                 }
             });
-        } else if ui.button(words(Word::Install)).clicked() {
+        } else if d.card.incompatible.is_none() && ui.button(words(Word::Install)).clicked() {
             actions.push(Action::Install(id.clone()));
         }
         for (word, text) in [(Word::Help, &d.help), (Word::Changes, &d.changes)] {
@@ -316,6 +333,10 @@ fn details(model: &Model, d: &Detail, ui: &mut egui::Ui, theme: &Theme, words: W
             }
         }
     });
+}
+
+fn held_line(words: Words, held: &Held) -> String {
+    format!("{} {}: {}", words(Word::NewerVersion), held.version, held.reason)
 }
 
 fn consent(model: &Model, ctx: &egui::Context, theme: &Theme, words: Words, actions: &mut Vec<Action>) {

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// Who vouches for a plugin.
@@ -31,6 +32,13 @@ pub struct Revocation {
     pub reason: String,
 }
 
+/// A release newer than the one offered that no app in scope can run, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Held {
+    pub version: String,
+    pub reason: String,
+}
+
 /// What both a catalogue listing and an installed plugin say about themselves.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Card {
@@ -46,6 +54,11 @@ pub struct Card {
     pub full_access: bool,
     pub apps: Vec<String>,
     pub revocation: Option<Revocation>,
+    /// Why no app in scope can run `version`, for example "Needs EffectCraft 0.10 or later"; such a card is
+    /// neither installed nor turned on.
+    pub incompatible: Option<String>,
+    /// The newest release, when it is newer than `version` and no app in scope can run it.
+    pub held: Option<Held>,
 }
 
 /// The consent an app has given an installed plugin.
@@ -91,6 +104,8 @@ pub struct Plugin {
     pub installation: Option<String>,
     pub enabled: Vec<AppEnable>,
     pub problems: Vec<PluginProblem>,
+    /// App id to why that app cannot run the installed version; it cannot be turned on there.
+    pub cannot_run: BTreeMap<String, String>,
 }
 
 /// Why the catalogue is not available.
@@ -146,7 +161,8 @@ pub trait Backend {
         self.enable_seen(id, app, grants, full_access, digest)
     }
     fn disable(&mut self, id: &str, app: &str) -> Result<(), String>;
-    /// Installs the newest release. Apps whose consent covers it move along; wider ones stay on their old version.
+    /// Installs the newest release an app in scope can run. Apps whose consent covers it and that can run it move
+    /// along; the others stay on their old version.
     fn update(&mut self, id: &str) -> Result<(), String>;
     /// Makes the previous version the current one.
     fn rollback(&mut self, id: &str) -> Result<(), String>;

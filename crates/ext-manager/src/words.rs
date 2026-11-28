@@ -72,4 +72,5 @@ words! {
     FixRestart "Restart plugin",
     NeedsConsent "Update waiting for your approval",
     UpdateAvailable "Update available",
+    NewerVersion "Newer version",
 }

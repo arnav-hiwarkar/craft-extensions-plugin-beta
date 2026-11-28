@@ -324,7 +324,7 @@ impl Model {
                 _ => Vec::new(),
             },
             Tab::Installed => self.installed.iter().map(|p| self.row(&p.card)).collect(),
-            Tab::Updates => self.installed.iter().filter(|p| p.update.is_some()).map(|p| self.row(&p.card)).collect(),
+            Tab::Updates => self.installed.iter().filter(|p| p.update.is_some() || p.card.held.is_some()).map(|p| self.row(&p.card)).collect(),
             Tab::Problems => Vec::new(),
         };
         match (&self.find, tab) {
@@ -412,6 +412,10 @@ impl Model {
             self.notice = Some(r.reason.clone());
             return vec![Effect::Notice(r.reason.clone())];
         }
+        if let Some(why) = plugin.cannot_run.get(&app) {
+            self.notice = Some(why.clone());
+            return vec![Effect::Notice(why.clone())];
+        }
         if self.sheet_needed(&plugin) {
             self.consent = Some(Consent {
                 plugin: plugin.card.id.clone(),
@@ -468,11 +472,14 @@ impl Model {
                 vec![self.work(Job::Load)]
             }
             Action::Install(id) => {
-                if let CatalogueState::Ready(cards) = &self.catalogue
-                    && let Some(r) = cards.iter().find(|c| c.id == id).filter(|c| blocked(c)).and_then(|c| c.revocation.clone())
-                {
-                    self.notice = Some(r.reason.clone());
-                    return vec![Effect::Notice(r.reason)];
+                let card = match &self.catalogue {
+                    CatalogueState::Ready(cards) => cards.iter().find(|c| c.id == id),
+                    _ => None,
+                };
+                let refused = card.and_then(|c| c.revocation.as_ref().filter(|_| blocked(c)).map(|r| r.reason.clone()).or(c.incompatible.clone()));
+                if let Some(reason) = refused {
+                    self.notice = Some(reason.clone());
+                    return vec![Effect::Notice(reason)];
                 }
                 vec![self.work(Job::Install(Source::Catalogue(id)))]
             }
