@@ -37,7 +37,8 @@ fn main() {
             let _ = craft_ext_cli::emit(&mut out, &v, json);
         }
         Err(e) => {
-            let _ = craft_ext_cli::emit(&mut err, &serde_json::json!({"error":e.to_string()}), json);
+            let report = if json { serde_json::json!({"error":e.to_string()}) } else { serde_json::json!(format!("error: {e}")) };
+            let _ = craft_ext_cli::emit(&mut err, &report, json);
             std::process::exit(if e.is::<Usage>() { 2 } else { 1 })
         }
     }

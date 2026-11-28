@@ -14,6 +14,7 @@ use std::{
     path::Path,
 };
 mod submission;
+mod verify;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct VendorRecord {
@@ -566,10 +567,10 @@ fn asset_url(path: &Path, out: &Path) -> Result<String> {
     Ok(format!("file://{}", path.display()))
 }
 pub fn run(args: &[String]) -> Result<Value> {
-    let a = Args::parse(args, &["repo", "only", "key", "out", "local-assets", "id"], &["offline"])?;
+    let a = Args::parse(args, &["repo", "only", "key", "out", "local-assets", "id", "after-serial"], &["offline"])?;
     if a.pos.is_empty() || a.has("help") {
         return Ok(json!(
-            "catalogue check --repo <dir> [--offline] [--only id] | check-submission --repo <dir> --id <id> [--offline] | build --repo <dir> [--offline] | build --local-assets <dir> --out <dir> | sign --repo <dir> --key <32-byte-hex-seed-file> | keygen --repo <dir> --out <file>. All accept --json. Review source/build provenance, free behaviour and permissions manually."
+            "catalogue check --repo <dir> [--offline] [--only id] | check-submission --repo <dir> --id <id> [--offline] | build --repo <dir> [--offline] | build --local-assets <dir> --out <dir> | sign --repo <dir> --key <32-byte-hex-seed-file> | verify --repo <dir> [--after-serial N] | resign --repo <dir> --key <file> [--offline] | keygen --repo <dir> --out <file>. All accept --json. Review source/build provenance, free behaviour and permissions manually."
         ));
     }
     a.arity(1)?;
@@ -613,18 +614,40 @@ pub fn run(args: &[String]) -> Result<Value> {
             )
         }
         "sign" => {
-            let key = a.opt("key").ok_or_else(|| Usage("--key is required".into()))?;
-            let bytes = hex::decode(fs::read_to_string(key)?.trim()).map_err(|_| "key file must contain a hex seed")?;
-            let seed: [u8; 32] = bytes.try_into().map_err(|_| "key seed must be 32 bytes")?;
-            let dist = if repo.join("index.json").is_file() { repo.to_path_buf() } else { repo.join("dist") };
-            let index = fs::read(dist.join("index.json"))?;
-            Index::parse(&index, craft_ext_store::store::now(), 0)?;
-            let sig = SigningKey::from_bytes(&seed).sign(&index);
-            fs::write(dist.join("index.json.sig"), hex::encode(sig.to_bytes()))?;
+            sign(repo, Path::new(a.opt("key").ok_or_else(|| Usage("--key is required".into()))?))?;
             Ok(json!("Catalogue signed"))
+        }
+        "verify" => {
+            let after_serial = a
+                .opt("after-serial")
+                .map(|n| n.parse::<u64>().map_err(|_| Usage(format!("--after-serial must be a whole number, not {n}"))))
+                .transpose()?;
+            let index = verify::verify(&dist_dir(repo), TRUSTED_KEYS, after_serial, craft_ext_store::store::now())?;
+            Ok(json!(verify::describe(&index, craft_ext_store::store::now())))
+        }
+        "resign" => {
+            let key = Path::new(a.opt("key").ok_or_else(|| Usage("--key is required".into()))?);
+            if a.has("offline") {
+                eprintln!("warning: --offline skips the repository and download checks");
+            }
+            let index = verify::resign(repo, key, a.has("offline"), TRUSTED_KEYS)?;
+            Ok(json!(format!("resigned: {}", verify::describe(&index, craft_ext_store::store::now()))))
         }
         cmd => Err(Usage(format!("unknown catalogue command {cmd}")).into()),
     }
+}
+fn dist_dir(repo: &Path) -> std::path::PathBuf {
+    if repo.join("index.json").is_file() { repo.to_path_buf() } else { repo.join("dist") }
+}
+fn sign(repo: &Path, key: &Path) -> Result<()> {
+    let bytes = hex::decode(fs::read_to_string(key)?.trim()).map_err(|_| "key file must contain a hex seed")?;
+    let seed: [u8; 32] = bytes.try_into().map_err(|_| "key seed must be 32 bytes")?;
+    let dist = dist_dir(repo);
+    let index = fs::read(dist.join("index.json"))?;
+    Index::parse(&index, craft_ext_store::store::now(), 0)?;
+    let sig = SigningKey::from_bytes(&seed).sign(&index);
+    fs::write(dist.join("index.json.sig"), hex::encode(sig.to_bytes()))?;
+    Ok(())
 }
 #[cfg(test)]
 pub(crate) mod tests {
