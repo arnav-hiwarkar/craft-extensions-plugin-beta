@@ -128,11 +128,12 @@ impl StoreBackend {
             .collect();
     }
 
-    fn index(&mut self) -> Result<Index, MarketError> {
+    /// The index and whether it was fetched recently rather than read from the saved copy.
+    fn index(&mut self) -> Result<(Index, bool), MarketError> {
         if let Some((at, index)) = &self.index
             && at.elapsed() < REFRESH_EVERY
         {
-            return Ok(index.clone());
+            return Ok((index.clone(), true));
         }
         let snapshot = self.catalogue.snapshot(now())?;
         self.revocations = snapshot.index.revocations.clone();
@@ -142,12 +143,12 @@ impl StoreBackend {
         if snapshot.fresh {
             self.index = Some((Instant::now(), snapshot.index.clone()));
         }
-        Ok(snapshot.index)
+        Ok((snapshot.index, snapshot.fresh))
     }
 
     /// The index an install relies on: fetched just now, or a cached copy that has not expired.
     fn install_index(&mut self) -> Result<Index, String> {
-        let index = self.index().map_err(|e| e.to_string())?;
+        let (index, _) = self.index().map_err(|e| e.to_string())?;
         if index.is_expired(now()) {
             return Err(IndexError::Expired.to_string());
         }
@@ -375,7 +376,7 @@ impl StoreBackend {
 impl Backend for StoreBackend {
     fn installed(&mut self) -> Vec<Plugin> {
         self.reload();
-        let index = self.index().ok();
+        let index = self.index().ok().map(|(index, _)| index);
         let shared = &self.registries[0].1;
         let bundles: Vec<(Bundle, Option<String>)> = shared
             .bundles()
@@ -390,9 +391,10 @@ impl Backend for StoreBackend {
         bundles.into_iter().map(|(bundle, digest)| self.plugin(&bundle, digest, index.as_ref())).collect()
     }
 
-    fn catalogue(&mut self) -> Result<Vec<Card>, CatalogueError> {
-        let index = self.index().map_err(catalogue_error)?;
-        Ok(index
+    fn catalogue(&mut self) -> Result<Listing, CatalogueError> {
+        let (index, fresh) = self.index().map_err(catalogue_error)?;
+        let saved_age = (!fresh).then(|| now().saturating_sub(index.issued));
+        let cards = index
             .packages
             .iter()
             .map(|row| {
@@ -419,7 +421,8 @@ impl Backend for StoreBackend {
                     held: held.filter(|_| best.is_some()).map(|h| Held { version: h.0.version.to_string(), reason: reason(h) }),
                 }
             })
-            .collect())
+            .collect();
+        Ok(Listing { cards, saved_age })
     }
 
     fn install(&mut self, source: Source) -> Result<String, String> {

@@ -123,7 +123,7 @@ fn install_from_the_catalogue_then_enable_for_one_app_only() {
     let world = World::new();
     world.publish(1, &["1.0.0"], "");
     let mut store = world.open();
-    assert_eq!(store.catalogue().unwrap()[0].id, ID);
+    assert_eq!(store.catalogue().unwrap().cards[0].id, ID);
     let before = store.generation();
     assert_eq!(store.install(Source::Catalogue(ID.to_string())).unwrap(), ID);
     assert!(store.generation() > before);
@@ -314,7 +314,7 @@ fn compat_an_update_for_a_newer_app_keeps_the_installed_release_and_names_the_ve
     let plugin = later.installed().remove(0);
     assert_eq!(plugin.update, None);
     assert_eq!(plugin.card.held, Some(Held { version: "2.0.0".to_string(), reason: NEEDS_NEWER_EC.to_string() }));
-    assert_eq!(later.catalogue().unwrap()[0].version, "1.0.0", "Discover offers the newest release this app runs");
+    assert_eq!(later.catalogue().unwrap().cards[0].version, "1.0.0", "Discover offers the newest release this app runs");
     let mut model = Model::new(Scope::App { id: "effectcraft".to_string(), version: "0.9.0".to_string() });
     model.apply_sync(&mut later, Action::Refresh);
     let updates = model.rows(Tab::Updates);
@@ -375,7 +375,7 @@ fn compat_a_release_for_a_newer_plugin_api_is_listed_with_its_reason_and_never_i
     world.publish_releases(1, &[("1.0.0", &format!(r#""api":{}"#, app.api + 1))]);
     let mut store = world.open_as(vec![app.clone()]);
     let reason = format!("Built for a newer plugin API ({}; this app has {})", app.api + 1, app.api);
-    assert_eq!(store.catalogue().unwrap()[0].incompatible.as_deref(), Some(reason.as_str()));
+    assert_eq!(store.catalogue().unwrap().cards[0].incompatible.as_deref(), Some(reason.as_str()));
     assert_eq!(store.install(Source::Catalogue(ID.to_string())).unwrap_err(), format!("{ID} 1.0.0: {reason}"));
     assert!(store.installed().is_empty());
 }

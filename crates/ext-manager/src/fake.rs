@@ -11,6 +11,8 @@ pub struct FakeBackend {
     pub releases: BTreeMap<String, Card>,
     pub history: BTreeMap<String, Card>,
     pub texts: BTreeMap<(String, TextKind), String>,
+    /// The age the scripted catalogue reports, as if it were a saved copy.
+    pub saved_age: Option<u64>,
 }
 
 impl FakeBackend {
@@ -62,8 +64,9 @@ impl Backend for FakeBackend {
         out
     }
 
-    fn catalogue(&mut self) -> Result<Vec<Card>, CatalogueError> {
-        self.catalogue.clone().ok_or(CatalogueError::Offline)
+    fn catalogue(&mut self) -> Result<Listing, CatalogueError> {
+        let cards = self.catalogue.clone().ok_or(CatalogueError::Offline)?;
+        Ok(Listing { cards, saved_age: self.saved_age })
     }
 
     fn install(&mut self, source: Source) -> Result<String, String> {

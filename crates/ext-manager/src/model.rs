@@ -77,7 +77,7 @@ pub enum Job {
 /// What a finished job produced.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JobResult {
-    Loaded { installed: Vec<Plugin>, catalogue: Result<Vec<Card>, CatalogueError> },
+    Loaded { installed: Vec<Plugin>, catalogue: Result<Listing, CatalogueError> },
     Text(Option<String>),
     Done(Result<Option<String>, String>),
 }
@@ -196,11 +196,24 @@ pub struct Problem {
     pub fix: Fix,
 }
 
+/// One app's Turn on or Turn off control in an installed plugin's details.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Toggle {
+    pub app: String,
+    /// The app's name, shown beside the control; none in an app's own manager.
+    pub name: Option<String>,
+    pub on: bool,
+    /// Why the app cannot run the installed version; it shows the reason instead of Turn on.
+    pub cannot_run: Option<String>,
+}
+
 /// The selected plugin, installed or from the catalogue.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Detail {
     pub card: Card,
     pub installed: Option<Plugin>,
+    /// One control per app in scope, for an installed plugin.
+    pub toggles: Vec<Toggle>,
     pub help: Option<String>,
     pub changes: Option<String>,
 }
@@ -215,6 +228,7 @@ pub struct Model {
     selected: Option<String>,
     installed: Vec<Plugin>,
     catalogue: CatalogueState,
+    saved_age: Option<u64>,
     consent: Option<Consent>,
     texts: BTreeMap<(String, TextKind), Option<String>>,
     check_wider: Vec<String>,
@@ -241,6 +255,7 @@ impl Model {
             selected: None,
             installed: Vec::new(),
             catalogue: CatalogueState::Loading,
+            saved_age: None,
             consent: None,
             texts: BTreeMap::new(),
             check_wider: Vec::new(),
@@ -271,6 +286,11 @@ impl Model {
     }
     pub fn catalogue(&self) -> &CatalogueState {
         &self.catalogue
+    }
+
+    /// Seconds since the saved catalogue shown was signed, when it could not be refreshed just now.
+    pub fn catalogue_age(&self) -> Option<u64> {
+        self.saved_age
     }
     pub fn consent(&self) -> Option<&Consent> {
         self.consent.as_ref()
@@ -375,7 +395,22 @@ impl Model {
             },
         };
         let text = |kind| self.texts.get(&(id.clone(), kind)).cloned().flatten();
-        Some(Detail { card, installed, help: text(TextKind::Help), changes: text(TextKind::Changes) })
+        let toggles = installed.as_ref().map(|plugin| self.toggles(plugin)).unwrap_or_default();
+        Some(Detail { card, installed, toggles, help: text(TextKind::Help), changes: text(TextKind::Changes) })
+    }
+
+    fn toggles(&self, plugin: &Plugin) -> Vec<Toggle> {
+        let apps: Vec<(String, Option<String>)> = match &self.scope {
+            Scope::App { id, .. } => vec![(id.clone(), None)],
+            Scope::Suite { apps } => apps.iter().map(|app| (app.id.clone(), Some(app.name.clone()))).collect(),
+        };
+        apps.into_iter()
+            .map(|(app, name)| {
+                let on = plugin.enabled.iter().any(|e| e.app == app);
+                let cannot_run = plugin.cannot_run.get(&app).filter(|_| !on).cloned();
+                Toggle { app, name, on, cannot_run }
+            })
+            .collect()
     }
 
     fn work(&mut self, job: Job) -> Effect {
@@ -539,8 +574,9 @@ impl Model {
         match (outcome.job, outcome.result) {
             (_, JobResult::Loaded { installed, catalogue }) => {
                 self.installed = installed;
+                self.saved_age = catalogue.as_ref().ok().and_then(|listing| listing.saved_age);
                 self.catalogue = match catalogue {
-                    Ok(cards) => CatalogueState::Ready(cards),
+                    Ok(listing) => CatalogueState::Ready(listing.cards),
                     Err(CatalogueError::Offline) => CatalogueState::Offline,
                     Err(CatalogueError::Failed(m)) => CatalogueState::Failed(m),
                 };
