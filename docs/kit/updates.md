@@ -55,17 +55,22 @@ Installed releases never change. All store metadata is in one file, written by o
    records. A sheet shown before the uninstall then finds nothing to approve. A reinstall starts a new
    installation with no consents, so that sheet stays refused even when the same bytes come back. A folder a running app still leases stays on disk but is invisible. A later change collects it.
 9. **Quarantine.** A helper that keeps crashing quarantines exactly (app, id, the digest it loaded). A run that
-   ended without a clean quit quarantines each unsandboxed plugin at the digest its marker recorded. The same
-   commit records the marker as consumed, so a marker left by a crash after the commit is not counted again.
+   ended without a clean quit quarantines each unsandboxed plugin at the digest its marker recorded:
+   `mark_running` takes each plugin id with the digest of the bundle it runs. The change that records the
+   quarantines also checks and records the marker as consumed. So neither a marker left by a crash after the
+   commit nor two recoveries at once count it twice.
 10. **Convert.** The store converts an older layout once, under the store lock. It only does so when no store
     was ever created here and there is positive evidence of an old layout: a per-app `state.json`, a
     `<plugins>/<id>/.current`, a mutable `<plugins>/<id>/plugin.json`, or folders an old install or
-    conversion left. Bare digest folders never count. It moves the mutable `<plugins>/<id>/` folders through `.convert-<random>` into
-    `<id>/<digest>/`. It then reads the per-app `state.json` files, `.current`, `.origin.json` (one record or
-    a list) and old quarantines, and writes `store.json` last. Only after that does it delete the old files.
-    Each converted id gets a `.current` right after its folder is published, so a rerun still finds it. Any
-    failed move, sync or read stops the conversion: nothing is committed, the old files stay, and the next
-    change tries again. Old `.intent.json` files are dropped, not replayed.
+    conversion left. Bare digest folders never count.
+    - It copies each mutable `<plugins>/<id>/` bundle, and any `.convert-*` or `.replaced-*` folder, through
+      `.tmp/` into `<id>/<digest>/`. Each copy is published like an install, and an identical digest folder
+      is reused. Legacy files are never moved.
+    - It then reads the per-app `state.json` files, `.current`, `.origin.json` (one record or a list) and old
+      quarantines, and writes `store.json` last. Only after that does it delete the legacy files.
+    - Any failed copy, sync, read or folder listing stops the conversion. Nothing is committed, the legacy
+      layout stays as it was, and the next change runs the same conversion again.
+    - Old `.intent.json` files are dropped, not replayed.
 
 ## API (`craft_ext_store::Registry`)
 

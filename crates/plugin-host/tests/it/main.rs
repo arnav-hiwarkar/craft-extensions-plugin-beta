@@ -912,7 +912,7 @@ fn a_run_that_ended_without_a_clean_quit_quarantines_its_unsandboxed_plugins() {
     let mut crashed = Registry::open(root.path());
     let installed = crashed.install(source.path()).unwrap();
     crashed.approve(&installed).unwrap();
-    crashed.mark_running(&BTreeSet::from(["test.probe".to_string()])).unwrap();
+    crashed.mark_running(&std::collections::BTreeMap::from([("test.probe".to_string(), installed.folder_digest().unwrap())])).unwrap();
 
     let mut alongside = Registry::open(root.path());
     assert_eq!(alongside.recover().unwrap(), Vec::<String>::new(), "a run that is still going is left alone");
@@ -926,7 +926,7 @@ fn a_run_that_ended_without_a_clean_quit_quarantines_its_unsandboxed_plugins() {
     next.approve(&installed).unwrap();
     assert_eq!(Registry::open(root.path()).grants(&installed), Ok(BTreeSet::new()), "approving turns it back on");
 
-    next.mark_running(&BTreeSet::from(["test.probe".to_string()])).unwrap();
+    next.mark_running(&std::collections::BTreeMap::from([("test.probe".to_string(), installed.folder_digest().unwrap())])).unwrap();
     next.end_run().unwrap();
     assert_eq!(Registry::open(root.path()).recover().unwrap(), Vec::<String>::new(), "a clean quit quarantines nothing");
 }
@@ -938,7 +938,7 @@ fn a_process_opened_before_a_restart_keeps_the_quarantine_that_restart_wrote() {
     let mut crashed = Registry::open(root.path());
     let installed = crashed.install(source.path()).unwrap();
     crashed.approve(&installed).unwrap();
-    crashed.mark_running(&BTreeSet::from(["test.probe".to_string()])).unwrap();
+    crashed.mark_running(&std::collections::BTreeMap::from([("test.probe".to_string(), installed.folder_digest().unwrap())])).unwrap();
     let mut desktop = Registry::open(root.path());
     drop(crashed);
 

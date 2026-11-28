@@ -689,51 +689,57 @@ impl Registry {
 
     /// The state files of the layouts before `store.json`, with their app ids.
     fn old_states(&self) -> Vec<(String, PathBuf)> {
-        match &self.paths.apps {
-            Some(apps) => {
-                let Ok(entries) = std::fs::read_dir(apps) else { return Vec::new() };
-                let mut found: Vec<(String, PathBuf)> = entries
-                    .filter_map(|entry| {
-                        let entry = entry.ok()?;
-                        Some((entry.file_name().into_string().ok()?, entry.path()))
-                    })
-                    .filter(|(_, dir)| dir.join(OLD_STATE_FILE).is_file())
-                    .collect();
-                found.sort();
-                found
-            }
-            None => [(String::new(), self.paths.meta.clone())].into_iter().filter(|(_, dir)| dir.join(OLD_STATE_FILE).is_file()).collect(),
-        }
+        self.try_old_states().unwrap_or_default()
+    }
+
+    fn try_old_states(&self) -> Result<Vec<(String, PathBuf)>, BundleError> {
+        let dirs = match &self.paths.apps {
+            Some(apps) => listing(apps)?,
+            None => vec![(String::new(), self.paths.meta.clone())],
+        };
+        Ok(dirs.into_iter().filter(|(_, dir)| dir.join(OLD_STATE_FILE).is_file()).collect())
     }
 
     /// Converts the mutable `<plugins>/<id>/` layout and the per-app `state.json`, `.current` and `.origin.json`
-    /// layout into digest folders and `store.json`. Folders move first and each converted id gets a `.current`
-    /// as evidence for a rerun; every failure stops the conversion with the old files kept; `store.json` is
-    /// written last and the old files are deleted only after it is.
+    /// layout into digest folders and `store.json`. Legacy bundles are copied, never moved: each copy is
+    /// published like an install (an identical digest folder is reused), `store.json` is written last, and
+    /// legacy files are deleted only after it is. Any failure, including a folder that cannot be listed,
+    /// commits nothing and leaves the legacy layout as it was, so a rerun starts over from the same files.
     fn convert(&self) -> Result<(), BundleError> {
-        for (name, path) in self.entries() {
-            if name.starts_with(OLD_REPLACED_DIR) {
-                self.finish_swap(&path)?;
+        let entries = listing(&self.paths.root)?;
+        let mut sources: BTreeMap<String, (u8, PathBuf)> = BTreeMap::new();
+        let mut retired = Vec::new();
+        for (name, path) in &entries {
+            let rank = if !name.starts_with('.') && path.join(MANIFEST_FILE).is_file() {
+                0
+            } else if name.starts_with(OLD_CONVERTING_DIR) {
+                1
+            } else if name.starts_with(OLD_REPLACED_DIR) {
+                2
+            } else {
+                continue;
+            };
+            if rank > 0 {
+                retired.push(path.clone());
+            }
+            let id = Bundle::open(path)?.manifest.id;
+            let source = sources.entry(id).or_insert((rank, path.clone()));
+            if rank < source.0 {
+                *source = (rank, path.clone());
             }
         }
-        for (name, path) in self.entries() {
-            if !name.starts_with('.') && path.join(MANIFEST_FILE).is_file() {
-                self.move_aside(&path)?;
-            }
-        }
-        for (name, path) in self.entries() {
-            if name.starts_with(OLD_CONVERTING_DIR) {
-                self.publish_converted(&path)?;
-            }
+        let mut converted = BTreeMap::new();
+        for (id, (_, source)) in &sources {
+            converted.insert(id.clone(), self.copy_legacy(id, source)?);
         }
         let mut store = Store::fresh();
         store.generation = read_number(&self.paths.meta.join(GENERATION_FILE)).saturating_add(1);
-        for (id, dir) in self.entries().into_iter().filter(|(name, path)| !name.starts_with('.') && path.join(OLD_CURRENT_FILE).is_file()) {
+        for (id, dir) in entries.iter().filter(|(name, path)| !name.starts_with('.') && path.join(OLD_CURRENT_FILE).is_file()) {
             let mut versions = BTreeMap::new();
-            for digest in digest_folders(&dir) {
+            for digest in try_digest_folders(dir)? {
                 let folder = dir.join(&digest);
                 let bundle = Bundle::open(&folder)?;
-                if bundle.manifest.id == id {
+                if &bundle.manifest.id == id {
                     versions.insert(digest, Release { version: bundle.manifest.version, origins: old_origins(&folder)? });
                 }
             }
@@ -746,10 +752,20 @@ impl Registry {
                     .map(|(digest, _)| digest.clone())
             };
             if let Some(current) = Some(named).filter(|digest| versions.contains_key(digest)).or_else(newest) {
-                store.plugins.insert(id, Installed { installation: new_installation(), current, versions });
+                store.plugins.insert(id.clone(), Installed { installation: new_installation(), current, versions });
             }
         }
-        for (app, dir) in self.old_states() {
+        for (id, (digest, release)) in converted {
+            let plugin = store.plugins.entry(id).or_insert_with(|| Installed {
+                installation: new_installation(),
+                current: digest.clone(),
+                versions: BTreeMap::new(),
+            });
+            plugin.versions.insert(digest.clone(), release);
+            plugin.current = digest;
+        }
+        let states = self.try_old_states()?;
+        for (app, dir) in &states {
             let file = dir.join(OLD_STATE_FILE);
             let bytes = std::fs::read(&file).map_err(|e| BundleError::Io(file.clone(), e))?;
             let consents: Consents =
@@ -763,7 +779,19 @@ impl Registry {
         }
         self.write_store(&store)?;
         self.mark_created()?;
-        for (name, dir) in self.entries() {
+        for (rank, source) in sources.values() {
+            if *rank == 0 {
+                for (name, path) in listing(source).unwrap_or_default() {
+                    if !(is_digest(&name) && path.is_dir()) {
+                        let _ = remove_any(&path);
+                    }
+                }
+            }
+        }
+        for path in retired {
+            self.discard(&path);
+        }
+        for (name, dir) in &entries {
             if !name.starts_with('.') {
                 for old in [OLD_CURRENT_FILE, OLD_INTENT_FILE] {
                     let _ = std::fs::remove_file(dir.join(old));
@@ -776,7 +804,7 @@ impl Registry {
         for name in [GENERATION_FILE, "generation.lock", "generation.new"] {
             let _ = std::fs::remove_file(self.paths.meta.join(name));
         }
-        for (_, dir) in self.old_states() {
+        for (_, dir) in states {
             for name in [OLD_STATE_FILE, OLD_STATE_LOCK, "state.json.new"] {
                 let _ = std::fs::remove_file(dir.join(name));
             }
@@ -785,74 +813,42 @@ impl Registry {
         Ok(())
     }
 
-    /// An old-layout swap interrupted after the live folder was retired: the retired folder goes back
-    /// when the live one is missing or unreadable, otherwise it is removed.
-    fn finish_swap(&self, retired: &Path) -> Result<(), BundleError> {
+    /// Copies the legacy bundle `source` of `id` into `.tmp/`, without the digest folders an earlier run may have
+    /// published inside it, hashes the copy and publishes it as `<id>/<digest>/` unless an identical folder is
+    /// already there. Returns the digest and the release with the legacy origins.
+    fn copy_legacy(&self, id: &str, source: &Path) -> Result<(String, Release), BundleError> {
         let io = |path: &Path| {
             let path = path.to_path_buf();
             move |e| BundleError::Io(path, e)
         };
-        let live = self.paths.root.join(Bundle::open(retired)?.manifest.id);
-        if digest_folders(&live).is_empty() && Bundle::open(&live).is_err() {
-            if live.symlink_metadata().is_ok() {
-                remove_any(&live).map_err(io(&live))?;
+        let tmp = self.paths.root.join(TMP_DIR);
+        let staging = tmp.join(unique());
+        let published = (|| {
+            std::fs::create_dir_all(&tmp).map_err(io(&tmp))?;
+            copy_bundle_files(source, &staging).map_err(io(source))?;
+            std::fs::create_dir(staging.join(LEASES_DIR)).and_then(|()| sync_tree(&staging)).map_err(io(&staging))?;
+            let (bundle, digest) = Bundle::read(&staging)?;
+            if bundle.manifest.id != id {
+                return Err(BundleError::Rejected(format!("{} holds plugin {}, not {id}", source.display(), bundle.manifest.id)));
             }
-            std::fs::rename(retired, &live).map_err(io(&live))?;
-        } else {
-            remove_any(retired).map_err(io(retired))?;
-        }
-        sync_dir(&self.paths.root).map_err(io(&self.paths.root))
-    }
-
-    /// Moves an old mutable bundle `<plugins>/<id>/` to `.convert-<random>`, carrying its old origin record.
-    fn move_aside(&self, old: &Path) -> Result<(), BundleError> {
-        let io = |path: &Path| {
-            let path = path.to_path_buf();
-            move |e| BundleError::Io(path, e)
-        };
-        let bundle = Bundle::open(old)?;
-        let record = old.join(OLD_ORIGIN_FILE);
-        let legacy = self.paths.root.join(OLD_ORIGINS_DIR).join(format!("{}.json", bundle.manifest.id));
-        if !record.is_file() {
-            match std::fs::read(&legacy) {
-                Ok(text) => std::fs::write(&record, text).map_err(io(&record))?,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(BundleError::Io(legacy, e)),
+            let target = self.folder(id, &digest);
+            if target.exists() {
+                if !Bundle::read(&target).is_ok_and(|(_, found)| found == digest) {
+                    return Err(BundleError::Refused(id.to_string(), Refusal::Changed(format!("{} is damaged", target.display()))));
+                }
+                remove_any(&staging).map_err(io(&staging))?;
+            } else {
+                self.publish_folder(&staging, &target).map_err(io(&target))?;
             }
+            let legacy = self.paths.root.join(OLD_ORIGINS_DIR).join(format!("{id}.json"));
+            let origins = if source.join(OLD_ORIGIN_FILE).is_file() || !legacy.is_file() { old_origins(source)? } else { old_origins_file(&legacy)? };
+            Ok((digest, Release { version: bundle.manifest.version, origins }))
+        })();
+        if published.is_err() {
+            let _ = remove_any(&staging);
         }
-        let moving = self.paths.root.join(format!("{OLD_CONVERTING_DIR}{}", unique()));
-        std::fs::rename(old, &moving).map_err(io(old))?;
-        sync_dir(&self.paths.root).map_err(io(&self.paths.root))
-    }
-
-    /// Publishes a moved old bundle as `<id>/<digest>/` and gives the id a `.current`, the evidence a rerun
-    /// of a stopped conversion needs.
-    fn publish_converted(&self, moving: &Path) -> Result<(), BundleError> {
-        let io = |path: &Path| {
-            let path = path.to_path_buf();
-            move |e| BundleError::Io(path, e)
-        };
-        let (bundle, digest) = Bundle::read(moving)?;
-        let target = self.folder(&bundle.manifest.id, &digest);
-        if target.exists() {
-            self.discard(moving);
-        } else {
-            if moving.join(LEASES_DIR).symlink_metadata().is_ok() {
-                remove_any(&moving.join(LEASES_DIR)).map_err(io(moving))?;
-            }
-            std::fs::create_dir(moving.join(LEASES_DIR)).and_then(|()| sync_tree(moving)).map_err(io(moving))?;
-            self.publish_folder(moving, &target).map_err(io(&target))?;
-        }
-        let dir = self.paths.root.join(&bundle.manifest.id);
-        if !dir.join(OLD_CURRENT_FILE).is_file() {
-            let staging = dir.join(format!("{OLD_CURRENT_FILE}.new"));
-            File::create(&staging)
-                .and_then(|mut file| file.write_all(digest.as_bytes()).and_then(|()| file.sync_all()))
-                .and_then(|()| std::fs::rename(&staging, dir.join(OLD_CURRENT_FILE)))
-                .and_then(|()| sync_dir(&dir))
-                .map_err(io(&dir))?;
-        }
-        Ok(())
+        let _ = std::fs::remove_dir(&tmp);
+        published
     }
 
     /// Publishes the synced folder `staging` as `target` by one rename, creating and syncing `<id>/` first,
@@ -1402,61 +1398,60 @@ impl Registry {
         })
     }
 
-    /// Quarantines, for this app, every unsandboxed approval a run that ended without a clean quit recorded,
-    /// when the app still approves that exact digest. Returns the plugin ids quarantined.
+    /// Quarantines, for this app, every unsandboxed digest a run that ended without a clean quit recorded,
+    /// when the app still approves that exact digest. Whether a marker was already consumed is decided in the
+    /// same store change that records its quarantines, so two recoveries never count one marker twice.
+    /// Returns the plugin ids quarantined.
     pub fn recover(&mut self) -> Result<Vec<String>, BundleError> {
         let Ok(entries) = std::fs::read_dir(&self.paths.runs) else { return Ok(Vec::new()) };
-        let consumed = self.snapshot().consumed;
-        let app = self.paths.app.clone();
-        let key = move |path: &Path| format!("{app}/{}", path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default());
-        let mut ended = Vec::new();
         let mut markers = Vec::new();
         for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
             let Ok(file) = File::open(&path) else { continue };
             if file.try_lock().is_err() {
                 continue;
             }
-            if consumed.contains(&key(&path)) {
-                drop(file);
-                let _ = std::fs::remove_file(&path);
-                continue;
-            }
-            match serde_json::from_reader(&file).unwrap_or(Run::Ids(Vec::new())) {
-                Run::Digests(digests) => ended.extend(digests.into_iter().map(|(id, digest)| (id, Some(digest)))),
-                Run::Ids(ids) => ended.extend(ids.into_iter().map(|id| (id, None))),
-            }
-            markers.push((path, file));
+            let ended: Vec<(String, Option<String>)> = match serde_json::from_reader(&file).unwrap_or(Run::Ids(Vec::new())) {
+                Run::Digests(digests) => digests.into_iter().map(|(id, digest)| (id, Some(digest))).collect(),
+                Run::Ids(ids) => ids.into_iter().map(|id| (id, None)).collect(),
+            };
+            let key = format!("{}/{}", self.paths.app, path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default());
+            markers.push((key, path, file, ended));
         }
         if markers.is_empty() {
             return Ok(Vec::new());
         }
-        let keys: Vec<String> = markers.iter().map(|(path, _)| key(path)).collect();
         let prefix = format!("{}/", self.paths.app);
         let quarantined = self.change(|this, store| {
             let app = &this.paths.app;
             let runs = &this.paths.runs;
             store.consumed.retain(|kept| kept.strip_prefix(&prefix).is_none_or(|name| runs.join(name).exists()));
-            store.consumed.extend(keys);
             let mut quarantined = Vec::new();
-            for (id, digest) in &ended {
-                let approved = store.apps.get(app).and_then(|consents| consents.get(id)).and_then(|consent| consent.approved.clone());
-                let Some(approved) = approved.filter(|approved| digest.as_ref().is_none_or(|digest| *digest == approved.digest)) else { continue };
-                store.quarantined.retain(|q| !(&q.app == app && &q.id == id && q.digest == approved.digest));
-                store.quarantined.push(Quarantined { app: app.clone(), id: id.clone(), digest: approved.digest, reason: UNCLEAN_EXIT.into() });
-                quarantined.push(id.clone());
+            for (key, _, _, ended) in &markers {
+                if !store.consumed.insert(key.clone()) {
+                    continue;
+                }
+                for (id, digest) in ended {
+                    let approved = store.apps.get(app).and_then(|consents| consents.get(id)).and_then(|consent| consent.approved.clone());
+                    let Some(approved) = approved.filter(|approved| digest.as_ref().is_none_or(|digest| *digest == approved.digest)) else {
+                        continue;
+                    };
+                    store.quarantined.retain(|q| !(&q.app == app && &q.id == id && q.digest == approved.digest));
+                    store.quarantined.push(Quarantined { app: app.clone(), id: id.clone(), digest: approved.digest, reason: UNCLEAN_EXIT.into() });
+                    quarantined.push(id.clone());
+                }
             }
             Ok(quarantined)
         })?;
-        for (path, file) in markers {
+        for (_, path, file, _) in markers {
             drop(file);
             std::fs::remove_file(&path).map_err(|e| BundleError::Io(path, e))?;
         }
         Ok(quarantined)
     }
 
-    /// Records the unsandboxed plugins this run loads with the digest each was approved at, so a crash
-    /// quarantines only that approval.
-    pub fn mark_running(&mut self, unsandboxed: &BTreeSet<String>) -> Result<(), BundleError> {
+    /// Records the unsandboxed plugins this run loaded, each with the digest of the bundle it runs (plugin id to
+    /// digest), so a crash quarantines only that digest.
+    pub fn mark_running(&mut self, unsandboxed: &BTreeMap<String, String>) -> Result<(), BundleError> {
         static RUNS: AtomicU64 = AtomicU64::new(0);
         if self.run.is_none() {
             let dir = &self.paths.runs;
@@ -1465,12 +1460,13 @@ impl Registry {
             file.try_lock().map_err(|e| BundleError::Io(path.clone(), e.into()))?;
             self.run = Some((path, file));
         }
-        let consents = self.snapshot().consents(&self.paths.app);
-        let digests: BTreeMap<&String, &String> =
-            unsandboxed.iter().filter_map(|id| Some((id, &consents.get(id)?.approved.as_ref()?.digest))).collect();
-        let text = serde_json::to_vec(&digests).unwrap_or_default();
+        let text = serde_json::to_vec(unsandboxed).unwrap_or_default();
         let Some((path, file)) = &mut self.run else { return Ok(()) };
-        file.set_len(0).and_then(|()| file.rewind()).and_then(|()| file.write_all(&text)).map_err(|e| BundleError::Io(path.clone(), e))
+        file.set_len(0)
+            .and_then(|()| file.rewind())
+            .and_then(|()| file.write_all(&text))
+            .and_then(|()| file.sync_all())
+            .map_err(|e| BundleError::Io(path.clone(), e))
     }
 
     pub fn end_run(&mut self) -> Result<(), BundleError> {
@@ -1526,29 +1522,66 @@ fn leased(folder: &Path) -> Option<bool> {
 }
 
 fn digest_folders(dir: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut found: Vec<String> = entries
-        .filter_map(|entry| entry.ok())
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| is_digest(name))
-        .collect();
+    try_digest_folders(dir).unwrap_or_default()
+}
+
+fn try_digest_folders(dir: &Path) -> Result<Vec<String>, BundleError> {
+    Ok(listing(dir)?.into_iter().filter(|(name, path)| is_digest(name) && path.is_dir()).map(|(name, _)| name).collect())
+}
+
+/// The entries of `dir`, sorted: none when it does not exist, an error when it or any entry cannot be read.
+fn listing(dir: &Path) -> Result<Vec<(String, PathBuf)>, BundleError> {
+    let io = |e| BundleError::Io(dir.to_path_buf(), e);
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(io(e)),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(io)?;
+        let name = entry.file_name().into_string().map_err(|_| io(std::io::ErrorKind::InvalidData.into()))?;
+        found.push((name, entry.path()));
+    }
     found.sort();
-    found
+    Ok(found)
+}
+
+/// Copies a legacy bundle's files: everything but its lease folder, its origin record and any digest folder
+/// published inside it.
+fn copy_bundle_files(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let kind = entry.file_type()?;
+        if name == LEASES_DIR || name == OLD_ORIGIN_FILE || (kind.is_dir() && is_digest(&name)) {
+            continue;
+        }
+        if kind.is_dir() {
+            copy_dir(&entry.path(), &to.join(&name))?;
+        } else if kind.is_file() {
+            std::fs::copy(entry.path(), to.join(&name))?;
+        }
+    }
+    Ok(())
 }
 
 /// The origins an older layout kept inside a digest or bundle folder: a list or a single record. A folder
 /// without one came from a file.
 fn old_origins(dir: &Path) -> Result<Vec<Origin>, BundleError> {
     let file = dir.join(OLD_ORIGIN_FILE);
-    let text = match std::fs::read_to_string(&file) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![Origin::file()]),
-        Err(e) => return Err(BundleError::Io(file, e)),
-    };
+    if !file.exists() {
+        return Ok(vec![Origin::file()]);
+    }
+    old_origins_file(&file)
+}
+
+fn old_origins_file(file: &Path) -> Result<Vec<Origin>, BundleError> {
+    let text = std::fs::read_to_string(file).map_err(|e| BundleError::Io(file.to_path_buf(), e))?;
     let origins = serde_json::from_str::<Vec<Origin>>(&text)
         .or_else(|_| serde_json::from_str::<Origin>(&text).map(|one| vec![one]))
-        .map_err(|e| BundleError::Io(file, std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
+        .map_err(|e| BundleError::Io(file.to_path_buf(), std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
     Ok(if origins.is_empty() { vec![Origin::file()] } else { origins })
 }
 

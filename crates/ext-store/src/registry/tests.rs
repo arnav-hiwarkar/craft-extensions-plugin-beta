@@ -609,6 +609,8 @@ fn a_conversion_that_fails_writes_no_store_and_keeps_the_old_files() {
     let mut ec = Registry::for_app(suite.path(), "effectcraft");
     assert!(!suite.path().join(STORE_FILE).exists(), "a failed conversion commits nothing");
     assert!(state.is_file(), "and deletes no old file");
+    assert!(plugins.join(GLOW).join(MANIFEST_FILE).is_file(), "the legacy bundle is copied, never moved");
+    assert!(plugins.join(GLOW).join(&digest).join(MANIFEST_FILE).is_file(), "the copy stopped short of the commit");
     assert!(ec.install(bundle("2.0.0", &[]).path()).is_err(), "nothing is written until the conversion succeeds");
     assert!(!suite.path().join(STORE_FILE).exists());
 
@@ -616,8 +618,9 @@ fn a_conversion_that_fails_writes_no_store_and_keeps_the_old_files() {
     let ec = Registry::for_app(suite.path(), "effectcraft");
     let converted = ec.bundle(GLOW).unwrap();
     assert_eq!(converted.dir, plugins.join(GLOW).join(&digest));
-    assert_eq!(ec.grants(&converted), Ok(BTreeSet::from([Permission::Clipboard])));
+    assert_eq!(ec.grants(&converted), Ok(BTreeSet::from([Permission::Clipboard])), "the rerun reuses the copy");
     assert!(!state.exists());
+    assert!(!plugins.join(GLOW).join(MANIFEST_FILE).exists(), "legacy files go once the store is written");
 }
 
 #[test]
@@ -666,4 +669,60 @@ fn a_store_without_its_schema_or_missing_after_creation_blocks_every_write_and_c
     ec.install(bundle("3.0.0", &[]).path()).unwrap();
     assert!(!second.dir.exists());
     assert!(first.dir.is_dir(), "the approved folder stays");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_the_conversion_cannot_list_stops_it_before_anything_is_committed() {
+    use std::os::unix::fs::PermissionsExt;
+    let suite = TempDir::new().unwrap();
+    let plugins = suite.path().join("plugins");
+    let source = bundle("1.0.0", &["clipboard"]);
+    let digest = Bundle::open(source.path()).unwrap().digest().unwrap();
+    copy_dir(source.path(), &plugins.join(GLOW)).unwrap();
+    let apps = suite.path().join(APPS_DIR);
+    std::fs::create_dir_all(apps.join("effectcraft")).unwrap();
+    std::fs::write(apps.join("effectcraft").join(OLD_STATE_FILE), serde_json::json!({GLOW: old_consent(&digest, None)}).to_string()).unwrap();
+    std::fs::set_permissions(&apps, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let blocked = Registry::for_app(suite.path(), "effectcraft").install(bundle("2.0.0", &[]).path());
+    std::fs::set_permissions(&apps, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(blocked.is_err(), "an unlistable apps folder stops the conversion");
+    assert!(!suite.path().join(STORE_FILE).exists());
+    assert!(plugins.join(GLOW).join(MANIFEST_FILE).is_file());
+
+    let ec = Registry::for_app(suite.path(), "effectcraft");
+    assert_eq!(ec.grants(&ec.bundle(GLOW).unwrap()), Ok(BTreeSet::from([Permission::Clipboard])), "the consent was not lost");
+}
+
+#[test]
+fn two_recoveries_at_once_quarantine_a_crashed_run_once() {
+    let suite = TempDir::new().unwrap();
+    let mut ec = Registry::for_app(suite.path(), "effectcraft");
+    let installed = ec.install(bundle("1.0.0", &[]).path()).unwrap();
+    ec.approve(&installed).unwrap();
+    let mut crashed = Registry::for_app(suite.path(), "effectcraft");
+    crashed.mark_running(&BTreeMap::from([(GLOW.to_string(), installed.folder_digest().unwrap())])).unwrap();
+    drop(crashed);
+    let found: Vec<String> = std::thread::scope(|scope| {
+        let runs: Vec<_> = (0..2).map(|_| scope.spawn(|| Registry::for_app(suite.path(), "effectcraft").recover().unwrap())).collect();
+        runs.into_iter().flat_map(|run| run.join().unwrap()).collect()
+    });
+    assert_eq!(found, [GLOW], "the marker is counted once");
+    assert_eq!(Registry::for_app(suite.path(), "effectcraft").snapshot().quarantined.len(), 1);
+
+    let mut stopped = Registry::for_app(suite.path(), "effectcraft");
+    stopped.mark_running(&BTreeMap::from([(GLOW.to_string(), installed.folder_digest().unwrap())])).unwrap();
+    let marker = stopped.run.as_ref().map(|(path, _)| path.clone()).unwrap();
+    drop(stopped);
+    let key = format!("effectcraft/{}", marker.file_name().unwrap().to_string_lossy());
+    let mut store = ec.read_store().unwrap();
+    store.consumed.insert(key);
+    store.quarantined.clear();
+    ec.write_store(&store).unwrap();
+    assert_eq!(
+        Registry::for_app(suite.path(), "effectcraft").recover().unwrap(),
+        Vec::<String>::new(),
+        "a marker the store already consumed is not replayed"
+    );
+    assert!(!marker.exists());
 }
