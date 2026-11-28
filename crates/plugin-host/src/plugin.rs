@@ -648,8 +648,10 @@ impl Plugin {
             let ran = match &step {
                 Step::Fused(fused) => {
                     let inputs: Vec<Image> = fused.inputs.iter().map(|image| read(*image)).collect();
-                    kernels::run_fused(fused, &inputs, sizes[target][0] as usize, &mut out);
-                    Ok(())
+                    match kernels::run_fused(fused, &inputs, sizes[target][0] as usize, &mut out, &stop) {
+                        true => Ok(()),
+                        false => Err(PluginError::Cancelled),
+                    }
                 }
                 Step::Single(index) => {
                     let pass = &plan.passes[*index];
