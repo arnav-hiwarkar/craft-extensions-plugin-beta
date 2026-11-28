@@ -291,8 +291,10 @@ version = "0.1.0"
 dependencies = [
  "craft-ext-core",
  "craft-ext-store",
+ "craft-plugin",
  "sha2 0.11.1",
  "tempfile",
+ "zip",
 ]
 
 [[package]]

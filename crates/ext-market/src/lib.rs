@@ -20,6 +20,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::NamedTempFile;
 
+mod release;
+pub use release::{Offer, checked_manifest, none_runs, offer, unrunnable};
+
 pub const DEFAULT_INDEX: &str = "https://raw.githubusercontent.com/arnav-hiwarkar/craft-plugins/main/dist/index.json";
 /// The catalogue address apps use. In debug builds `CRAFT_PLUGIN_INDEX` replaces [`DEFAULT_INDEX`]; release builds ignore it.
 pub fn index_url() -> String {

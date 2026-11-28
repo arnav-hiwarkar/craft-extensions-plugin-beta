@@ -1,7 +1,7 @@
-use craft_ext_core::catalogue::{Index, PackageFile, Release, Severity};
+use craft_ext_core::catalogue::{Index, PackageFile, Release};
 use craft_ext_core::id::{AppId, ExtensionId};
 use craft_ext_core::signature::{PublicKey, SecretKey, verify};
-use craft_ext_market::{Catalogue, Curl, MarketError, index_url, keys, sha256_hex};
+use craft_ext_market::{Catalogue, Curl, MarketError, Offer, checked_manifest, index_url, keys, offer, sha256_hex};
 use craft_ext_store::location::{Os, root_for};
 use craft_ext_store::{App, Origin, Registry, Source};
 use std::collections::BTreeMap;
@@ -273,7 +273,7 @@ fn install(a: &Args<'_>, what: &str) -> Outcome {
         ));
     }
     let id = ExtensionId::new(what).map_err(|e| format!("{what}: not a file and not a plugin id ({e})"))?;
-    let app = AppId::new(a.need("app")?).map_err(|e| e.to_string())?;
+    let app = a.app()?;
     let suite = a.suite()?;
     let market = catalogue(a, &suite);
     let snapshot = market.snapshot(now()).map_err(|e| e.to_string())?;
@@ -284,16 +284,15 @@ fn install(a: &Args<'_>, what: &str) -> Outcome {
     registry.set_revocations(index.revocations.clone());
     let row = index.package(&id).ok_or_else(|| format!("{id} is not in the catalogue"))?;
     let file: PackageFile = market.package_file(row).map_err(|e| e.to_string())?;
-    let release = file
-        .releases
-        .iter()
-        .filter(|r| r.apps.is_empty() || r.apps.contains_key(&app))
-        .filter(|r| index.revocation(&id, r.version, None).is_none_or(|rev| rev.severity < Severity::BlockNew))
-        .max_by_key(|r| r.version)
-        .ok_or_else(|| format!("{id} has no release for {app}"))?;
-    let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let platform = craft_plugin::native_target();
+    let release = match offer(&index, &file, std::slice::from_ref(&app), &platform) {
+        Offer { best: Some(release), .. } => release,
+        Offer { held: Some((held, why)), .. } => return Err(format!("{id} {}: {why}", held.version)),
+        Offer { .. } => return Err(format!("{id} has no release for {} on {platform}", app.id)),
+    };
     let asset = release.asset_for(&platform).ok_or_else(|| format!("{id} {} has no file for {platform}", release.version))?;
     let download = market.download(asset, &row.repo, &suite.join("downloads")).map_err(|e| e.to_string())?;
+    checked_manifest(download.path(), id.as_str(), &release.version)?;
     let bundle = registry.install_from_store(download.path(), Origin::store(&download.archive_sha256, &row.vendor)).map_err(|e| e.to_string())?;
     Ok(format!("installed {} {} from the store; enable it with `enable {}`", bundle.manifest.id, bundle.manifest.version, bundle.manifest.id))
 }

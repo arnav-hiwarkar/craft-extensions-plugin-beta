@@ -6,10 +6,8 @@ use craft_ext_core::id::ExtensionId;
 use craft_ext_core::signature::PublicKey;
 use craft_ext_core::tier::Tier as CoreTier;
 use craft_ext_core::version::Version;
-use craft_ext_market::{Catalogue, Curl, MarketError, index_url, keys, sha256_reader};
-use craft_ext_store::{
-    App, Bundle, CATALOGUE_DIR, DOWNLOADS_DIR, Incompatible, Origin, Refusal, Registry, Source as OriginSource, location, package,
-};
+use craft_ext_market::{Catalogue, Curl, MarketError, Offer, checked_manifest, index_url, keys, none_runs, offer, sha256_reader};
+use craft_ext_store::{App, Bundle, CATALOGUE_DIR, DOWNLOADS_DIR, Incompatible, Origin, Refusal, Registry, Source as OriginSource, location};
 use craft_plugin::{Manifest, native_target};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -35,28 +33,10 @@ pub struct StoreBackend {
     packages: BTreeMap<String, (String, PackageFile)>,
 }
 
-/// The releases of one package file this machine may get: the newest that an app in scope can run, and the newest
-/// of all when it is newer and none of them can run it, with why.
-struct Offer<'a> {
-    best: Option<&'a Release>,
-    held: Option<(&'a Release, Incompatible)>,
-}
-
 impl From<&crate::AppInfo> for App {
     fn from(info: &crate::AppInfo) -> App {
         App::new(&info.id, &info.name, &info.version)
     }
-}
-
-fn release_apps(release: &Release) -> BTreeMap<String, String> {
-    release.apps.iter().map(|(app, range)| (app.as_str().to_string(), range.to_string())).collect()
-}
-
-/// The first app's reason when none of `apps` can run it.
-fn none_runs(apps: &[App], runs: impl Fn(&App) -> Result<(), Incompatible>) -> Option<Incompatible> {
-    let mut reasons = apps.iter().map(runs);
-    let first = reasons.next()?.err()?;
-    reasons.all(|r| r.is_err()).then_some(first)
 }
 
 fn now() -> u64 {
@@ -230,25 +210,8 @@ impl StoreBackend {
         Manifest::parse(&value.to_string()).ok()
     }
 
-    fn unrunnable(&self, release: &Release) -> Option<Incompatible> {
-        let apps = release_apps(release);
-        none_runs(&self.apps, |app| app.runs_release(release.api, &apps))
-    }
-
     fn offer<'a>(&self, file: &'a PackageFile, index: &Index) -> Offer<'a> {
-        let platform = native_target();
-        let candidates: Vec<&Release> = file
-            .releases
-            .iter()
-            .filter(|r| r.asset_for(&platform).is_some())
-            .filter(|r| {
-                let sha = r.asset_for(&platform).map(|a| a.sha256.as_str());
-                index.revocation(&file.id, r.version, sha).is_none_or(|v| v.severity < Severity::BlockNew)
-            })
-            .collect();
-        let best = candidates.iter().copied().filter(|r| self.unrunnable(r).is_none()).max_by_key(|r| r.version);
-        let newest = candidates.into_iter().filter(|r| best.is_none_or(|b| r.version > b.version)).max_by_key(|r| r.version);
-        Offer { best, held: newest.and_then(|r| self.unrunnable(r).map(|why| (r, why))) }
+        offer(index, file, &self.apps, &native_target())
     }
 
     fn archive_path(&self, id: &str, version: &str) -> PathBuf {
@@ -295,11 +258,7 @@ impl StoreBackend {
         };
         let asset = release.asset_for(&native_target()).ok_or_else(|| format!("{id} has no file for this computer"))?;
         let download = self.catalogue.download(asset, &row.repo, &self.suite.join(DOWNLOADS)).map_err(|e| e.to_string())?;
-        let manifest =
-            package::manifest_text(download.path()).map_err(|e| e.to_string()).and_then(|t| Manifest::parse(&t).map_err(|e| e.to_string()))?;
-        if manifest.id != id || manifest.version != release.version.to_string() {
-            return Err(format!("the download is {} {}, not {id} {}", manifest.id, manifest.version, release.version));
-        }
+        let manifest = checked_manifest(download.path(), id, &release.version)?;
         let origin = Origin::store(&download.archive_sha256, &row.vendor);
         match update.and_then(Bundle::installation) {
             Some(installation) => self.shared().update_from_store(download.path(), origin, installation).map(|_| ()),
@@ -324,7 +283,7 @@ impl StoreBackend {
 
     /// The archive sha256 of a kept download, after checking its size and sha256 against `asset` and its
     /// manifest against `id` and `version`.
-    fn check_kept(archive: &Path, asset: &Asset, id: &str, version: &str) -> Result<String, String> {
+    fn check_kept(archive: &Path, asset: &Asset, id: &str, version: &Version) -> Result<String, String> {
         let size = std::fs::metadata(archive).map_err(|e| e.to_string())?.len();
         if size != asset.size {
             return Err(format!("the kept download is {size} bytes but the catalogue says {}", asset.size));
@@ -333,10 +292,7 @@ impl StoreBackend {
         if !sha.eq_ignore_ascii_case(&asset.sha256) {
             return Err("the kept download does not match the catalogue".to_string());
         }
-        let manifest = package::manifest_text(archive).map_err(|e| e.to_string()).and_then(|t| Manifest::parse(&t).map_err(|e| e.to_string()))?;
-        if manifest.id != id || manifest.version != version {
-            return Err(format!("the kept download is {} {}, not {id} {version}", manifest.id, manifest.version));
-        }
+        checked_manifest(archive, id, version)?;
         Ok(sha)
     }
 
@@ -571,7 +527,7 @@ impl Backend for StoreBackend {
         let release = file.releases.iter().find(|r| r.version == version).ok_or_else(|| format!("{id} {version} is no longer in the catalogue"))?;
         let asset = release.asset_for(&native_target()).ok_or_else(|| format!("{id} {version} has no file for this computer"))?;
         let private = self.private_copy(&archive)?;
-        let sha = Self::check_kept(private.path(), asset, id, &version.to_string()).inspect_err(|_| {
+        let sha = Self::check_kept(private.path(), asset, id, &version).inspect_err(|_| {
             let _ = std::fs::remove_file(&archive);
         })?;
         self.shared().install_and_rebind(private.path(), Origin::store(&sha, &row.vendor)).map_err(|e| e.to_string())?;

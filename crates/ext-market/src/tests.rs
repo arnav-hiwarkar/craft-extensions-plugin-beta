@@ -1,5 +1,6 @@
 use super::*;
 use craft_ext_core::signature::{SecretKey, SignatureError};
+use craft_ext_store::App;
 use std::path::Path;
 use tempfile::TempDir;
 
@@ -307,4 +308,40 @@ fn a_damaged_cache_never_reads_as_no_revocations_and_keeps_the_floor() {
     let replay = Catalogue::new(Served::new(four.path()), HTTPS, vec![w.key.public()], w.cache.path());
     assert!(matches!(replay.refresh(NOW), Err(MarketError::Index(SignedIndexError::Index(CatalogueError::Rollback { serial: 4, accepted: 5 })))));
     assert!(replay.cached().is_err(), "the unrevoked serial 4 never replaces the damaged cache");
+}
+
+#[test]
+fn the_offer_skips_releases_without_a_file_here_or_that_no_app_runs_and_never_hides_an_older_good_one() {
+    let release = |v: &str, platform: &str, extra: &str| {
+        format!(
+            r#"{{"version":"{v}","tag":"v{v}","commit":"0","published":"2026-11-20","assets":[{{"platform":{platform},"url":"assets/{v}.craftplugin","sha256":"{}","size":1}}]{extra}}}"#,
+            "0".repeat(64)
+        )
+    };
+    let releases =
+        [release("1.0.0", "null", ""), release("2.0.0", r#""plan9-mips""#, ""), release("3.0.0", "null", r#","apps":{"effectcraft":">=0.10"}"#)];
+    let text = format!(r#"{{"schema":1,"id":"io.github.alice.glow","vendor":"alice","releases":[{}]}}"#, releases.join(","));
+    let file = PackageFile::parse(text.as_bytes(), &glow()).unwrap();
+    let index = Index::parse_cached(&index_json(1, NOW + 100, &package_json())).unwrap();
+    let ec = |version: &str| App::new("effectcraft", "EffectCraft", version);
+    let chosen = offer(&index, &file, &[ec("0.9.0")], "macos-aarch64");
+    assert_eq!(chosen.best.map(|r| r.version.to_string()).as_deref(), Some("1.0.0"));
+    let (held, why) = chosen.held.unwrap();
+    assert_eq!((held.version.to_string(), why.to_string()), ("3.0.0".to_string(), "Needs EffectCraft 0.10 or later".to_string()));
+    assert_eq!(offer(&index, &file, &[ec("0.10.0")], "macos-aarch64").best.map(|r| r.version.to_string()).as_deref(), Some("3.0.0"));
+    assert_eq!(offer(&index, &file, &[ec("0.9.0")], "plan9-mips").best.map(|r| r.version.to_string()).as_deref(), Some("2.0.0"));
+}
+
+#[test]
+fn a_download_whose_manifest_names_another_plugin_or_version_is_refused() {
+    let dir = TempDir::new().unwrap();
+    let archive = dir.path().join("glow.craftplugin");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+    zip.start_file("plugin.json", zip::write::SimpleFileOptions::default()).unwrap();
+    zip.write_all(br#"{"id":"io.github.mallory.glow","name":"Glow","version":"1.0.0","entry":{"wasm":"glow.wasm"}}"#).unwrap();
+    zip.finish().unwrap();
+    let wrong_id = checked_manifest(&archive, "io.github.alice.glow", &Version::parse("1.0.0").unwrap()).unwrap_err();
+    assert_eq!(wrong_id, "the download is io.github.mallory.glow 1.0.0, not io.github.alice.glow 1.0.0");
+    assert!(checked_manifest(&archive, "io.github.mallory.glow", &Version::parse("1.0.1").unwrap()).is_err());
+    assert!(checked_manifest(&archive, "io.github.mallory.glow", &Version::parse("1.0.0").unwrap()).is_ok());
 }
