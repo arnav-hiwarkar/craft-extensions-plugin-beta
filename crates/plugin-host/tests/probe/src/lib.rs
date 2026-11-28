@@ -1522,6 +1522,9 @@ fn make() -> Plugin {
         .effect(Peek)
         .tool("census", "Census", Census)
         .panel("shared", "Shared", Shared)
+        .panel("export", "@export.title", Export::default())
+        .panel("follow", "Follow", Follow::default())
+        .panel("sketch", "Sketch", Sketch::default())
         .command("bump", "Bump", || {
             SHARED.fetch_add(1, Ordering::Relaxed);
             Ok(())
@@ -1960,5 +1963,77 @@ impl Panel for AppPanel {
             self.said = error.0;
         }
         ui.label(&self.said);
+    }
+}
+
+struct Export {
+    name: String,
+    scale: f64,
+    busy: bool,
+}
+
+impl Default for Export {
+    fn default() -> Self {
+        Export { name: String::new(), scale: 1.0, busy: false }
+    }
+}
+
+impl Panel for Export {
+    fn ui(&mut self, ui: &mut Ui) {
+        ui.heading("@export.title");
+        ui.text_edit("name", &mut self.name, "@export.name_hint");
+        ui.slider("@export.scale", &mut self.scale, 0.25..=4.0);
+        if self.name.is_empty() {
+            ui.label("@export.need_name");
+        }
+        if ui.button(&craft_plugin::tr("export.go", &[&self.scale])) && !self.name.is_empty() {
+            self.busy = true;
+        }
+        if self.busy {
+            ui.label("@export.working");
+        }
+    }
+}
+
+#[derive(Default)]
+struct Follow {
+    layers: Option<usize>,
+    paused: bool,
+}
+
+impl Panel for Follow {
+    fn ui(&mut self, ui: &mut Ui) {
+        ui.checkbox("Paused", &mut self.paused);
+        if !self.paused
+            && let Some(AppEvent::Selection { layers, .. }) = ui.on(Topic::Selection)
+        {
+            self.layers = Some(layers.len());
+        }
+        ui.label(&match self.layers {
+            None => "select a layer".to_string(),
+            Some(1) => "1 layer".to_string(),
+            Some(count) => format!("{count} layers"),
+        });
+    }
+}
+
+#[derive(Default)]
+struct Sketch {
+    moves: Vec<usize>,
+    dropped: Vec<String>,
+}
+
+impl Panel for Sketch {
+    fn ui(&mut self, ui: &mut Ui) {
+        let mut moves = 0;
+        ui.canvas("sketch", [120.0, 80.0], |canvas| moves = canvas.pointers.len());
+        if moves > 0 {
+            self.moves.push(moves);
+        }
+        if let Some(craft_plugin::Dropped::Files { paths }) = ui.drop_target("files", |ui| ui.label("Drop files")) {
+            self.dropped.clone_from(paths);
+        }
+        ui.label(&format!("moves per call {:?}", self.moves));
+        ui.label(&format!("dropped {:?}", self.dropped));
     }
 }
