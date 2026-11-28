@@ -26,8 +26,10 @@ Lowering keeps a fused step's WGSL apart from its numbers. The text depends only
 shape: its kernel sequence, blend and transfer variants, input references, data offsets and
 resampled input. Parameters, time and frame size travel in `f`, `u` and `data`, which the app
 already binds as the pass uniforms and data buffer. `lower` keeps the 64 most recently used shapes,
-so a warm frame builds no WGSL. `GpuStep::key` is the FNV-1a digest of `GpuStep::wgsl`, equal
-whenever the text is; an app may key its pipeline cache by it instead of hashing the text.
+so a warm frame builds no WGSL. `GpuStep::key` is an FNV-1a fingerprint of `GpuStep::wgsl` and `GpuStep::entry`, equal
+whenever both are; library kernels get a distinct key per entry point. An app may look its
+pipelines up by it, but must compare `wgsl` and `entry` before reusing one, since a 64-bit
+digest can collide.
 `GpuStep::wgsl` stays a `String`, so existing callers compile unchanged.
 
 The host does not see GPU uploads, downloads or dispatches: the app runs the lowered steps. Those

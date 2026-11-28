@@ -23,8 +23,9 @@ pub struct GpuStep {
     pub u: Vec<u32>,
     pub data: Vec<f32>,
     pub wgsl: String,
-    /// FNV-1a digest of `wgsl`: equal steps share it across frames, so an app may key its
-    /// pipelines by it instead of hashing the text. 0 when `wgsl` is empty (a library kernel).
+    /// Fingerprint of `wgsl` and `entry` (FNV-1a), stable across frames for the same step. An app may
+    /// look pipelines up by it, but must still compare `wgsl` and `entry` before reusing one: a 64-bit
+    /// digest can collide. Library kernels (empty `wgsl`) get a distinct key per entry point.
     pub key: u64,
 }
 
@@ -61,7 +62,7 @@ pub fn lower(plan: &Plan, frame: [u32; 2]) -> (Vec<Lowered<'_>>, Vec<[u32; 2]>) 
                 };
                 let (src, out) = (StepImage::Plan(pass.src), StepImage::Plan(pass.out));
                 let aux = pass.aux.map(StepImage::Plan);
-                let step = |entry, f, u, data| GpuStep { entry, src, aux, out, f, u, data, wgsl: String::new(), key: 0 };
+                let step = |entry, f, u, data| GpuStep { entry, src, aux, out, f, u, data, wgsl: String::new(), key: fingerprint("", entry) };
                 let mut two_steps = |[across, down]: [GpuStep; 2]| {
                     let out_size = size(pass.out);
                     let temp = StepImage::Temp(temps.iter().position(|known| *known == out_size).unwrap_or_else(|| {
@@ -151,7 +152,7 @@ pub fn lower(plan: &Plan, frame: [u32; 2]) -> (Vec<Lowered<'_>>, Vec<[u32; 2]>) 
                                     u,
                                     data: Vec::new(),
                                     wgsl: String::new(),
-                                    key: 0,
+                                    key: fingerprint("", entry),
                                 }
                             })
                             .collect()
@@ -313,7 +314,7 @@ fn shader(shape: Shape) -> (String, u64) {
     }
     crate::measure::add(|live| &live.wgsl_builds, 1);
     let wgsl = source(&shape);
-    let key = wgsl.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3));
+    let key = fingerprint(&wgsl, "craft_pointwise");
     if shaders.len() >= KEPT_SHADERS
         && let Some(oldest) = shaders.iter().enumerate().min_by_key(|(_, kept)| kept.used).map(|(at, _)| at)
     {
@@ -390,4 +391,11 @@ fn blended(mode: BlendMode, b: &str, t: &str) -> String {
 
 fn halves(value: u32) -> [f32; 2] {
     [(value & 0xffff) as f32, (value >> 16) as f32]
+}
+
+fn fingerprint(wgsl: &str, entry: &str) -> u64 {
+    wgsl.bytes()
+        .chain([0xff])
+        .chain(entry.bytes())
+        .fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3))
 }
