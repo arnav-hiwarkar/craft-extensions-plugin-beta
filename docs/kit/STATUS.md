@@ -1,6 +1,6 @@
 # Plugin system status (paused 2026-11-28 10:30 IST)
 
-All work is stopped: no agents, no CI runs, no cargo, no watchdog. This page is the resume point. The plan and
+Next steps from the 2026-11-28 study: `NEXT.md`. All work is stopped: no agents, no CI runs, no cargo, no watchdog. This page is the resume point. The plan and
 every decision are in `BUILD.md`; the ranked backlog is `IMPROVE.md`; known gaps are `FOLLOWUPS.md`; process
 lessons are `LESSONS.md` (all in this folder, `docs/kit/`).
 
@@ -8,7 +8,7 @@ lessons are `LESSONS.md` (all in this folder, `docs/kit/`).
 
 | Repo (Forgejo `ash/<name>`, GitHub `arnav-hiwarkar/<name>`) | Branch `kit` | CI on `kit` |
 |---|---|---|
-| craft-extensions-plugin-beta (kit, store, manager, CLI) | `2a3bf10` | green: lint, wasm, Linux + macOS tests, bench, author, aarch64/riscv64 helper |
+| craft-extensions-plugin-beta (kit, store, manager, CLI) | `319c6e6` | green: lint, wasm, Linux + macOS tests, bench, author, aarch64/riscv64 helper |
 | effectcraft-pluginkit (EffectCraft) | `5b4ce23ce` | last full run green on `058037828` (all 8 jobs); later commits are CI-only |
 | craft-launcher-plugin-beta (launcher) | `4ab4b28` | green: fmt, clippy, tests, web build (Linux, Windows) |
 
