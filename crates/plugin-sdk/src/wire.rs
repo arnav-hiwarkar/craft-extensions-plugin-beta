@@ -1477,6 +1477,8 @@ pub struct AudioRequest {
     pub start: f64,
     pub duration: f64,
     pub rate: u32,
+    #[serde(default)]
+    pub comp: Option<crate::doc::CompId>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
@@ -1614,6 +1616,8 @@ pub enum HostCall {
     ShowPanel { panel: String, instance: Option<String> },
     CommandState { command: String, enabled: bool, checked: Option<bool> },
     ClosePanel { panel: String, instance: Option<String> },
+    DocRead { reads: Vec<crate::doc::DocRead> },
+    DocEdit { edit: crate::doc::DocEdit },
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]

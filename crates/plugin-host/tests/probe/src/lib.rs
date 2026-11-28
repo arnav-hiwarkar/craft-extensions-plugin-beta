@@ -1658,7 +1658,7 @@ fn make() -> Plugin {
         .task("audio", "Read Audio", |task: &Task| {
             let args = task.args();
             let layer = args["layer"].as_str().map(String::from);
-            let request = craft_plugin::AudioRequest { layer, start: 0.0, duration: args["duration"].as_f64().unwrap_or(0.5), rate: 8000 };
+            let request = craft_plugin::AudioRequest { layer, start: 0.0, duration: args["duration"].as_f64().unwrap_or(0.5), rate: 8000, comp: None };
             let audio = host::audio(request)?;
             let peak = audio.samples.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
             Ok(json!({"channels": audio.channels, "rate": audio.rate, "len": audio.samples.len(), "peak": peak}))

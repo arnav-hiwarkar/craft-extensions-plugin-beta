@@ -1,5 +1,6 @@
 pub mod abi;
 mod curve;
+pub mod doc;
 mod effect;
 mod gradient;
 pub mod host;
