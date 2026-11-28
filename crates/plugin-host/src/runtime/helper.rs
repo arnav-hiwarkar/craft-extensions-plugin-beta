@@ -3,6 +3,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
@@ -25,6 +26,8 @@ static ZEROS: [u8; 1 << 16] = [0; 1 << 16];
 
 pub(super) struct Helper {
     bundle: Bundle,
+    run: Bundle,
+    snapshot: Option<PathBuf>,
     data: PathBuf,
     protected: Vec<PathBuf>,
     state: Mutex<State>,
@@ -40,22 +43,42 @@ struct State {
 }
 
 impl Helper {
-    /// A helper that runs from `bundle`'s digest folder, checked once against `digest`. Registry folders
-    /// never change after publish and the bundle's lease keeps the folder while the helper lives, so every
-    /// start, including a restart after another app installed a new version, runs the approved files.
+    /// A helper that runs the approved files. A leased registry bundle runs from its digest folder, which
+    /// never changes and stays while the lease lives. Any other bundle (a development folder) runs from a
+    /// private copy checked once against `digest`, so a restart never picks up later edits.
     pub fn new(bundle: &Bundle, digest: &str, data: &Path, protected: &[PathBuf]) -> Result<Self, PluginError> {
-        let found = bundle.digest().map_err(|error| PluginError::Load(error.to_string()))?;
-        if found != digest {
-            let why = format!("approved {digest:.12}, found {} {found:.12}", bundle.manifest.version);
-            return Err(PluginError::Refused(Refusal::Changed(why)));
-        }
+        static SNAPSHOTS: AtomicU64 = AtomicU64::new(0);
+        let load = |error: crate::registry::BundleError| PluginError::Load(error.to_string());
+        let (run, snapshot) = if bundle.leased() {
+            let found = bundle.digest().map_err(load)?;
+            if found != digest {
+                let why = format!("approved {digest:.12}, found {} {found:.12}", bundle.manifest.version);
+                return Err(PluginError::Refused(Refusal::Changed(why)));
+            }
+            (bundle.clone(), None)
+        } else {
+            let unique = format!("{}-{}-{}", std::process::id(), SNAPSHOTS.fetch_add(1, Ordering::Relaxed), &digest[..digest.len().min(16)]);
+            let into = std::env::temp_dir().join(format!("craft-plugin-{}-{unique}", bundle.manifest.id));
+            let copy = bundle.snapshot(&into, digest).map_err(|error| match error {
+                crate::registry::BundleError::Refused(_, refusal) => PluginError::Refused(refusal),
+                other => load(other),
+            })?;
+            (copy, Some(into))
+        };
         Ok(Self {
             bundle: bundle.clone(),
+            run,
+            snapshot,
             data: data.to_path_buf(),
             protected: protected.to_vec(),
             state: Mutex::default(),
             available: Condvar::new(),
         })
+    }
+
+    /// The folder the helper runs from.
+    pub fn dir(&self) -> &Path {
+        &self.run.dir
     }
 
     pub fn failure(&self) -> Option<String> {
@@ -124,8 +147,8 @@ impl Helper {
 
     fn spawn(&self) -> Result<Process, PluginError> {
         crate::measure::add(|live| &live.helper_spawns, 1);
-        let entry = self.bundle.entry_path().map_err(|error| PluginError::Load(error.to_string()))?;
-        let (entry, bundle, data) = paths(&entry, &self.bundle.dir, &self.data, &self.protected, self.bundle.roots()).map_err(load_error)?;
+        let entry = self.run.entry_path().map_err(|error| PluginError::Load(error.to_string()))?;
+        let (entry, bundle, data) = paths(&entry, &self.run.dir, &self.data, &self.protected, self.bundle.roots()).map_err(load_error)?;
         let helper = executable()?;
         let (socket, child_socket) = UnixStream::pair().map_err(load_error)?;
         let mut command = sandboxed_command(&helper, &bundle, &data);
@@ -212,6 +235,9 @@ fn sandboxed_command(helper: &Path, bundle: &Path, data: &Path) -> Command {
 impl Drop for Helper {
     fn drop(&mut self) {
         self.state.get_mut().unwrap_or_else(PoisonError::into_inner).process.take();
+        if let Some(snapshot) = &self.snapshot {
+            let _ = std::fs::remove_dir_all(snapshot);
+        }
     }
 }
 

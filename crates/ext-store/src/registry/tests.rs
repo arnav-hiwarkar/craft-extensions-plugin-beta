@@ -420,3 +420,113 @@ fn approval_is_refused_when_plugin_json_changed_after_it_was_read() {
     assert!(matches!(ec.approve(&installed), Err(BundleError::Refused(_, Refusal::Changed(_)))));
     assert_eq!(ec.consent(GLOW), None);
 }
+
+fn write_intent(registry: &Registry, id: &str, intent: &Intent) {
+    std::fs::write(registry.root().join(id).join(INTENT_FILE), serde_json::to_vec(intent).unwrap()).unwrap();
+}
+
+#[test]
+fn a_conversion_stopped_after_its_rename_is_offered_on_the_next_open() {
+    let suite = TempDir::new().unwrap();
+    let plugins = suite.path().join("plugins");
+    let source = bundle("1.0.0", &[]);
+    let digest = Bundle::open(source.path()).unwrap().digest().unwrap();
+    copy_dir(source.path(), &plugins.join(GLOW).join(&digest)).unwrap();
+    std::fs::write(plugins.join(GLOW).join(INTENT_FILE), serde_json::to_vec(&Intent::Convert { digest: digest.clone() }).unwrap()).unwrap();
+
+    let reopened = Registry::for_app(suite.path(), "effectcraft");
+    assert_eq!(reopened.current(GLOW).and_then(|b| b.folder_digest()), Some(digest), "the converted release is not lost");
+    assert!(!plugins.join(GLOW).join(INTENT_FILE).exists());
+    assert_eq!(reopened.bundles().len(), 1);
+}
+
+#[test]
+fn an_update_stopped_before_its_rebind_finishes_binding_the_exact_digest_on_the_next_open() {
+    let suite = TempDir::new().unwrap();
+    let (mut ec, mut pc) = apps(suite.path());
+    let first = ec.install(bundle("1.0.0", &["clipboard"]).path()).unwrap();
+    ec.approve(&first).unwrap();
+    pc.approve(&first).unwrap();
+    let held = ec.approved(&first).unwrap().bundle;
+    let (second, moved) = ec.install_and_rebind(bundle("1.1.0", &[]).path(), Origin::file()).unwrap();
+    assert_eq!(moved, ["effectcraft", "photocraft"]);
+    for app in ["effectcraft", "photocraft"] {
+        Registry::for_app(suite.path(), app).approve(&first).unwrap();
+    }
+    std::fs::write(ec.root().join(GLOW).join(CURRENT_FILE), first.folder_digest().unwrap()).unwrap();
+    write_intent(&ec, GLOW, &Intent::Bind { digest: second.folder_digest().unwrap() });
+    drop(held);
+
+    let reopened = Registry::for_app(suite.path(), "photocraft");
+    assert_eq!(reopened.current(GLOW).map(|b| b.dir), Some(second.dir.clone()));
+    for app in ["effectcraft", "photocraft"] {
+        assert_eq!(loaded(suite.path(), app).0, "1.1.0", "{app} moved by the replayed update");
+    }
+    assert!(!first.dir.exists(), "the replay collects the release nobody uses");
+    assert!(!ec.root().join(GLOW).join(INTENT_FILE).exists());
+}
+
+#[test]
+fn an_uninstall_stopped_part_way_finishes_on_open_and_a_stale_sheet_cannot_approve_the_kept_folder() {
+    let suite = TempDir::new().unwrap();
+    let (mut ec, mut pc) = apps(suite.path());
+    let installed = ec.install(bundle("1.0.0", &[]).path()).unwrap();
+    ec.approve(&installed).unwrap();
+    pc.approve(&installed).unwrap();
+    let running = Registry::for_app(suite.path(), "photocraft").approved(&installed).unwrap().bundle;
+    write_intent(&ec, GLOW, &Intent::Uninstall);
+    edit_state(&suite.path().join("apps/effectcraft"), |consents| Ok((consents.remove(GLOW).is_some(), ()))).unwrap();
+
+    let reopened = Registry::for_app(suite.path(), "photocraft");
+    assert_eq!(reopened.consent(GLOW), None, "the replay clears the app the stopped uninstall did not reach");
+    assert!(reopened.bundles().is_empty());
+    assert!(installed.dir.is_dir(), "the running app keeps its files");
+    let stale = Registry::for_app(suite.path(), "effectcraft").approve(&installed);
+    assert!(matches!(stale, Err(BundleError::NotInstalled(_))), "a sheet shown before the uninstall cannot approve it");
+
+    drop(running);
+    let fresh = pc.install(bundle("1.0.0", &[]).path()).unwrap();
+    for app in ["effectcraft", "photocraft"] {
+        assert_eq!(Registry::for_app(suite.path(), app).grants(&fresh), Err(Refusal::NotApproved), "{app}");
+    }
+}
+
+#[test]
+fn the_same_bytes_from_a_file_and_from_the_store_keep_both_origins_for_revocations() {
+    let suite = TempDir::new().unwrap();
+    let mut ec = Registry::for_app(suite.path(), "effectcraft");
+    let source = bundle("1.0.0", &[]);
+    let installed = ec.install(source.path()).unwrap();
+    ec.approve(&installed).unwrap();
+    let sha = "ab".repeat(32);
+    let again = ec.install_from_store(source.path(), Origin::store(&sha, "alice")).unwrap();
+    assert_eq!(again.dir, installed.dir);
+    assert_eq!(ec.origins(GLOW), [Origin::file(), Origin::store(&sha, "alice")]);
+    assert_eq!(ec.origin(GLOW), Some(Origin::store(&sha, "alice")));
+    assert_eq!(installed.digest().unwrap(), installed.folder_digest().unwrap(), "origins live outside the digest");
+
+    let by_vendor = Revocation { id: None, versions: None, vendor: Some("alice".into()), ..revocation(Severity::Disable) };
+    ec.set_revocations(vec![by_vendor]);
+    assert_eq!(ec.grants(&installed), Err(Refusal::Revoked(Severity::Disable)), "a withdrawal by vendor reaches the file copy of the same bytes");
+}
+
+#[test]
+fn a_load_reads_consent_fresh_and_collection_stops_while_a_state_cannot_be_read() {
+    let suite = TempDir::new().unwrap();
+    let (mut ec, mut pc) = apps(suite.path());
+    let installed = ec.install(bundle("1.0.0", &[]).path()).unwrap();
+    ec.approve(&installed).unwrap();
+    let stale = Registry::for_app(suite.path(), "effectcraft");
+    assert!(stale.consent(GLOW).is_some());
+    pc.uninstall(GLOW).unwrap();
+    assert_eq!(stale.grants(&installed), Err(Refusal::NotApproved), "a consent another process cleared never loads");
+    assert!(!installed.dir.exists());
+
+    let first = ec.install(bundle("1.0.0", &[]).path()).unwrap();
+    pc.approve(&first).unwrap();
+    std::fs::write(suite.path().join("apps/photocraft/state.json"), b"{").unwrap();
+    let second = ec.install(bundle("2.0.0", &[]).path()).unwrap();
+    ec.install(bundle("3.0.0", &[]).path()).unwrap();
+    assert!(first.dir.is_dir() && second.dir.is_dir(), "nothing is collected while an app's consents cannot be read");
+    assert!(pc.approve(&second).is_err(), "a damaged state is not overwritten");
+}

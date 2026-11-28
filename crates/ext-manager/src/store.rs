@@ -238,7 +238,9 @@ impl StoreBackend {
         Ok(dest)
     }
 
-    fn fetch_release(&mut self, id: &str) -> Result<PathBuf, String> {
+    /// Downloads the newest release into a private file, checks it, installs exactly that file (with `bind`,
+    /// as one update that moves covered apps), and keeps a copy for rollback.
+    fn fetch_release(&mut self, id: &str, bind: bool) -> Result<PathBuf, String> {
         let eid = eid(id)?;
         let index = self.install_index()?;
         self.load_revocations()?;
@@ -252,9 +254,14 @@ impl StoreBackend {
         if manifest.id != id || manifest.version != release.version.to_string() {
             return Err(format!("the download is {} {}, not {id} {}", manifest.id, manifest.version, release.version));
         }
-        let kept = self.keep(id, &manifest.version, download.path())?;
         let origin = Origin::store(&download.archive_sha256, &row.vendor);
-        self.shared().install_from_store(&kept, origin).map_err(|e| e.to_string())?;
+        if bind {
+            self.shared().install_and_rebind(download.path(), origin).map_err(|e| e.to_string())?;
+        } else {
+            self.shared().install_from_store(download.path(), origin).map_err(|e| e.to_string())?;
+        }
+        let kept = self.keep(id, &manifest.version, download.path())?;
+        self.reload();
         Ok(kept)
     }
 
@@ -284,14 +291,6 @@ impl StoreBackend {
             return Err(format!("the kept download is {} {}, not {id} {version}", manifest.id, manifest.version));
         }
         Ok(sha)
-    }
-
-    /// Moves every app whose consent covers the current version onto it; the store checks that version's own
-    /// files under its locks. The others keep the version they approved and show the update as waiting.
-    fn rebind(&mut self, id: &str) -> Result<(), String> {
-        self.shared().rebind(id).map(|_| ()).map_err(|e| e.to_string())?;
-        self.reload();
-        Ok(())
     }
 
     fn card(&self, bundle: &Bundle, index: Option<&Index>, origin: &Origin) -> Card {
@@ -408,7 +407,7 @@ impl Backend for StoreBackend {
         self.reload();
         match source {
             Source::Catalogue(id) => {
-                self.fetch_release(&id)?;
+                self.fetch_release(&id, false)?;
                 Ok(id)
             }
             Source::File(path) => {
@@ -447,13 +446,8 @@ impl Backend for StoreBackend {
         if needs_full_access(manifest) && !full_access {
             return Err("This plugin needs full access to run".to_string());
         }
-        let registry = self.registry(app)?;
-        registry.approve_digest(&bundle, digest).map_err(|e| e.to_string())?;
-        if manifest.has_wasm() {
-            let native = full_access && manifest.can_choose_unsandboxed();
-            registry.set_unsandboxed(manifest, native).map_err(|e| e.to_string())?;
-        }
-        Ok(())
+        let native = manifest.has_wasm() && full_access && manifest.can_choose_unsandboxed();
+        self.registry(app)?.approve_choosing(&bundle, digest, native).map_err(|e| e.to_string())
     }
 
     fn disable(&mut self, id: &str, app: &str) -> Result<(), String> {
@@ -463,8 +457,7 @@ impl Backend for StoreBackend {
 
     fn update(&mut self, id: &str) -> Result<(), String> {
         self.reload();
-        self.fetch_release(id)?;
-        self.rebind(id)
+        self.fetch_release(id, true).map(|_| ())
     }
 
     /// Points the store back at the newest version older than the current one: a version still installed (an app
@@ -482,8 +475,9 @@ impl Backend for StoreBackend {
             if let Some(r) = self.registries[0].1.revocation_of(&older).filter(|r| r.severity >= Severity::BlockNew) {
                 return Err(format!("{id} {}: {}", older.manifest.version, r.reason));
             }
-            self.shared().make_current(id, &digest).map_err(|e| e.to_string())?;
-            return self.rebind(id);
+            self.shared().roll_back(id, &digest).map_err(|e| e.to_string())?;
+            self.reload();
+            return Ok(());
         }
         let (version, archive) =
             self.cached_versions(id).into_iter().rfind(|(v, _)| *v < have).ok_or_else(|| "No earlier version downloaded".to_string())?;
@@ -497,8 +491,9 @@ impl Backend for StoreBackend {
         let sha = Self::check_kept(private.path(), asset, id, &version.to_string()).inspect_err(|_| {
             let _ = std::fs::remove_file(&archive);
         })?;
-        self.shared().install_from_store(private.path(), Origin::store(&sha, &row.vendor)).map_err(|e| e.to_string())?;
-        self.rebind(id)
+        self.shared().install_and_rebind(private.path(), Origin::store(&sha, &row.vendor)).map_err(|e| e.to_string())?;
+        self.reload();
+        Ok(())
     }
 
     fn text(&mut self, id: &str, kind: TextKind) -> Option<String> {
