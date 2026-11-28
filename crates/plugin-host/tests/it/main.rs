@@ -47,23 +47,22 @@ fn prepare_native_helper() {
         let test = std::env::current_exe().unwrap();
         let dir = test.parent().unwrap();
         let helper = dir.join("craft-plugin-helper");
-        if helper.is_file() {
-            return;
-        }
         let target = probe_dir().join("target");
+        std::fs::create_dir_all(&target).unwrap();
+        let lock = std::fs::File::create(target.join("helper-build.lock")).unwrap();
+        lock.lock().unwrap();
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugin-helper/Cargo.toml");
         let status = Command::new(env!("CARGO"))
             .args(["build", "--quiet", "-p", "craft-plugin-helper", "--manifest-path"])
             .arg(manifest)
             .env("CARGO_TARGET_DIR", &target)
+            .env("RUSTC", Path::new(env!("CARGO")).with_file_name("rustc"))
             .status()
             .unwrap();
         assert!(status.success(), "the native helper builds");
         let staged = tempfile::NamedTempFile::new_in(dir).unwrap();
         std::fs::copy(target.join("debug/craft-plugin-helper"), staged.path()).unwrap();
-        if let Err(error) = staged.persist_noclobber(&helper) {
-            assert_eq!(error.error.kind(), std::io::ErrorKind::AlreadyExists);
-        }
+        staged.persist(&helper).unwrap();
     });
 }
 

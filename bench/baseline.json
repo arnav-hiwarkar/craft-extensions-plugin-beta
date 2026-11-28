@@ -195,7 +195,7 @@
     "native-plan-passes-1080p": {
       "counters": {
         "bytes_from_plugin": 41472548,
-        "bytes_to_plugin": 75574740,
+        "bytes_to_plugin": 117046740,
         "fused_passes": 0,
         "gpu_steps": 0,
         "helper_bytes": 4610,
@@ -207,7 +207,7 @@
         "module_compiles": 0,
         "module_loads": 0,
         "pixels_from_plugin": 2592000,
-        "pixels_to_plugin": 4723200,
+        "pixels_to_plugin": 7315200,
         "plan_steps": 2,
         "plugin_calls": {
           "layout": 1,

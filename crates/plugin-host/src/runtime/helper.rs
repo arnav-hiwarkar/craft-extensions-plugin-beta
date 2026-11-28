@@ -373,7 +373,7 @@ fn exchange(
     const PIXEL: usize = size_of::<Pixel>();
     let mut socket = Timed { socket, deadline, cancelled };
     let mut pixels = Pixels::from(pixels);
-    let (parts, blank) = pixels.parts(false);
+    let (parts, blank) = pixels.parts(true);
     let payload = parts.map(bytemuck::cast_slice::<Pixel, u8>);
     let returned = pixels.returned();
     let sent_bytes = payload.iter().map(|part| part.len()).sum();
