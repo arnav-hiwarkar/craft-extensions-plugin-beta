@@ -26,7 +26,8 @@ static ZEROS: [u8; 1 << 16] = [0; 1 << 16];
 
 pub(super) struct Helper {
     bundle: Bundle,
-    snapshot: Bundle,
+    run: Bundle,
+    snapshot: Option<PathBuf>,
     data: PathBuf,
     protected: Vec<PathBuf>,
     state: Mutex<State>,
@@ -42,22 +43,31 @@ struct State {
 }
 
 impl Helper {
-    /// A helper that runs from a private copy of `bundle` checked once against `digest`, so every start,
-    /// including a restart after the installed bundle was replaced, runs the approved files.
+    /// A helper that runs the approved files. A leased registry bundle runs from its digest folder, which
+    /// never changes and stays while the lease lives. Any other bundle (a development folder) runs from a
+    /// private copy checked once against `digest`, so a restart never picks up later edits.
     pub fn new(bundle: &Bundle, digest: &str, data: &Path, protected: &[PathBuf]) -> Result<Self, PluginError> {
         static SNAPSHOTS: AtomicU64 = AtomicU64::new(0);
-        let (id, pid) = (&bundle.manifest.id, std::process::id());
-        let unique = format!("{id}-{digest}-{pid}-{}", SNAPSHOTS.fetch_add(1, Ordering::Relaxed));
-        let into = match bundle.roots() {
-            Some(roots) => {
-                sweep(&roots.snapshots, id);
-                roots.snapshots.join(unique)
+        let load = |error: crate::registry::BundleError| PluginError::Load(error.to_string());
+        let (run, snapshot) = if bundle.leased() {
+            let found = bundle.digest().map_err(load)?;
+            if found != digest {
+                let why = format!("approved {digest:.12}, found {} {found:.12}", bundle.manifest.version);
+                return Err(PluginError::Refused(Refusal::Changed(why)));
             }
-            None => std::env::temp_dir().join(format!("craft-plugin-{unique}")),
+            (bundle.clone(), None)
+        } else {
+            let unique = format!("{}-{}-{}", std::process::id(), SNAPSHOTS.fetch_add(1, Ordering::Relaxed), &digest[..digest.len().min(16)]);
+            let into = std::env::temp_dir().join(format!("craft-plugin-{}-{unique}", bundle.manifest.id));
+            let copy = bundle.snapshot(&into, digest).map_err(|error| match error {
+                crate::registry::BundleError::Refused(_, refusal) => PluginError::Refused(refusal),
+                other => load(other),
+            })?;
+            (copy, Some(into))
         };
-        let snapshot = bundle.snapshot(&into, digest).map_err(|error| PluginError::Load(error.to_string()))?;
         Ok(Self {
             bundle: bundle.clone(),
+            run,
             snapshot,
             data: data.to_path_buf(),
             protected: protected.to_vec(),
@@ -66,9 +76,9 @@ impl Helper {
         })
     }
 
-    /// The private copy the helper runs from.
+    /// The folder the helper runs from.
     pub fn dir(&self) -> &Path {
-        &self.snapshot.dir
+        &self.run.dir
     }
 
     pub fn failure(&self) -> Option<String> {
@@ -137,8 +147,8 @@ impl Helper {
 
     fn spawn(&self) -> Result<Process, PluginError> {
         crate::measure::add(|live| &live.helper_spawns, 1);
-        let entry = self.snapshot.entry_path().map_err(|error| PluginError::Load(error.to_string()))?;
-        let (entry, bundle, data) = paths(&entry, &self.snapshot.dir, &self.data, &self.protected, self.bundle.roots()).map_err(load_error)?;
+        let entry = self.run.entry_path().map_err(|error| PluginError::Load(error.to_string()))?;
+        let (entry, bundle, data) = paths(&entry, &self.run.dir, &self.data, &self.protected, self.bundle.roots()).map_err(load_error)?;
         let helper = executable()?;
         let (socket, child_socket) = UnixStream::pair().map_err(load_error)?;
         let mut command = sandboxed_command(&helper, &bundle, &data);
@@ -170,31 +180,17 @@ fn paths(entry: &Path, bundle: &Path, data: &Path, protected: &[PathBuf], roots:
         return Err(wire::invalid("the helper needs a library inside its bundle and a separate data folder"));
     }
     let plugins = roots.map(|roots| serve::canonical_target(&roots.plugins)).transpose()?;
-    let snapshots = roots.map(|roots| serve::canonical_target(&roots.snapshots)).transpose()?;
     for protected in protected {
         let protected = serve::canonical_target(protected)?;
         let below = |path: &Path, root: &Path| path != root && path.starts_with(root);
-        let data_kept = plugins.as_ref().is_some_and(|plugins| *plugins == protected && below(&data, plugins));
-        let bundle_kept = snapshots.as_ref().is_some_and(|snapshots| snapshots.starts_with(&protected) && below(&bundle, snapshots));
+        let kept = |path: &Path| plugins.as_ref().is_some_and(|plugins| *plugins == protected && below(path, plugins));
+        let (data_kept, bundle_kept) = (kept(&data), kept(&bundle));
         let overlaps = |path: &Path| path.starts_with(&protected) || protected.starts_with(path);
         if (!data_kept && overlaps(&data)) || (protected != bundle && !bundle_kept && overlaps(&bundle)) {
             return Err(wire::invalid("the native helper's folders overlap a protected app path"));
         }
     }
     Ok((entry, bundle, data))
-}
-
-/// Removes the snapshots of plugin `id` left by app processes that are gone.
-fn sweep(snapshots: &Path, id: &str) {
-    let Ok(entries) = std::fs::read_dir(snapshots) else { return };
-    for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
-        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        let Some(rest) = name.strip_prefix(id).and_then(|rest| rest.strip_prefix('-')) else { continue };
-        let pid = rest.rsplit('-').nth(1).and_then(|pid| pid.parse().ok()).and_then(rustix::process::Pid::from_raw);
-        if pid.is_some_and(|pid| rustix::process::test_kill_process(pid) == Err(rustix::io::Errno::SRCH)) {
-            let _ = std::fs::remove_dir_all(&path);
-        }
-    }
 }
 
 fn executable() -> Result<PathBuf, PluginError> {
@@ -239,7 +235,9 @@ fn sandboxed_command(helper: &Path, bundle: &Path, data: &Path) -> Command {
 impl Drop for Helper {
     fn drop(&mut self) {
         self.state.get_mut().unwrap_or_else(PoisonError::into_inner).process.take();
-        let _ = std::fs::remove_dir_all(&self.snapshot.dir);
+        if let Some(snapshot) = &self.snapshot {
+            let _ = std::fs::remove_dir_all(snapshot);
+        }
     }
 }
 
@@ -451,8 +449,8 @@ mod tests {
     fn only_the_designated_roots_may_hold_the_helper_folders() {
         let suite = tempfile::tempdir().unwrap();
         let (plugins, apps) = (suite.path().join("plugins"), suite.path().join("apps"));
-        let roots = Roots { plugins: plugins.clone(), snapshots: apps.join("effectcraft/.snapshots") };
-        let bundle = roots.snapshots.join("glow-1");
+        let roots = Roots { plugins: plugins.clone() };
+        let bundle = plugins.join("glow").join("ab".repeat(32));
         std::fs::create_dir_all(&bundle).unwrap();
         std::fs::write(bundle.join("glow.so"), b"").unwrap();
         let entry = bundle.join("glow.so");
@@ -465,10 +463,10 @@ mod tests {
         assert_eq!(ancestor.to_string(), refused);
         let in_apps = paths(&entry, &bundle, &apps.join("effectcraft/data"), &protected, Some(&roots)).unwrap_err();
         assert_eq!(in_apps.to_string(), refused);
-        let installed = plugins.join("glow");
-        std::fs::create_dir_all(&installed).unwrap();
-        std::fs::write(installed.join("glow.so"), b"").unwrap();
-        let unsnapshotted = paths(&installed.join("glow.so"), &installed, &data, &protected, Some(&roots)).unwrap_err();
-        assert_eq!(unsnapshotted.to_string(), refused);
+        let elsewhere = apps.join("effectcraft/glow");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("glow.so"), b"").unwrap();
+        let outside = paths(&elsewhere.join("glow.so"), &elsewhere, &data, &protected, Some(&roots)).unwrap_err();
+        assert_eq!(outside.to_string(), refused);
     }
 }

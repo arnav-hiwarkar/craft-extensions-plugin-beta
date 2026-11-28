@@ -124,7 +124,7 @@ fn open_protecting(dir: tempfile::TempDir, bundle: Bundle, protected: Vec<PathBu
 }
 
 /// Tells the probe's `read-user` and `write-user` commands which user file to try, through its data folder,
-/// because a native plugin's bundle is a snapshot taken at load.
+/// because a plugin's bundle folder is read-only.
 fn aim(loaded: &Loaded, target: &Path) {
     aim_at(&loaded.data.path().join("data"), target);
 }
@@ -912,7 +912,7 @@ fn a_run_that_ended_without_a_clean_quit_quarantines_its_unsandboxed_plugins() {
     let mut crashed = Registry::open(root.path());
     let installed = crashed.install(source.path()).unwrap();
     crashed.approve(&installed).unwrap();
-    crashed.mark_running(&BTreeSet::from(["test.probe".to_string()])).unwrap();
+    crashed.mark_running(&std::collections::BTreeMap::from([("test.probe".to_string(), installed.folder_digest().unwrap())])).unwrap();
 
     let mut alongside = Registry::open(root.path());
     assert_eq!(alongside.recover().unwrap(), Vec::<String>::new(), "a run that is still going is left alone");
@@ -926,7 +926,7 @@ fn a_run_that_ended_without_a_clean_quit_quarantines_its_unsandboxed_plugins() {
     next.approve(&installed).unwrap();
     assert_eq!(Registry::open(root.path()).grants(&installed), Ok(BTreeSet::new()), "approving turns it back on");
 
-    next.mark_running(&BTreeSet::from(["test.probe".to_string()])).unwrap();
+    next.mark_running(&std::collections::BTreeMap::from([("test.probe".to_string(), installed.folder_digest().unwrap())])).unwrap();
     next.end_run().unwrap();
     assert_eq!(Registry::open(root.path()).recover().unwrap(), Vec::<String>::new(), "a clean quit quarantines nothing");
 }
@@ -938,7 +938,7 @@ fn a_process_opened_before_a_restart_keeps_the_quarantine_that_restart_wrote() {
     let mut crashed = Registry::open(root.path());
     let installed = crashed.install(source.path()).unwrap();
     crashed.approve(&installed).unwrap();
-    crashed.mark_running(&BTreeSet::from(["test.probe".to_string()])).unwrap();
+    crashed.mark_running(&std::collections::BTreeMap::from([("test.probe".to_string(), installed.folder_digest().unwrap())])).unwrap();
     let mut desktop = Registry::open(root.path());
     drop(crashed);
 
@@ -1124,7 +1124,7 @@ fn a_plugin_with_file_access_cannot_touch_the_apps_plugin_folders() {
         let limits = Limits { interactive: Duration::from_millis(400), work: Duration::from_millis(400) };
         let compiled = registry.root().join(".data/.compiled");
         std::fs::create_dir_all(&compiled).unwrap();
-        let consent = root.path().join("apps/effectcraft/state.json");
+        let consent = root.path().join("store.json");
         let plugin = Plugin::open(&running, &digest, grants, registry.data_dir("test.probe"), limits).unwrap();
         let before = std::fs::read_to_string(&consent).unwrap();
         let entry = running.entry_path().unwrap();
@@ -1940,12 +1940,17 @@ fn an_approved_start_reads_its_manifest_from_the_bytes_it_hashed_not_from_an_old
     let root = tempfile::tempdir().unwrap();
     let mut registry = Registry::open(root.path());
     let older = registry.install(dir.path()).unwrap();
+    registry.approve(&older).unwrap();
+    let approved = registry.approved(&older).unwrap();
+    assert_eq!(approved.digest, older.digest().unwrap());
     let manifest = older.dir.join("plugin.json");
     std::fs::write(&manifest, std::fs::read_to_string(&manifest).unwrap().replace("\"Probe\"", "\"Renamed\"")).unwrap();
-    registry.approve(&Bundle::open(&older.dir).unwrap()).unwrap();
-    let approved = registry.approved(&older).unwrap();
-    assert_eq!(approved.bundle.manifest.name, "Renamed");
-    assert_eq!(approved.digest, older.digest().unwrap());
+    let refused = registry.approve(&Bundle::open(&older.dir).unwrap());
+    assert!(
+        matches!(refused, Err(craft_plugin_host::BundleError::Refused(_, Refusal::Changed(_)))),
+        "a folder that no longer matches its digest is never approved"
+    );
+    assert!(matches!(registry.approved(&older), Err(Refusal::Changed(_))));
 }
 
 #[derive(Clone)]

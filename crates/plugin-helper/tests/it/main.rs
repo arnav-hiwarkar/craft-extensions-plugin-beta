@@ -87,7 +87,7 @@ impl Probe {
     }
 
     fn check_sandbox(&self) {
-        let protected = self.root.path().join("suite/apps/effectcraft/state.json");
+        let protected = self.root.path().join("suite/store.json");
         let before = std::fs::read(&protected).unwrap();
         std::fs::write(self.data.join("target"), protected.to_str().unwrap()).unwrap();
         let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -149,23 +149,25 @@ fn native_helper_outlives_the_thread_that_started_it() {
 }
 
 #[test]
-fn native_helper_restarts_from_its_approved_snapshot_after_another_app_replaces_the_bundle() {
-    with_helper("native_helper_restarts_from_its_approved_snapshot_after_another_app_replaces_the_bundle", || {
+fn native_helper_restarts_from_its_leased_digest_folder_after_the_app_moves_to_a_new_version() {
+    with_helper("native_helper_restarts_from_its_leased_digest_folder_after_the_app_moves_to_a_new_version", || {
         let probe = Probe::start(Duration::from_secs(2));
         let (source, suite) = (probe.root.path().join("bundle"), probe.root.path().join("suite"));
+        let running = Registry::for_app(&suite, "effectcraft").bundle("test.native-helper").unwrap().dir;
         std::fs::write(source.join("amount"), [1]).unwrap();
         let manifest = std::fs::read_to_string(source.join("plugin.json")).unwrap().replace("1.0.0", "1.0.1");
         std::fs::write(source.join("plugin.json"), manifest).unwrap();
-        Registry::for_app(&suite, "photocraft").install(&source).unwrap();
+        let newer = Registry::for_app(&suite, "photocraft").install(&source).unwrap();
+        Registry::for_app(&suite, "effectcraft").approve(&newer).unwrap();
+        assert!(running.is_dir(), "the running helper's lease keeps the folder it loaded");
         assert!(matches!(probe.command("crash"), Err(PluginError::Trap(_))));
         let mut pixels = vec![[0.125, 0.25, 0.5, 1.0]];
         let cx = RenderCx { size: [1, 1], ..RenderCx::default() };
         probe.plugin.render("invert", &cx, &Layout::pointwise(), None, &mut pixels, || NoHost).unwrap();
         assert_eq!(pixels, [[0.625, 0.5, 0.25, 1.0]], "the restarted helper runs the approved files");
-        let snapshots = suite.join("apps/effectcraft/.snapshots");
-        assert_eq!(std::fs::read_dir(&snapshots).unwrap().count(), 1);
         drop(probe.plugin);
-        assert_eq!(std::fs::read_dir(&snapshots).unwrap().count(), 0, "unloading removes the snapshot");
+        Registry::for_app(&suite, "photocraft").install(&source).unwrap();
+        assert!(!running.exists(), "once unloaded, the old version is collected");
     });
 }
 

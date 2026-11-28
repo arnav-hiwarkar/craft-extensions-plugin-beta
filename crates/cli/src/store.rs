@@ -300,13 +300,14 @@ fn list(a: &Args<'_>) -> Outcome {
             Err(refusal) => format!("off: {refusal}"),
         };
         let source = if registry.origin(id).is_some_and(|o| o.source == Source::Store) { "store" } else { "file" };
-        lines.push(format!("{id} {} ({source}) {state}", bundle.manifest.version));
+        let waiting = registry.pending(id).map(|newer| format!(", {} waiting for approval", newer.manifest.version)).unwrap_or_default();
+        lines.push(format!("{id} {} ({source}) {state}{waiting}", bundle.manifest.version));
     }
     Ok(if lines.is_empty() { "no plugins installed".into() } else { lines.join("\n") })
 }
 
 fn find(registry: &Registry, id: &str) -> Result<craft_ext_store::Bundle, String> {
-    registry.bundles().into_iter().flatten().find(|b| b.manifest.id == id).ok_or_else(|| format!("{id} is not installed"))
+    registry.current(id).ok_or_else(|| format!("{id} is not installed"))
 }
 
 fn now() -> u64 {
