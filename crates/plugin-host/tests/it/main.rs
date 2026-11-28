@@ -1124,7 +1124,7 @@ fn a_plugin_with_file_access_cannot_touch_the_apps_plugin_folders() {
         let limits = Limits { interactive: Duration::from_millis(400), work: Duration::from_millis(400) };
         let compiled = registry.root().join(".data/.compiled");
         std::fs::create_dir_all(&compiled).unwrap();
-        let consent = root.path().join("apps/effectcraft/state.json");
+        let consent = root.path().join("store.json");
         let plugin = Plugin::open(&running, &digest, grants, registry.data_dir("test.probe"), limits).unwrap();
         let before = std::fs::read_to_string(&consent).unwrap();
         let entry = running.entry_path().unwrap();

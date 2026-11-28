@@ -44,7 +44,7 @@ fn refused(entries: impl FnOnce(&mut zip::ZipWriter<std::fs::File>)) -> PackageE
     let root = tempfile::tempdir().unwrap();
     let mut registry = Registry::open(root.path());
     let Err(BundleError::Package(error)) = registry.install(&file) else { panic!("the archive was accepted") };
-    let leftovers: Vec<_> = std::fs::read_dir(root.path()).unwrap().map(|e| e.unwrap().file_name()).filter(|name| name != ".install.lock").collect();
+    let leftovers: Vec<_> = std::fs::read_dir(root.path()).unwrap().map(|e| e.unwrap().file_name()).filter(|name| name != "store.lock").collect();
     assert!(leftovers.is_empty(), "a refused archive left {leftovers:?} behind");
     error
 }

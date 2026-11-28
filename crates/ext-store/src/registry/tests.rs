@@ -49,8 +49,7 @@ fn a_plugin_installs_once_and_each_app_enables_it_on_its_own() {
     ec.approve(&installed).unwrap();
     assert_eq!(Registry::for_app(suite.path(), "effectcraft").grants(&installed), Ok(BTreeSet::from([Permission::Clipboard])));
     assert_eq!(Registry::for_app(suite.path(), "photocraft").grants(&installed), Err(Refusal::NotApproved));
-    assert!(suite.path().join("apps/effectcraft/state.json").is_file());
-    assert!(!suite.path().join("apps/photocraft/state.json").exists());
+    assert!(suite.path().join(STORE_FILE).is_file());
 
     pc.approve(&installed).unwrap();
     assert_eq!(pc.app_ids(), ["effectcraft", "photocraft"]);
@@ -152,16 +151,23 @@ fn protected_paths_cover_consents_generation_and_every_bundle_including_later_on
     let later = ec.root().join(".installing-io.github.bob.other");
     let kept = suite.path().join("downloads").join(GLOW).join("0.9.0.craftplugin");
     let cache = suite.path().join("catalogue").join("index.signed");
-    for must in
-        [suite.path().join("apps"), suite.path().join("generation"), installed.dir.clone(), ec.data_dir("io.github.bob.other"), later, kept, cache]
-    {
+    for must in [
+        suite.path().join("apps"),
+        suite.path().join(STORE_FILE),
+        suite.path().join(STORE_LOCK),
+        installed.dir.clone(),
+        ec.data_dir("io.github.bob.other"),
+        later,
+        kept,
+        cache,
+    ] {
         assert!(protected.iter().any(|p| must.starts_with(p)), "{must:?} under {protected:?}");
     }
 
     let legacy = TempDir::new().unwrap();
     let single = Registry::open(legacy.path());
     let protected = single.protected_paths(GLOW);
-    assert!(protected.contains(&legacy.path().join("state.json")));
+    assert!(protected.contains(&legacy.path().join(STORE_FILE)));
 }
 
 #[test]
@@ -331,7 +337,7 @@ fn a_crash_before_the_publishing_rename_leaves_only_temporary_garbage() {
     ec.approve(&first).unwrap();
     let unpacked = ec.root().join(".tmp").join("99-0-0");
     copy_dir(bundle("2.0.0", &["clipboard"]).path(), &unpacked).unwrap();
-    std::fs::write(unpacked.join(ORIGIN_FILE), b"{\"source\":\"file\"}").unwrap();
+    std::fs::write(unpacked.join(OLD_ORIGIN_FILE), b"{\"source\":\"file\"}").unwrap();
     let discarded = ec.root().join(".tmp").join("99-1-0");
     copy_dir(&first.dir, &discarded).unwrap();
     std::fs::remove_file(discarded.join(MANIFEST_FILE)).unwrap();
@@ -341,46 +347,6 @@ fn a_crash_before_the_publishing_rename_leaves_only_temporary_garbage() {
     assert_eq!(digests(&reopened), [first.folder_digest().unwrap()]);
     assert_eq!(reopened.current(GLOW).map(|b| b.dir), Some(first.dir.clone()));
     assert_eq!(loaded(suite.path(), "effectcraft"), ("1.0.0".into(), Ok(BTreeSet::new())));
-}
-
-#[test]
-fn the_old_one_folder_layout_converts_once_keeping_consent_and_origin() {
-    let suite = TempDir::new().unwrap();
-    let plugins = suite.path().join("plugins");
-    let source = bundle("1.0.0", &["clipboard"]);
-    let digest = Bundle::open(source.path()).unwrap().digest().unwrap();
-    copy_dir(source.path(), &plugins.join(GLOW)).unwrap();
-    let sha = "ab".repeat(32);
-    std::fs::write(plugins.join(GLOW).join(ORIGIN_FILE), serde_json::to_vec(&Origin::store(&sha, "alice")).unwrap()).unwrap();
-    let other = "io.github.bob.other";
-    let crashed = plugins.join(format!("{CONVERTING_DIR}7-0-0"));
-    copy_dir(bundle("2.0.0", &[]).path(), &crashed).unwrap();
-    std::fs::write(crashed.join(MANIFEST_FILE), std::fs::read_to_string(crashed.join(MANIFEST_FILE)).unwrap().replace(GLOW, other)).unwrap();
-    std::fs::create_dir_all(plugins.join(ORIGINS_DIR)).unwrap();
-    std::fs::write(plugins.join(ORIGINS_DIR).join(format!("{other}.json")), b"{}").unwrap();
-    std::fs::create_dir_all(plugins.join(format!("{INSTALLING_DIR}{GLOW}-1-0"))).unwrap();
-    std::fs::create_dir_all(suite.path().join("apps/effectcraft/.snapshots/glow-1")).unwrap();
-    let consent = Consent {
-        enabled: true,
-        granted: BTreeSet::from([Permission::Clipboard]),
-        unsandboxed: None,
-        approved: Some(Approved { version: "1.0.0".into(), digest: digest.clone() }),
-        quarantined: None,
-    };
-    std::fs::create_dir_all(suite.path().join("apps/effectcraft")).unwrap();
-    std::fs::write(suite.path().join("apps/effectcraft/state.json"), serde_json::to_vec(&BTreeMap::from([(GLOW, consent)])).unwrap()).unwrap();
-
-    let ec = Registry::for_app(suite.path(), "effectcraft");
-    let converted = ec.bundle(GLOW).unwrap();
-    assert_eq!(converted.dir, plugins.join(GLOW).join(&digest));
-    assert!(!plugins.join(GLOW).join(MANIFEST_FILE).exists());
-    assert_eq!(ec.grants(&converted), Ok(BTreeSet::from([Permission::Clipboard])), "the consent still names the same bytes");
-    assert_eq!(ec.origin(GLOW), Some(Origin::store(&sha, "alice")));
-    assert_eq!(ec.current(other).map(|b| b.manifest.version), Some("2.0.0".into()), "a conversion cut short finishes");
-    assert_eq!(leftovers(&ec), Vec::<String>::new());
-    assert!(!suite.path().join("apps/effectcraft/.snapshots").exists());
-    let again = Registry::for_app(suite.path(), "photocraft");
-    assert_eq!(again.bundles().into_iter().flatten().map(|b| b.dir).collect::<Vec<_>>(), [converted.dir, ec.current(other).unwrap().dir]);
 }
 
 #[test]
@@ -421,76 +387,6 @@ fn approval_is_refused_when_plugin_json_changed_after_it_was_read() {
     assert_eq!(ec.consent(GLOW), None);
 }
 
-fn write_intent(registry: &Registry, id: &str, intent: &Intent) {
-    std::fs::write(registry.root().join(id).join(INTENT_FILE), serde_json::to_vec(intent).unwrap()).unwrap();
-}
-
-#[test]
-fn a_conversion_stopped_after_its_rename_is_offered_on_the_next_open() {
-    let suite = TempDir::new().unwrap();
-    let plugins = suite.path().join("plugins");
-    let source = bundle("1.0.0", &[]);
-    let digest = Bundle::open(source.path()).unwrap().digest().unwrap();
-    copy_dir(source.path(), &plugins.join(GLOW).join(&digest)).unwrap();
-    std::fs::write(plugins.join(GLOW).join(INTENT_FILE), serde_json::to_vec(&Intent::Convert { digest: digest.clone() }).unwrap()).unwrap();
-
-    let reopened = Registry::for_app(suite.path(), "effectcraft");
-    assert_eq!(reopened.current(GLOW).and_then(|b| b.folder_digest()), Some(digest), "the converted release is not lost");
-    assert!(!plugins.join(GLOW).join(INTENT_FILE).exists());
-    assert_eq!(reopened.bundles().len(), 1);
-}
-
-#[test]
-fn an_update_stopped_before_its_rebind_finishes_binding_the_exact_digest_on_the_next_open() {
-    let suite = TempDir::new().unwrap();
-    let (mut ec, mut pc) = apps(suite.path());
-    let first = ec.install(bundle("1.0.0", &["clipboard"]).path()).unwrap();
-    ec.approve(&first).unwrap();
-    pc.approve(&first).unwrap();
-    let held = ec.approved(&first).unwrap().bundle;
-    let (second, moved) = ec.install_and_rebind(bundle("1.1.0", &[]).path(), Origin::file()).unwrap();
-    assert_eq!(moved, ["effectcraft", "photocraft"]);
-    for app in ["effectcraft", "photocraft"] {
-        Registry::for_app(suite.path(), app).approve(&first).unwrap();
-    }
-    std::fs::write(ec.root().join(GLOW).join(CURRENT_FILE), first.folder_digest().unwrap()).unwrap();
-    write_intent(&ec, GLOW, &Intent::Bind { digest: second.folder_digest().unwrap() });
-    drop(held);
-
-    let reopened = Registry::for_app(suite.path(), "photocraft");
-    assert_eq!(reopened.current(GLOW).map(|b| b.dir), Some(second.dir.clone()));
-    for app in ["effectcraft", "photocraft"] {
-        assert_eq!(loaded(suite.path(), app).0, "1.1.0", "{app} moved by the replayed update");
-    }
-    assert!(!first.dir.exists(), "the replay collects the release nobody uses");
-    assert!(!ec.root().join(GLOW).join(INTENT_FILE).exists());
-}
-
-#[test]
-fn an_uninstall_stopped_part_way_finishes_on_open_and_a_stale_sheet_cannot_approve_the_kept_folder() {
-    let suite = TempDir::new().unwrap();
-    let (mut ec, mut pc) = apps(suite.path());
-    let installed = ec.install(bundle("1.0.0", &[]).path()).unwrap();
-    ec.approve(&installed).unwrap();
-    pc.approve(&installed).unwrap();
-    let running = Registry::for_app(suite.path(), "photocraft").approved(&installed).unwrap().bundle;
-    write_intent(&ec, GLOW, &Intent::Uninstall);
-    edit_state(&suite.path().join("apps/effectcraft"), |consents| Ok((consents.remove(GLOW).is_some(), ()))).unwrap();
-
-    let reopened = Registry::for_app(suite.path(), "photocraft");
-    assert_eq!(reopened.consent(GLOW), None, "the replay clears the app the stopped uninstall did not reach");
-    assert!(reopened.bundles().is_empty());
-    assert!(installed.dir.is_dir(), "the running app keeps its files");
-    let stale = Registry::for_app(suite.path(), "effectcraft").approve(&installed);
-    assert!(matches!(stale, Err(BundleError::NotInstalled(_))), "a sheet shown before the uninstall cannot approve it");
-
-    drop(running);
-    let fresh = pc.install(bundle("1.0.0", &[]).path()).unwrap();
-    for app in ["effectcraft", "photocraft"] {
-        assert_eq!(Registry::for_app(suite.path(), app).grants(&fresh), Err(Refusal::NotApproved), "{app}");
-    }
-}
-
 #[test]
 fn the_same_bytes_from_a_file_and_from_the_store_keep_both_origins_for_revocations() {
     let suite = TempDir::new().unwrap();
@@ -511,7 +407,77 @@ fn the_same_bytes_from_a_file_and_from_the_store_keep_both_origins_for_revocatio
 }
 
 #[test]
-fn a_load_reads_consent_fresh_and_collection_stops_while_a_state_cannot_be_read() {
+fn a_stale_sheet_finds_nothing_to_approve_after_an_uninstall_and_no_consent_survives_a_reinstall() {
+    let suite = TempDir::new().unwrap();
+    let (mut ec, mut pc) = apps(suite.path());
+    let installed = ec.install(bundle("1.0.0", &["clipboard"]).path()).unwrap();
+    let shown = installed.folder_digest().unwrap();
+    pc.approve(&installed).unwrap();
+    let running = Registry::for_app(suite.path(), "photocraft").approved(&installed).unwrap().bundle;
+    pc.uninstall(GLOW).unwrap();
+    assert!(installed.dir.is_dir(), "the running app keeps its files");
+    let stale = Registry::for_app(suite.path(), "effectcraft").approve_digest(&installed, &shown);
+    assert!(matches!(stale, Err(BundleError::NotInstalled(_))), "{stale:?}");
+    assert_eq!(Registry::for_app(suite.path(), "effectcraft").consent(GLOW), None);
+
+    let again = ec.install(bundle("1.0.0", &["clipboard"]).path()).unwrap();
+    assert_eq!(again.dir, installed.dir, "the same bytes come back as the same folder");
+    for app in ["effectcraft", "photocraft"] {
+        let registry = Registry::for_app(suite.path(), app);
+        assert_eq!(registry.consent(GLOW), None, "{app}");
+        assert_eq!(registry.grants(&again), Err(Refusal::NotApproved), "{app}");
+    }
+    drop(running);
+}
+
+#[test]
+fn a_folder_published_before_a_crash_stopped_its_metadata_write_is_never_offered_and_is_collected() {
+    let suite = TempDir::new().unwrap();
+    let mut ec = Registry::for_app(suite.path(), "effectcraft");
+    let first = ec.install(bundle("1.0.0", &[]).path()).unwrap();
+    ec.approve(&first).unwrap();
+    let source = bundle("2.0.0", &["clipboard"]);
+    let digest = Bundle::open(source.path()).unwrap().digest().unwrap();
+    let orphan = ec.root().join(GLOW).join(&digest);
+    copy_dir(source.path(), &orphan).unwrap();
+
+    let reopened = Registry::for_app(suite.path(), "photocraft");
+    assert_eq!(reopened.current(GLOW).map(|b| b.dir), Some(first.dir.clone()), "no metadata names the orphan");
+    assert_eq!(digests(&reopened), [first.folder_digest().unwrap()]);
+    assert!(matches!(reopened.version(GLOW, &digest), Err(BundleError::NotInstalled(_))));
+    let mut later = Registry::for_app(suite.path(), "photocraft");
+    later.disable(GLOW).unwrap();
+    assert!(!orphan.exists(), "the next change collects the orphan");
+    assert_eq!(loaded(suite.path(), "effectcraft"), ("1.0.0".into(), Ok(BTreeSet::new())));
+}
+
+#[test]
+fn collection_deletes_nothing_while_a_lease_or_the_store_cannot_be_read() {
+    let suite = TempDir::new().unwrap();
+    let mut ec = Registry::for_app(suite.path(), "effectcraft");
+    let first = ec.install(bundle("1.0.0", &[]).path()).unwrap();
+    let leases = first.dir.join(LEASES_DIR);
+    std::fs::remove_dir_all(&leases).unwrap();
+    std::fs::write(&leases, b"not a folder").unwrap();
+    let second = ec.install(bundle("2.0.0", &[]).path()).unwrap();
+    assert!(first.dir.is_dir(), "an unreadable lease stops collection");
+    assert_eq!(digests(&ec), [first.folder_digest().unwrap(), second.folder_digest().unwrap()], "and keeps its record");
+
+    std::fs::remove_file(&leases).unwrap();
+    let store = suite.path().join(STORE_FILE);
+    let good = std::fs::read(&store).unwrap();
+    std::fs::write(&store, b"{").unwrap();
+    assert!(matches!(ec.install(bundle("3.0.0", &[]).path()), Err(BundleError::Io(..))), "nothing is written over a damaged store");
+    assert_eq!(std::fs::read(&store).unwrap(), b"{");
+    assert!(first.dir.is_dir() && second.dir.is_dir());
+
+    std::fs::write(&store, good).unwrap();
+    ec.install(bundle("3.0.0", &[]).path()).unwrap();
+    assert!(!first.dir.exists() && !second.dir.exists(), "once both are readable, unnamed folders are collected");
+}
+
+#[test]
+fn a_load_reads_consent_fresh_from_the_store() {
     let suite = TempDir::new().unwrap();
     let (mut ec, mut pc) = apps(suite.path());
     let installed = ec.install(bundle("1.0.0", &[]).path()).unwrap();
@@ -521,12 +487,77 @@ fn a_load_reads_consent_fresh_and_collection_stops_while_a_state_cannot_be_read(
     pc.uninstall(GLOW).unwrap();
     assert_eq!(stale.grants(&installed), Err(Refusal::NotApproved), "a consent another process cleared never loads");
     assert!(!installed.dir.exists());
+}
 
-    let first = ec.install(bundle("1.0.0", &[]).path()).unwrap();
-    pc.approve(&first).unwrap();
-    std::fs::write(suite.path().join("apps/photocraft/state.json"), b"{").unwrap();
-    let second = ec.install(bundle("2.0.0", &[]).path()).unwrap();
-    ec.install(bundle("3.0.0", &[]).path()).unwrap();
-    assert!(first.dir.is_dir() && second.dir.is_dir(), "nothing is collected while an app's consents cannot be read");
-    assert!(pc.approve(&second).is_err(), "a damaged state is not overwritten");
+fn old_consent(digest: &str, quarantined: Option<&str>) -> serde_json::Value {
+    serde_json::json!({"enabled": true, "granted": ["clipboard"], "unsandboxed": null,
+        "approved": {"version": "1.0.0", "digest": digest}, "quarantined": quarantined})
+}
+
+#[test]
+fn the_mutable_one_folder_layout_converts_once_into_the_store() {
+    let suite = TempDir::new().unwrap();
+    let plugins = suite.path().join("plugins");
+    let source = bundle("1.0.0", &["clipboard"]);
+    let digest = Bundle::open(source.path()).unwrap().digest().unwrap();
+    copy_dir(source.path(), &plugins.join(GLOW)).unwrap();
+    let sha = "ab".repeat(32);
+    std::fs::write(plugins.join(GLOW).join(OLD_ORIGIN_FILE), serde_json::to_vec(&Origin::store(&sha, "alice")).unwrap()).unwrap();
+    let other = "io.github.bob.other";
+    let crashed = plugins.join(format!("{OLD_CONVERTING_DIR}7-0-0"));
+    copy_dir(bundle("2.0.0", &[]).path(), &crashed).unwrap();
+    std::fs::write(crashed.join(MANIFEST_FILE), std::fs::read_to_string(crashed.join(MANIFEST_FILE)).unwrap().replace(GLOW, other)).unwrap();
+    std::fs::create_dir_all(plugins.join(OLD_ORIGINS_DIR)).unwrap();
+    std::fs::create_dir_all(plugins.join(format!("{OLD_INSTALLING_DIR}{GLOW}-1-0"))).unwrap();
+    std::fs::write(plugins.join(OLD_INSTALL_LOCK), b"").unwrap();
+    for (app, quarantined) in [("effectcraft", None), ("photocraft", Some("it crashed"))] {
+        let dir = suite.path().join(APPS_DIR).join(app);
+        std::fs::create_dir_all(dir.join(OLD_SNAPSHOTS_DIR)).unwrap();
+        std::fs::write(dir.join(OLD_STATE_FILE), serde_json::json!({GLOW: old_consent(&digest, quarantined)}).to_string()).unwrap();
+    }
+    std::fs::write(suite.path().join(GENERATION_FILE), b"5").unwrap();
+
+    let ec = Registry::for_app(suite.path(), "effectcraft");
+    let converted = ec.bundle(GLOW).unwrap();
+    assert_eq!(converted.dir, plugins.join(GLOW).join(&digest));
+    assert_eq!(ec.grants(&converted), Ok(BTreeSet::from([Permission::Clipboard])), "the consent still names the same bytes");
+    assert_eq!(Registry::for_app(suite.path(), "photocraft").grants(&converted), Err(Refusal::Quarantined("it crashed".into())));
+    assert_eq!(ec.origins(GLOW), [Origin::store(&sha, "alice")]);
+    assert_eq!(ec.current(other).map(|b| b.manifest.version), Some("2.0.0".into()), "a conversion cut short finishes");
+    assert!(ec.generation() > 5);
+    assert_eq!(leftovers(&ec), Vec::<String>::new());
+    for app in ["effectcraft", "photocraft"] {
+        assert!(!suite.path().join(APPS_DIR).join(app).join(OLD_STATE_FILE).exists(), "{app}");
+        assert!(!suite.path().join(APPS_DIR).join(app).join(OLD_SNAPSHOTS_DIR).exists(), "{app}");
+    }
+    assert!(!suite.path().join(GENERATION_FILE).exists());
+}
+
+#[test]
+fn the_per_app_state_and_marker_file_layout_converts_once_into_the_store() {
+    let suite = TempDir::new().unwrap();
+    let plugins = suite.path().join("plugins");
+    let (older, newer) = (bundle("1.0.0", &["clipboard"]), bundle("2.0.0", &["clipboard"]));
+    let digest = |dir: &TempDir| Bundle::open(dir.path()).unwrap().digest().unwrap();
+    let (first, second) = (digest(&older), digest(&newer));
+    copy_dir(older.path(), &plugins.join(GLOW).join(&first)).unwrap();
+    copy_dir(newer.path(), &plugins.join(GLOW).join(&second)).unwrap();
+    let sha = "cd".repeat(32);
+    let origins = serde_json::to_vec(&[Origin::file(), Origin::store(&sha, "alice")]).unwrap();
+    std::fs::write(plugins.join(GLOW).join(&first).join(OLD_ORIGIN_FILE), origins).unwrap();
+    std::fs::write(plugins.join(GLOW).join(OLD_CURRENT_FILE), &first).unwrap();
+    std::fs::write(plugins.join(GLOW).join(OLD_INTENT_FILE), br#"{"op":"uninstall"}"#).unwrap();
+    let dir = suite.path().join(APPS_DIR).join("effectcraft");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(OLD_STATE_FILE), serde_json::json!({GLOW: old_consent(&second, None)}).to_string()).unwrap();
+
+    let ec = Registry::for_app(suite.path(), "effectcraft");
+    assert_eq!(ec.current(GLOW).and_then(|b| b.folder_digest()), Some(first.clone()), "the old .current is kept");
+    assert_eq!(digests(&ec), [first, second.clone()]);
+    assert_eq!(ec.bundle(GLOW).and_then(|b| b.folder_digest()), Some(second), "the app keeps the version it approved");
+    assert_eq!(ec.origins(GLOW), [Origin::file(), Origin::store(&sha, "alice")]);
+    assert!(!plugins.join(GLOW).join(OLD_CURRENT_FILE).exists());
+    assert!(!plugins.join(GLOW).join(OLD_INTENT_FILE).exists(), "an old intent is dropped, not replayed");
+    assert!(!dir.join(OLD_STATE_FILE).exists());
+    assert_eq!(Registry::for_app(suite.path(), "photocraft").bundles().len(), 1);
 }

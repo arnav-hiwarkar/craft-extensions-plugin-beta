@@ -87,7 +87,7 @@ impl Probe {
     }
 
     fn check_sandbox(&self) {
-        let protected = self.root.path().join("suite/apps/effectcraft/state.json");
+        let protected = self.root.path().join("suite/store.json");
         let before = std::fs::read(&protected).unwrap();
         std::fs::write(self.data.join("target"), protected.to_str().unwrap()).unwrap();
         let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
