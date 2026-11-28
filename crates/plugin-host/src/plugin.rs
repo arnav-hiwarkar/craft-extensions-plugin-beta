@@ -348,6 +348,10 @@ impl Plugin {
         &self.contributions
     }
 
+    pub fn words(&self) -> Option<&craft_plugin::Words> {
+        self.engine.words()
+    }
+
     /// Asks the plugin before a save or export to `path`. A plugin that did not declare `kind` is not called.
     pub fn hook(&self, host: &mut dyn Host, kind: HookKind, path: &str) -> Result<HookReply, PluginError> {
         if !self.contributions.hooks.contains(&kind) {

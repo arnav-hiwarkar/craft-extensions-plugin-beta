@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 mod caps;
 mod lifecycle;
 mod package;
+mod panel_test;
 mod testing;
 
 fn build(extra: &[&str]) {
