@@ -49,6 +49,12 @@ impl<'a> Pixels<'a> {
         ([self.input[0], self.input[1], target], reserved)
     }
 
+    /// Where the output sits in the staged buffer (inputs, then the target), in pixels.
+    #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), expect(dead_code, reason = "only native helpers stage by range"))]
+    pub fn returned(&self) -> std::ops::Range<usize> {
+        self.skip..self.skip + self.output.len()
+    }
+
     pub fn clear_target(&self) -> bool {
         matches!(self.target, Target::Blank | Target::Pass)
     }

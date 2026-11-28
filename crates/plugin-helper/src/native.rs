@@ -43,14 +43,21 @@ impl Guest {
     }
 
     fn serve(&self, socket: &mut UnixStream) -> io::Result<()> {
+        const PIXEL: usize = size_of::<Pixel>();
         loop {
             let header = wire::read_header(&mut *socket)?;
-            if header.kind != Kind::Call || !header.bulk.is_multiple_of(size_of::<Pixel>()) {
+            if header.kind != Kind::Call || !header.bulk.is_multiple_of(PIXEL) {
+                return Err(wire::invalid("expected a call with whole pixels"));
+            }
+            let staging = wire::read_staging(&mut *socket, header.bulk)?;
+            if ![staging.blank, staging.returned.start, staging.returned.end].iter().all(|bytes| bytes.is_multiple_of(PIXEL)) {
                 return Err(wire::invalid("expected a call with whole pixels"));
             }
             let request = wire::read_bytes(&mut *socket, header.json)?;
-            let mut pixels = vec![[0.0; 4]; header.bulk / size_of::<Pixel>()];
-            socket.read_exact(bytemuck::cast_slice_mut(&mut pixels))?;
+            let mut pixels = Vec::new();
+            pixels.try_reserve_exact((header.bulk + staging.blank) / PIXEL).map_err(io::Error::other)?;
+            pixels.resize((header.bulk + staging.blank) / PIXEL, [0.0; 4]);
+            socket.read_exact(bytemuck::cast_slice_mut(&mut pixels[..header.bulk / PIXEL]))?;
             let mut failure = None;
             let mut respond = |request: &[u8], bulk: &[u8]| match host_call(socket, request, bulk) {
                 Ok(reply) => reply,
@@ -66,8 +73,19 @@ impl Guest {
             if let Some(error) = failure {
                 return Err(error);
             }
-            wire::write_message(&mut *socket, Kind::Reply, &reply, &[bytemuck::cast_slice(&pixels)])?;
+            let returned = &pixels[staging.returned.start / PIXEL..staging.returned.end / PIXEL];
+            wire::write_message(&mut *socket, Kind::Reply, &reply, &[bytemuck::cast_slice(returned)])?;
         }
+    }
+
+    fn serve_lanes(&self, first: UnixStream, more: Vec<UnixStream>) -> io::Result<()> {
+        std::thread::scope(|scope| {
+            for mut lane in more {
+                scope.spawn(move || self.serve(&mut lane));
+            }
+            let mut first = first;
+            self.serve(&mut first)
+        })
     }
 }
 
@@ -79,6 +97,9 @@ fn host_call(socket: &mut UnixStream, request: &[u8], bulk: &[u8]) -> io::Result
     }
     Ok((wire::read_bytes(&mut *socket, header.json)?, wire::read_bytes(socket, header.bulk)?))
 }
+
+/// The most call lanes one helper serves at once.
+const MAX_LANES: i32 = 64;
 
 const PARENT_POLL: Duration = Duration::from_millis(250);
 
@@ -125,26 +146,33 @@ fn exit_with_parent(parent: i32) -> Result<(), String> {
 
 pub(crate) fn run() -> io::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let [launch, entry, bundle, data, parent] = args.as_slice() else {
+    let [launch, entry, bundle, data, parent, lanes] = args.as_slice() else {
         return Err(wire::invalid("expected helper launch arguments"));
     };
     if launch != "--craft-plugin-helper" {
         return Err(wire::invalid("expected a helper launch"));
     }
     let parent = parent.to_str().and_then(|value| value.parse().ok()).ok_or_else(|| wire::invalid("invalid parent pid"))?;
-    // SAFETY: the launcher passed its exclusive end of the Unix socket as descriptor zero.
+    let lanes: i32 = lanes
+        .to_str()
+        .and_then(|value| value.parse().ok())
+        .filter(|lanes| (1..=MAX_LANES).contains(lanes))
+        .ok_or_else(|| wire::invalid("invalid lane count"))?;
+    // SAFETY: the launcher passed its exclusive end of the first lane's Unix socket as descriptor zero.
     let mut socket = unsafe { UnixStream::from_raw_fd(0) };
+    // SAFETY: the launcher passed its exclusive ends of the other lanes' Unix sockets as descriptors 3, 4, ...
+    let more: Vec<UnixStream> = (3..lanes + 2).map(|fd| unsafe { UnixStream::from_raw_fd(fd) }).collect();
     let bundle = PathBuf::from(bundle);
     let data = PathBuf::from(data);
     let loaded = die_with_parent()
-        .and_then(|()| crate::sandbox::apply(&bundle, &data))
+        .and_then(|()| crate::sandbox::apply(&bundle, &data, lanes + 2))
         .and_then(|warning| exit_with_parent(parent).map(|()| warning))
         .and_then(|warning| Guest::load(Path::new(entry)).map(|guest| (guest, warning)));
     match loaded {
         Ok((guest, warning)) => {
             let warning = serde_json::to_vec(&warning)?;
             wire::write_message(&mut socket, Kind::Ready, &warning, &[])?;
-            guest.serve(&mut socket)
+            guest.serve_lanes(socket, more)
         }
         Err(message) => {
             let reply = serde_json::to_vec(&message)?;

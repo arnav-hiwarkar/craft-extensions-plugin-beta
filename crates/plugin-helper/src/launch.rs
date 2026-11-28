@@ -1,4 +1,7 @@
 use std::io;
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -43,6 +46,51 @@ impl Launched {
 impl Drop for Launched {
     fn drop(&mut self) {
         self.kill();
+    }
+}
+
+/// Gives the child of `command` the descriptors `fds` as 3, 4, ... in order. They stay open in this process until
+/// `command` is dropped.
+#[allow(unsafe_code)]
+pub fn pass_fds(command: &mut Command, fds: Vec<OwnedFd>) {
+    let mut moved = vec![-1; fds.len()];
+    let first = 3 + fds.len() as i32;
+    // SAFETY: the hook runs in the forked child before exec and calls only fcntl and dup2, which are async-signal-safe,
+    // on descriptors `fds` keeps open. Each is first copied above every target, so no target overwrites a source.
+    unsafe {
+        command.pre_exec(move || {
+            for (fd, copy) in fds.iter().zip(moved.iter_mut()) {
+                *copy = libc::fcntl(fd.as_raw_fd(), libc::F_DUPFD_CLOEXEC, first);
+                if *copy < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            for (target, copy) in (3..).zip(moved.iter()) {
+                if libc::dup2(*copy, target) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+}
+
+/// Asks for socket buffers of `bytes` each way, so a frame crosses in a few large writes instead of thousands of
+/// small ones (macOS starts Unix sockets at 8 KiB). The kernel may cap the size; a refusal keeps the default.
+#[allow(unsafe_code)]
+pub fn widen(socket: &UnixStream, bytes: usize) {
+    let size = libc::c_int::try_from(bytes).unwrap_or(libc::c_int::MAX);
+    for option in [libc::SO_SNDBUF, libc::SO_RCVBUF] {
+        // SAFETY: the descriptor is an open socket, and the value points to a c_int of the length passed.
+        unsafe {
+            libc::setsockopt(
+                socket.as_raw_fd(),
+                libc::SOL_SOCKET,
+                option,
+                std::ptr::from_ref(&size).cast(),
+                size_of::<libc::c_int>() as libc::socklen_t,
+            );
+        }
     }
 }
 

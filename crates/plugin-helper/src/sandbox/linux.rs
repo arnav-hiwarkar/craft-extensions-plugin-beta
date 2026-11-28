@@ -6,9 +6,9 @@ use std::path::Path;
 use landlock::{ABI, Access, AccessFs, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus};
 use seccompiler::{BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter, SeccompRule};
 
-pub(crate) fn apply(bundle: &Path, data: &Path) -> Result<Option<String>, String> {
-    // SAFETY: these are unowned inherited descriptors above the three stdio descriptors set by the launcher.
-    if unsafe { libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32) } != 0 {
+pub(crate) fn apply(bundle: &Path, data: &Path, first_closed: i32) -> Result<Option<String>, String> {
+    // SAFETY: these are unowned inherited descriptors above stdio and the lane sockets set by the launcher.
+    if unsafe { libc::syscall(libc::SYS_close_range, first_closed as u32, u32::MAX, 0u32) } != 0 {
         return Err(format!("closing inherited helper descriptors: {}", io::Error::last_os_error()));
     }
     // SAFETY: no threads or plugin code exist at this point. The flags create private user and network namespaces.

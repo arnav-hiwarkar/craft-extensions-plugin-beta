@@ -142,7 +142,7 @@
         "bytes_to_plugin": 13552,
         "fused_passes": 0,
         "gpu_steps": 0,
-        "helper_bytes": 62725,
+        "helper_bytes": 62773,
         "helper_messages": 2004,
         "helper_spawns": 0,
         "host_calls": {
@@ -171,7 +171,7 @@
         "bytes_to_plugin": 33363537,
         "fused_passes": 0,
         "gpu_steps": 0,
-        "helper_bytes": 133080893,
+        "helper_bytes": 66541493,
         "helper_messages": 10,
         "helper_spawns": 0,
         "host_calls": {},
@@ -195,10 +195,10 @@
     "native-plan-passes-1080p": {
       "counters": {
         "bytes_from_plugin": 41472548,
-        "bytes_to_plugin": 117046740,
+        "bytes_to_plugin": 75574740,
         "fused_passes": 0,
         "gpu_steps": 0,
-        "helper_bytes": 234090650,
+        "helper_bytes": 117047666,
         "helper_messages": 18,
         "helper_spawns": 0,
         "host_calls": {},
@@ -207,7 +207,7 @@
         "module_compiles": 0,
         "module_loads": 0,
         "pixels_from_plugin": 2592000,
-        "pixels_to_plugin": 7315200,
+        "pixels_to_plugin": 4723200,
         "plan_steps": 2,
         "plugin_calls": {
           "layout": 1,
@@ -225,7 +225,7 @@
         "bytes_to_plugin": 33178146,
         "fused_passes": 0,
         "gpu_steps": 0,
-        "helper_bytes": 66355895,
+        "helper_bytes": 66355943,
         "helper_messages": 4,
         "helper_spawns": 0,
         "host_calls": {},

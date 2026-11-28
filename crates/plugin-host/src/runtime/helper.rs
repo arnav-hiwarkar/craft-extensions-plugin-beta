@@ -22,7 +22,8 @@ use crate::registry::{Bundle, Refusal, Roots};
 const CRASH_LIMIT: u8 = 4;
 const QUARANTINED: &str = "its native helper stopped four times";
 const CANCELLATION_POLL: Duration = Duration::from_millis(50);
-static ZEROS: [u8; 1 << 16] = [0; 1 << 16];
+const MAX_LANES: usize = 16;
+const SOCKET_BUFFER: usize = 4 << 20;
 
 pub(super) struct Helper {
     bundle: Bundle,
@@ -34,12 +35,22 @@ pub(super) struct Helper {
     available: Condvar,
 }
 
+/// One helper process serves up to [`MAX_LANES`] calls at once, each on its own socket (lane), so the bands of a
+/// render run in parallel as they do in sandboxed plugins.
 #[derive(Default)]
 struct State {
-    process: Option<Process>,
+    child: Option<Launched>,
+    generation: u64,
+    free: Vec<Lane>,
+    starting: bool,
+    busy: Vec<ThreadId>,
+    task_waiting: usize,
     crashes: u8,
-    owner: Option<ThreadId>,
-    task_waiting: bool,
+}
+
+struct Lane {
+    socket: UnixStream,
+    generation: u64,
 }
 
 impl Helper {
@@ -96,22 +107,34 @@ impl Helper {
         let mut lease = self.acquire(cancelled, budget, cx.on_task_thread)?;
         let deadline = || Instant::now().checked_add(budget).ok_or_else(|| PluginError::Protocol("invalid helper deadline".into()));
         let result = (|| {
-            if lease.process.is_none() {
-                let mut process = self.spawn()?;
-                let warning = process.ready(deadline()?, cancelled)?;
+            if lease.lane.is_none() {
+                let (child, mut lanes) = self.spawn()?;
+                let first = lanes.remove(0);
+                let warning = ready(&first, deadline()?, cancelled)?;
                 if let Some(warning) = warning {
                     cx.plugin.journal.push(craft_plugin::LogLevel::Warn, warning);
                 }
-                lease.process = Some(process);
+                lease.lane = Some(self.started(child, first, lanes)?);
             }
-            let process = lease.process.as_mut().ok_or_else(|| PluginError::Trap("the helper is unavailable".into()))?;
-            process.exchange(request, pixels, cx, deadline()?, cancelled, self)
+            let lane = lease.lane.as_ref().ok_or_else(|| PluginError::Trap("the helper is unavailable".into()))?;
+            exchange(&lane.socket, request, pixels, cx, deadline()?, cancelled, self)
         })();
         if let Err(error) = &result {
-            lease.process.take();
+            lease.failed = true;
             lease.crashed = matches!(error, PluginError::Trap(_));
         }
         result
+    }
+
+    fn started(&self, child: Launched, first: UnixStream, more: Vec<UnixStream>) -> Result<Lane, PluginError> {
+        let mut state = self.state.lock().map_err(|_| stopped())?;
+        state.generation += 1;
+        let generation = state.generation;
+        state.child = Some(child);
+        state.free = more.into_iter().map(|socket| Lane { socket, generation }).collect();
+        state.starting = false;
+        self.available.notify_all();
+        Ok(Lane { socket: first, generation })
     }
 
     fn acquire(&self, cancelled: Option<&dyn Fn() -> bool>, budget: Duration, on_task_thread: bool) -> Result<Lease<'_>, PluginError> {
@@ -124,50 +147,68 @@ impl Helper {
             if state.crashes >= CRASH_LIMIT {
                 return Err(PluginError::Refused(Refusal::Quarantined(QUARANTINED.into())));
             }
-            match state.owner {
-                None => {
-                    state.owner = Some(owner);
-                    return Ok(Lease { helper: self, process: state.process.take(), crashed: false });
-                }
-                Some(active) if active == owner => return Err(PluginError::Failed("the native plugin is already serving this thread".into())),
-                Some(_) if state.task_waiting && !on_task_thread => {
-                    return Err(PluginError::Failed("the native plugin's task is waiting for the app".into()));
-                }
-                Some(_) => {
-                    let left = budget.saturating_sub(started.elapsed());
-                    if left.is_zero() {
-                        return Err(PluginError::Failed("the native plugin is busy".into()));
-                    }
-                    let wait = if cancelled.is_some() { left.min(CANCELLATION_POLL) } else { left };
-                    state = self.available.wait_timeout(state, wait).map_err(|_| stopped())?.0;
-                }
+            if state.busy.contains(&owner) {
+                return Err(PluginError::Failed("the native plugin is already serving this thread".into()));
             }
+            let lease = |lane, starting| Lease { helper: self, lane, owner, starting, failed: false, crashed: false };
+            if let Some(lane) = state.free.pop() {
+                state.busy.push(owner);
+                return Ok(lease(Some(lane), false));
+            }
+            if state.child.is_none() && !state.starting {
+                state.starting = true;
+                state.busy.push(owner);
+                return Ok(lease(None, true));
+            }
+            if state.task_waiting > 0 && !on_task_thread {
+                return Err(PluginError::Failed("the native plugin's task is waiting for the app".into()));
+            }
+            let left = budget.saturating_sub(started.elapsed());
+            if left.is_zero() {
+                return Err(PluginError::Failed("the native plugin is busy".into()));
+            }
+            let wait = if cancelled.is_some() { left.min(CANCELLATION_POLL) } else { left };
+            state = self.available.wait_timeout(state, wait).map_err(|_| stopped())?.0;
         }
     }
 
-    fn spawn(&self) -> Result<Process, PluginError> {
+    fn spawn(&self) -> Result<(Launched, Vec<UnixStream>), PluginError> {
         crate::measure::add(|live| &live.helper_spawns, 1);
         let entry = self.run.entry_path().map_err(|error| PluginError::Load(error.to_string()))?;
         let (entry, bundle, data) = paths(&entry, &self.run.dir, &self.data, &self.protected, self.bundle.roots()).map_err(load_error)?;
         let helper = executable()?;
-        let (socket, child_socket) = UnixStream::pair().map_err(load_error)?;
+        let count = std::thread::available_parallelism().map_or(1, |count| count.get()).clamp(1, MAX_LANES);
+        let (mut lanes, mut ends) = (Vec::with_capacity(count), Vec::with_capacity(count));
+        for _ in 0..count {
+            let (socket, child_socket) = UnixStream::pair().map_err(load_error)?;
+            launch::widen(&socket, SOCKET_BUFFER);
+            launch::widen(&child_socket, SOCKET_BUFFER);
+            lanes.push(socket);
+            ends.push(OwnedFd::from(child_socket));
+        }
+        let first = ends.remove(0);
         let mut command = sandboxed_command(&helper, &bundle, &data);
         command
             .arg("--craft-plugin-helper")
             .args([&entry, &bundle, &data])
             .arg(std::process::id().to_string())
+            .arg(count.to_string())
             .env_clear()
             .current_dir(&data)
-            .stdin(Stdio::from(OwnedFd::from(child_socket)))
+            .stdin(Stdio::from(first))
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        launch::pass_fds(&mut command, ends);
         let child = launch::spawn(command).map_err(|error| PluginError::Load(format!("{}: {error}", helper.display())))?;
-        Ok(Process { socket, child })
+        Ok((child, lanes))
     }
 
-    fn waiting_for_task_host(&self, waiting: bool) {
+    fn waiting_for_task_host(&self, on_task_thread: bool, waiting: bool) {
+        if !on_task_thread {
+            return;
+        }
         if let Ok(mut state) = self.state.lock() {
-            state.task_waiting = waiting;
+            state.task_waiting = if waiting { state.task_waiting + 1 } else { state.task_waiting.saturating_sub(1) };
             self.available.notify_all();
         }
     }
@@ -234,7 +275,9 @@ fn sandboxed_command(helper: &Path, bundle: &Path, data: &Path) -> Command {
 
 impl Drop for Helper {
     fn drop(&mut self) {
-        self.state.get_mut().unwrap_or_else(PoisonError::into_inner).process.take();
+        let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
+        state.free.clear();
+        state.child.take();
         if let Some(snapshot) = &self.snapshot {
             let _ = std::fs::remove_dir_all(snapshot);
         }
@@ -243,112 +286,114 @@ impl Drop for Helper {
 
 struct Lease<'a> {
     helper: &'a Helper,
-    process: Option<Process>,
+    lane: Option<Lane>,
+    owner: ThreadId,
+    starting: bool,
+    failed: bool,
     crashed: bool,
 }
 
 impl Drop for Lease<'_> {
     fn drop(&mut self) {
         let mut state = self.helper.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.owner = None;
-        state.task_waiting = false;
-        if self.crashed {
-            state.crashes += 1;
-            if state.crashes == CRASH_LIMIT
-                && let Err(error) = self.helper.bundle.quarantine(QUARANTINED)
-            {
-                log::error!("could not quarantine plugin {}: {error}", self.helper.bundle.manifest.id);
+        state.busy.retain(|owner| *owner != self.owner);
+        let failed = self.failed || thread::panicking();
+        let current = match self.lane.take() {
+            Some(lane) if lane.generation == state.generation && state.child.is_some() => {
+                if !failed {
+                    state.free.push(lane);
+                }
+                true
             }
+            Some(_) => false,
+            None => self.starting,
+        };
+        if self.starting {
+            state.starting = false;
         }
-        if !thread::panicking() {
-            state.process = self.process.take();
+        if failed && current {
+            state.free.clear();
+            state.child.take();
+            state.generation += 1;
+            if self.crashed {
+                state.crashes += 1;
+                if state.crashes == CRASH_LIMIT
+                    && let Err(error) = self.helper.bundle.quarantine(QUARANTINED)
+                {
+                    log::error!("could not quarantine plugin {}: {error}", self.helper.bundle.manifest.id);
+                }
+            }
         }
         self.helper.available.notify_all();
     }
 }
 
-struct Process {
-    socket: UnixStream,
-    child: Launched,
+fn ready(socket: &UnixStream, deadline: Instant, cancelled: Option<&dyn Fn() -> bool>) -> Result<Option<String>, PluginError> {
+    let mut socket = Timed { socket, deadline, cancelled };
+    let header = received(wire::read_header(&mut socket).map_err(call_error)?);
+    if header.bulk != 0 {
+        return Err(call_error(wire::invalid("unexpected startup data")));
+    }
+    let body = wire::read_bytes(&mut socket, header.json).map_err(call_error)?;
+    match header.kind {
+        Kind::Ready => decode(&body),
+        Kind::LoadError => Err(PluginError::Load(decode(&body)?)),
+        _ => Err(call_error(wire::invalid("expected a helper startup reply"))),
+    }
 }
 
-impl Process {
-    fn ready(&mut self, deadline: Instant, cancelled: Option<&dyn Fn() -> bool>) -> Result<Option<String>, PluginError> {
-        let mut socket = Timed { socket: &self.socket, deadline, cancelled };
+fn exchange(
+    socket: &UnixStream,
+    request: &[u8],
+    pixels: Io<'_>,
+    cx: &mut HostCx<'_>,
+    deadline: Instant,
+    cancelled: Option<&dyn Fn() -> bool>,
+    helper: &Helper,
+) -> Result<Vec<u8>, PluginError> {
+    const PIXEL: usize = size_of::<Pixel>();
+    let mut socket = Timed { socket, deadline, cancelled };
+    let mut pixels = Pixels::from(pixels);
+    let (parts, blank) = pixels.parts(false);
+    let payload = parts.map(bytemuck::cast_slice::<Pixel, u8>);
+    let returned = pixels.returned();
+    let staging = wire::Staging { blank, returned: returned.start * PIXEL..returned.end * PIXEL };
+    sent(wire::STAGING + request.len(), payload.iter().map(|part| part.len()).sum());
+    wire::write_call(&mut socket, request, &payload, &staging).map_err(call_error)?;
+    loop {
         let header = received(wire::read_header(&mut socket).map_err(call_error)?);
-        if header.bulk != 0 {
-            return Err(call_error(wire::invalid("unexpected startup data")));
-        }
-        let body = wire::read_bytes(&mut socket, header.json).map_err(call_error)?;
         match header.kind {
-            Kind::Ready => decode(&body),
-            Kind::LoadError => Err(PluginError::Load(decode(&body)?)),
-            _ => Err(call_error(wire::invalid("expected a helper startup reply"))),
+            Kind::Reply if header.bulk == staging.returned.len() => {
+                let reply = wire::read_bytes(&mut socket, header.json).map_err(call_error)?;
+                receive_pixels(&mut socket, returned.start, header.bulk, pixels.written(&reply)).map_err(call_error)?;
+                return Ok(reply);
+            }
+            Kind::HostCall if header.bulk <= BUDGET => answer_host(&mut socket, header, cx, helper).map_err(call_error)?,
+            _ => return Err(call_error(wire::invalid("unexpected reply from the native helper"))),
         }
-    }
-
-    fn exchange(
-        &mut self,
-        request: &[u8],
-        pixels: Io<'_>,
-        cx: &mut HostCx<'_>,
-        deadline: Instant,
-        cancelled: Option<&dyn Fn() -> bool>,
-        helper: &Helper,
-    ) -> Result<Vec<u8>, PluginError> {
-        let mut socket = Timed { socket: &self.socket, deadline, cancelled };
-        let mut pixels = Pixels::from(pixels);
-        let (parts, blank) = pixels.parts(true);
-        let zeros = (0..blank).step_by(ZEROS.len()).map(|at| &ZEROS[..(blank - at).min(ZEROS.len())]);
-        let payload: Vec<&[u8]> = parts.map(bytemuck::cast_slice::<Pixel, u8>).into_iter().chain(zeros).collect();
-        let result: usize = payload.iter().map(|part| part.len()).sum();
-        sent(request.len(), result);
-        wire::write_message(&mut socket, Kind::Call, request, &payload).map_err(call_error)?;
-        loop {
-            let header = received(wire::read_header(&mut socket).map_err(call_error)?);
-            match header.kind {
-                Kind::Reply if header.bulk == result => {
-                    let reply = wire::read_bytes(&mut socket, header.json).map_err(call_error)?;
-                    receive_pixels(&mut socket, result, pixels.written(&reply)).map_err(call_error)?;
-                    return Ok(reply);
-                }
-                Kind::HostCall if header.bulk <= BUDGET => Self::answer_host(&mut socket, header, cx, helper).map_err(call_error)?,
-                _ => return Err(call_error(wire::invalid("unexpected reply from the native helper"))),
-            }
-        }
-    }
-
-    fn answer_host(socket: &mut Timed<'_>, header: wire::Header, cx: &mut HostCx<'_>, helper: &Helper) -> io::Result<()> {
-        let request = wire::read_bytes(&mut *socket, header.json)?;
-        let (reply, bulk) = match serve::refuse_oversized(&request, header.bulk) {
-            Some(refusal) => {
-                discard(socket, header.bulk)?;
-                refusal
-            }
-            None => {
-                let bulk = wire::read_bytes(&mut *socket, header.bulk)?;
-                helper.waiting_for_task_host(cx.on_task_thread);
-                cx.deadline = Some(socket.deadline);
-                let answer = serve::guarded(cx, &request, &bulk);
-                helper.waiting_for_task_host(false);
-                socket.deadline =
-                    socket.deadline.checked_add(std::mem::take(&mut cx.paused)).ok_or_else(|| wire::invalid("invalid helper deadline"))?;
-                answer
-            }
-        };
-        sent(reply.len(), bulk.bytes().len());
-        wire::write_message(socket, Kind::HostReply, &reply, &[bulk.bytes()])
-    }
-
-    fn kill(&mut self) {
-        self.child.kill();
     }
 }
 
-impl Drop for Process {
-    fn drop(&mut self) {
-        self.kill();
-    }
+fn answer_host(socket: &mut Timed<'_>, header: wire::Header, cx: &mut HostCx<'_>, helper: &Helper) -> io::Result<()> {
+    let request = wire::read_bytes(&mut *socket, header.json)?;
+    let (reply, bulk) = match serve::refuse_oversized(&request, header.bulk) {
+        Some(refusal) => {
+            discard(socket, header.bulk)?;
+            refusal
+        }
+        None => {
+            let bulk = wire::read_bytes(&mut *socket, header.bulk)?;
+            let waits = cx.on_task_thread;
+            helper.waiting_for_task_host(waits, true);
+            cx.deadline = Some(socket.deadline);
+            let answer = serve::guarded(cx, &request, &bulk);
+            helper.waiting_for_task_host(waits, false);
+            socket.deadline = socket.deadline.checked_add(std::mem::take(&mut cx.paused)).ok_or_else(|| wire::invalid("invalid helper deadline"))?;
+            answer
+        }
+    };
+    sent(reply.len(), bulk.bytes().len());
+    wire::write_message(socket, Kind::HostReply, &reply, &[bulk.bytes()])
 }
 
 fn sent(json: usize, bulk: usize) {
@@ -361,16 +406,15 @@ fn received(header: wire::Header) -> wire::Header {
     header
 }
 
-fn receive_pixels(socket: &mut impl Read, total: usize, written: Option<(usize, &mut [Pixel])>) -> io::Result<()> {
+fn receive_pixels(socket: &mut impl Read, from: usize, total: usize, written: Option<(usize, &mut [Pixel])>) -> io::Result<()> {
     let Some((first, output)) = written else { return discard(socket, total) };
-    let start = first * size_of::<Pixel>();
-    let output = bytemuck::cast_slice_mut(output);
-    let tail = total.checked_sub(start + output.len()).ok_or_else(|| wire::invalid("the helper's reply is missing pixels"))?;
+    let missing = || wire::invalid("the helper's reply is missing pixels");
+    let start = first.checked_sub(from).ok_or_else(missing)? * size_of::<Pixel>();
+    let output: &mut [u8] = bytemuck::cast_slice_mut(output);
+    let tail = total.checked_sub(start + output.len()).ok_or_else(missing)?;
     discard(socket, start)?;
-    let staged = wire::read_bytes(&mut *socket, output.len())?;
-    discard(socket, tail)?;
-    output.copy_from_slice(&staged);
-    Ok(())
+    socket.read_exact(output)?;
+    discard(socket, tail)
 }
 
 fn discard(socket: &mut impl Read, len: usize) -> io::Result<()> {
