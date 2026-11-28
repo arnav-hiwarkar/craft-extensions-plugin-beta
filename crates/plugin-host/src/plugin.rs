@@ -377,9 +377,9 @@ impl Plugin {
         self.engine.commit(memo.0);
     }
 
-    /// When the host's call-off flag stops this call it returns `PluginError::Cancelled`. The frame in `pixels` is then
-    /// unspecified (bands may be half written, the buffer may be cropped); the caller must discard it, never show or
-    /// cache it. The plugin cache and the journal's errors are untouched by a cancelled call.
+    /// When the host's call-off flag stops this call it returns `PluginError::Cancelled`. On that or any other error
+    /// `pixels` is exactly as it was and no cache write of the call is kept; the journal's errors are untouched by a
+    /// cancelled call.
     pub fn render<H: Host>(
         &self,
         effect: &str,
@@ -429,8 +429,9 @@ impl Plugin {
                 };
                 Call::Render { effect: effect.into(), cx: cx.clone(), frame }
             };
-            let shown = &mut pixels[top * width..bottom * width];
-            let drawn = shown
+            let (mut output, _) = frames::take((bottom - top) * width);
+            output.copy_from_slice(&pixels[top * width..bottom * width]);
+            let drawn = output
                 .par_chunks_mut(even_rows * width)
                 .enumerate()
                 .map(|(band, rows)| {
@@ -440,10 +441,16 @@ impl Plugin {
                     let first = (top + band * even_rows) as i32;
                     Ok(drawn_in(reply, Rect { top: first, bottom: first + (rows.len() / width) as i32, ..area }))
                 })
-                .collect::<Result<Vec<Rect>, PluginError>>()?;
-            self.commit(memo, &make_host())?;
-            pixels.truncate(bottom * width);
-            pixels.drain(..top * width);
+                .collect::<Result<Vec<Rect>, PluginError>>()
+                .and_then(|drawn| self.commit(memo, &make_host()).map(|()| drawn));
+            let drawn = match drawn {
+                Ok(drawn) => drawn,
+                Err(error) => {
+                    frames::give_used(output);
+                    return Err(error);
+                }
+            };
+            frames::give_used(std::mem::replace(pixels, output));
             let unknown = 0..pixels.len();
             return Ok(cropped(pixels, area, &drawn, unknown));
         }
@@ -511,8 +518,13 @@ impl Plugin {
             host.finish(written);
             Ok(drawn)
         });
-        let drawn = drawn.collect::<Result<Vec<Rect>, PluginError>>()?;
-        self.commit(memo, &make_host())?;
+        let drawn = match drawn.collect::<Result<Vec<Rect>, PluginError>>().and_then(|drawn| self.commit(memo, &make_host()).map(|()| drawn)) {
+            Ok(drawn) => drawn,
+            Err(error) => {
+                frames::give_used(output);
+                return Err(error);
+            }
+        };
         let left_dirty = if !starts_blank || wide.load(std::sync::atomic::Ordering::Relaxed) {
             0..output.len()
         } else {
@@ -553,9 +565,9 @@ impl Plugin {
         self.engine.pump(host)
     }
 
-    /// When the host's call-off flag stops this call it returns `PluginError::Cancelled`. The frame in `pixels` is then
-    /// unspecified (bands may be half written, the buffer may be cropped); the caller must discard it, never show or
-    /// cache it. The plugin cache and the journal's errors are untouched by a cancelled call.
+    /// When the host's call-off flag stops this call it returns `PluginError::Cancelled`. On that or any other error
+    /// `pixels` is exactly as it was and no cache write of the call is kept; the journal's errors are untouched by a
+    /// cancelled call.
     pub fn run_passes<H: Host>(
         &self,
         effect: &str,

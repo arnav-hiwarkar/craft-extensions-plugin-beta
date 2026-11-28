@@ -1117,6 +1117,22 @@ impl Effect for HalfDone {
     }
 }
 
+struct LateTrap;
+
+impl Effect for LateTrap {
+    fn spec(&self) -> EffectSpec {
+        EffectSpec::new("late-trap", "Late Trap", "Probe")
+    }
+
+    fn render(&self, cx: &Cx, frame: &mut Frame) -> Result<()> {
+        frame.pixels.fill([9.0; 4]);
+        if frame.origin[1] + frame.height < cx.size[1] as usize {
+            return Ok(());
+        }
+        panic!("gave up half way")
+    }
+}
+
 struct MarkBand;
 
 impl Effect for MarkBand {
@@ -1454,6 +1470,7 @@ fn make() -> Plugin {
         .effect(SceneLater)
         .effect(Spin)
         .effect(HalfDone)
+        .effect(LateTrap)
         .effect(MarkBand)
         .effect(Recurse)
         .effect(Memo)
