@@ -255,12 +255,13 @@ fn a_serve_with_a_spent_budget_answers_one_job_and_the_next_serve_answers_the_re
 }
 
 #[test]
-fn run_now_serves_the_app_jobs_its_call_asks_for() {
+fn run_blocking_serves_the_app_jobs_its_call_asks_for() {
     let queue: Arc<AppQueue<Vec<&'static str>>> = AppQueue::new();
-    let (load, project, surface) = (Load::new("test.run-now"), Arc::new(AtomicBool::new(false)), Arc::new(()));
-    let asking = (queue.clone(), bound_to(&load, &project, &surface));
+    let (load, project, surface) = (Load::new("test.run-blocking"), Arc::new(AtomicBool::new(false)), Arc::new(()));
+    let bound = bound_to(&load, &project, &surface);
+    let asking = (queue.clone(), bound.clone());
     let mut session = Vec::new();
-    let answered = queue.run_now(&mut session, &project, move || {
+    let answered = queue.run_blocking(&mut session, &bound, Instant::now() + PATIENCE, move || {
         let (queue, bound) = asking;
         let waker: Waker = Arc::new(|| {});
         queue.ask(&bound, &waker, |session: &mut Vec<&'static str>| {
@@ -270,6 +271,41 @@ fn run_now_serves_the_app_jobs_its_call_asks_for() {
     });
     assert_eq!(answered.expect("the call returned"), Ok(1));
     assert_eq!(session, ["edited"]);
+}
+
+fn blocked_call(bound: &Bound<Load>, deadline: Instant, before: impl FnOnce() + Send + 'static) -> Result<(), String> {
+    let queue: Arc<AppQueue<()>> = AppQueue::new();
+    let (release, held) = channel::<()>();
+    let answered = queue.run_blocking(&mut (), bound, deadline, move || {
+        before();
+        let _ = held.recv();
+    });
+    drop(release);
+    answered
+}
+
+#[test]
+fn run_blocking_returns_at_its_deadline() {
+    let (load, project, surface) = (Load::new("test.deadline"), Arc::new(AtomicBool::new(false)), Arc::new(()));
+    let answered = blocked_call(&bound_to(&load, &project, &surface), Instant::now(), || {});
+    assert!(answered.unwrap_err().contains("in time"));
+}
+
+#[test]
+fn run_blocking_returns_when_the_project_closes() {
+    let (load, project, surface) = (Load::new("test.close"), Arc::new(AtomicBool::new(false)), Arc::new(()));
+    let closing = project.clone();
+    let answered = blocked_call(&bound_to(&load, &project, &surface), Instant::now() + PATIENCE, move || closing.store(true, Ordering::SeqCst));
+    assert!(answered.unwrap_err().contains("project closed"));
+}
+
+#[test]
+fn run_blocking_returns_when_the_plugin_stops() {
+    let (load, project, surface) = (Load::new("test.stop"), Arc::new(AtomicBool::new(false)), Arc::new(()));
+    let stopping = load.clone();
+    let answered =
+        blocked_call(&bound_to(&load, &project, &surface), Instant::now() + PATIENCE, move || stopping.stopped.store(true, Ordering::SeqCst));
+    assert!(answered.unwrap_err().contains("reloaded or turned off"));
 }
 
 #[test]

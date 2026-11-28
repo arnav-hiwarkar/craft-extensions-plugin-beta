@@ -3,7 +3,7 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 use std::mem::discriminant;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
@@ -107,20 +107,37 @@ impl<S: 'static> AppQueue<S> {
         self.ready.notify_all();
     }
 
-    /// Runs `call` on its own thread and serves this queue for `project` until it returns.
-    pub fn run_now<T: Send + 'static>(
+    /// Runs `call` on its own thread and serves this queue for the bound project until it returns. Gives up at `deadline`, or
+    /// as soon as `bound` goes stale; the call's thread then finishes on its own and its answer is dropped.
+    pub fn run_blocking<L: Live, T: Send + 'static>(
         &self,
         session: &mut S,
-        project: &Arc<AtomicBool>,
+        bound: &Bound<L>,
+        deadline: Instant,
         call: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, String> {
-        let running = std::thread::Builder::new().name("craft-plugin-call".into()).spawn(call).map_err(|error| error.to_string())?;
-        while !running.is_finished() {
-            if !self.serve(session, project, Instant::now()) {
-                self.wait(POLL);
+        let (reply, answer) = channel();
+        std::thread::Builder::new()
+            .name(format!("craft-plugin-call-{}", bound.plugin()))
+            .spawn(move || {
+                let _ = reply.send(call());
+            })
+            .map_err(|error| error.to_string())?;
+        loop {
+            match answer.try_recv() {
+                Ok(answered) => return Ok(answered),
+                Err(TryRecvError::Disconnected) => return Err(format!("the plug-in `{}` panicked", bound.plugin())),
+                Err(TryRecvError::Empty) => {}
+            }
+            bound.check()?;
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(format!("the plug-in `{}` did not finish in time", bound.plugin()));
+            }
+            if !self.serve(session, &bound.project, now) {
+                self.wait(POLL.min(deadline - now));
             }
         }
-        running.join().map_err(|_| "the plugin's command panicked".to_string())
     }
 }
 
